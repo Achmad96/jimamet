@@ -2,11 +2,29 @@
 Business logic for consultations (referral) management.
 """
 
+import logging
+
 from api.models import ConsultationModel, UserModel
+
+logger = logging.getLogger(__name__)
 
 
 class ConsultationService:
     """Consultations management business logic."""
+
+    VALID_STATUSES = {"pending", "active", "completed", "cancelled"}
+
+    @staticmethod
+    def _resolve_status(row: dict) -> str:
+        """
+        Normalize consultation status so legacy rows (status='pending' with handled_by set)
+        are consistently exposed as 'active' (Sedang Ditangani).
+        """
+        raw_status = row.get("status") or "pending"
+        handled_by = (row.get("handled_by") or "").strip()
+        if raw_status == "pending" and handled_by:
+            return "active"
+        return raw_status
 
     @classmethod
     def create_consultation(cls, user_id, coach_message: str) -> dict:
@@ -28,9 +46,17 @@ class ConsultationService:
         )
 
     @classmethod
-    def list_consultations(cls) -> list:
-        """List all consultations with patient info."""
-        rows = ConsultationModel.find_all()
+    def list_consultations(cls, user_id=None) -> list:
+        """
+        List consultations with patient info.
+        If user_id is provided, returns only that user's consultations.
+        Otherwise returns all consultations (for nutritionist portal).
+        """
+        rows = (
+            ConsultationModel.find_by_user(user_id)
+            if user_id is not None
+            else ConsultationModel.find_all()
+        )
         result = []
         for r in rows:
             user_row = UserModel.find_by_id(r["user_id"])
@@ -42,7 +68,7 @@ class ConsultationService:
                     "full_name": user_info.get("full_name", "Unknown"),
                     "email": user_info.get("email", ""),
                     "coach_message": r.get("coach_message"),
-                    "status": r.get("status"),
+                    "status": cls._resolve_status(r),
                     "nutritionist_notes": r.get("nutritionist_notes", ""),
                     "handled_by": r.get("handled_by", ""),
                     "created_at": r.get("created_at"),
@@ -55,11 +81,16 @@ class ConsultationService:
         """
         Update consultation status and/or notes.
 
-        Raises ValueError if no valid fields provided.
+        Raises ValueError if no valid fields provided or status is invalid.
         """
         update_data = {}
         if "status" in data:
-            update_data["status"] = data["status"]
+            new_status = str(data["status"]).strip()
+            if new_status not in cls.VALID_STATUSES:
+                raise ValueError(
+                    f"Invalid status '{new_status}'. Allowed: {', '.join(sorted(cls.VALID_STATUSES))}."
+                )
+            update_data["status"] = new_status
         if "nutritionist_notes" in data:
             update_data["nutritionist_notes"] = data["nutritionist_notes"]
         if "handled_by" in data:
@@ -67,7 +98,29 @@ class ConsultationService:
         if not update_data:
             raise ValueError("No fields to update.")
 
-        return ConsultationModel.update(consultation_id, update_data)
+        try:
+            updated = ConsultationModel.update(consultation_id, update_data)
+        except RuntimeError as exc:
+            # Backward-compatibility fallback if Supabase still has the legacy CHECK constraint
+            # without 'active' before consultation_status_migration.sql is executed.
+            err_lower = str(exc).lower()
+            if (
+                update_data.get("status") == "active"
+                and ("check constraint" in err_lower or "consultations_status_check" in err_lower)
+            ):
+                logger.warning(
+                    "Legacy consultations_status_check detected; persisting status='pending' with handled_by for %s. "
+                    "Please run backend/sql/consultation_status_migration.sql on Supabase.",
+                    consultation_id,
+                )
+                fallback_payload = {**update_data, "status": "pending"}
+                updated = ConsultationModel.update(consultation_id, fallback_payload)
+            else:
+                raise
+
+        if isinstance(updated, dict) and updated:
+            updated = {**updated, "status": cls._resolve_status(updated)}
+        return updated
 
     @classmethod
     def delete_consultation(cls, consultation_id) -> bool:
@@ -102,7 +155,9 @@ class ConsultationService:
         return {
             "consultation": {
                 **consultation,
-                "handled_by": consultation.get("handled_by", "")
+                "status": cls._resolve_status(consultation),
+                "handled_by": consultation.get("handled_by", ""),
+                "nutritionist_notes": consultation.get("nutritionist_notes", ""),
             },
             "profile": user_row,
             "food_history": food_history,

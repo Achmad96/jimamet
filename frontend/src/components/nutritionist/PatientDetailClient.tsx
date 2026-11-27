@@ -70,11 +70,22 @@ interface PatientDetailClientProps {
   initialProfile: PatientProfile | null;
   initialFoodHistory: FoodRecord[];
   initialStatus: string;
+  initialHandledBy?: string;
+  initialCoachMessage?: string;
   initialCatatan: string;
   initialChat: ChatMsg[];
 }
 
-export function PatientDetailClient({ consultationId, initialProfile, initialFoodHistory, initialStatus, initialCatatan, initialChat }: PatientDetailClientProps) {
+export function PatientDetailClient({
+  consultationId,
+  initialProfile,
+  initialFoodHistory,
+  initialStatus,
+  initialHandledBy = "",
+  initialCoachMessage = "",
+  initialCatatan,
+  initialChat
+}: PatientDetailClientProps) {
   const router = useRouter();
   const profile = initialProfile;
   const foodHistory = initialFoodHistory;
@@ -84,8 +95,10 @@ export function PatientDetailClient({ consultationId, initialProfile, initialFoo
   const [wsConnected, setWsConnected] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<"profile" | "food">("profile");
   const [consultationStatus, setConsultationStatus] = useState<string>(initialStatus);
+  const [handledBy, setHandledBy] = useState<string>(initialHandledBy);
   const [catatan, setCatatan] = useState(initialCatatan);
   const [savingCatatan, setSavingCatatan] = useState(false);
+  const [catatanSavedMsg, setCatatanSavedMsg] = useState("");
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -208,33 +221,60 @@ export function PatientDetailClient({ consultationId, initialProfile, initialFoo
     [loadChat]
   );
 
+  const broadcastConsultationUpdate = useCallback(
+    (payload: { status: string; handled_by?: string; nutritionist_notes?: string }) => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: "consultation_update",
+            ...payload
+          })
+        );
+      }
+    },
+    []
+  );
+
   const handleSaveCatatan = useCallback(async () => {
     setSavingCatatan(true);
+    setCatatanSavedMsg("");
     const { ok } = await apiUpdateConsultation(consultationId, {
       nutritionist_notes: catatan
     });
     setSavingCatatan(false);
     if (ok) {
-      alert("Catatan klinis berhasil disimpan.");
+      broadcastConsultationUpdate({
+        status: consultationStatus,
+        handled_by: handledBy,
+        nutritionist_notes: catatan
+      });
+      setCatatanSavedMsg("Catatan klinis tersimpan & disinkronkan ke pasien.");
+      setTimeout(() => setCatatanSavedMsg(""), 3500);
     } else {
       alert("Gagal menyimpan catatan.");
     }
-  }, [consultationId, catatan]);
+  }, [consultationId, catatan, consultationStatus, handledBy, broadcastConsultationUpdate]);
 
   const handleTangani = useCallback(async () => {
     const { ok: meOk, data: me } = await apiGetMe();
     const nutritionistName = meOk && me ? me.full_name || me.username : "Ahli Gizi";
 
     const { ok } = await apiUpdateConsultation(consultationId, {
-      status: "pending",
+      status: "active",
       handled_by: nutritionistName
     });
     if (ok) {
       setConsultationStatus("active");
+      setHandledBy(nutritionistName);
+      broadcastConsultationUpdate({
+        status: "active",
+        handled_by: nutritionistName,
+        nutritionist_notes: catatan
+      });
     } else {
       alert("Gagal mengambil alih konsultasi.");
     }
-  }, [consultationId]);
+  }, [consultationId, catatan, broadcastConsultationUpdate]);
 
   const handleComplete = useCallback(async () => {
     if (!confirm("Tandai konsultasi ini sebagai SELESAI?")) return;
@@ -244,11 +284,35 @@ export function PatientDetailClient({ consultationId, initialProfile, initialFoo
     });
     if (ok) {
       setConsultationStatus("completed");
+      broadcastConsultationUpdate({
+        status: "completed",
+        handled_by: handledBy,
+        nutritionist_notes: catatan
+      });
       router.push("/ahli-gizi/pasien");
     } else {
       alert("Gagal menyelesaikan konsultasi.");
     }
-  }, [consultationId, catatan, router]);
+  }, [consultationId, catatan, handledBy, broadcastConsultationUpdate, router]);
+
+  const handleCancel = useCallback(async () => {
+    if (!confirm("Batalkan sesi konsultasi ini?")) return;
+    const { ok } = await apiUpdateConsultation(consultationId, {
+      status: "cancelled",
+      nutritionist_notes: catatan
+    });
+    if (ok) {
+      setConsultationStatus("cancelled");
+      broadcastConsultationUpdate({
+        status: "cancelled",
+        handled_by: handledBy,
+        nutritionist_notes: catatan
+      });
+      router.push("/ahli-gizi/pasien");
+    } else {
+      alert("Gagal membatalkan konsultasi.");
+    }
+  }, [consultationId, catatan, handledBy, broadcastConsultationUpdate, router]);
 
   const bmiInfo = useMemo(() => {
     if (profile?.weight && profile?.height) {
@@ -262,7 +326,12 @@ export function PatientDetailClient({ consultationId, initialProfile, initialFoo
     <div className="flex h-[calc(100vh-64px)] overflow-hidden">
       {/* ── Left Sidebar: Patient Profile & History ── */}
       <aside className="flex w-96 flex-col border-r border-surface-high bg-surface-lowest">
-        <PatientDetailHeader consultationStatus={consultationStatus} onComplete={handleComplete} />
+        <PatientDetailHeader
+          consultationStatus={consultationStatus}
+          onTangani={handleTangani}
+          onComplete={handleComplete}
+          onCancel={handleCancel}
+        />
 
         {/* Tab Toggle */}
         <div className="flex border-b border-surface-container bg-surface-low">
@@ -276,7 +345,17 @@ export function PatientDetailClient({ consultationId, initialProfile, initialFoo
 
         <div className="flex-1 overflow-y-auto p-5">
           {sidebarTab === "profile" ? (
-            <PatientProfileSidebar profile={profile} bmiInfo={bmiInfo} catatan={catatan} savingCatatan={savingCatatan} activityLabels={activityLabels} goalLabels={goalLabels} onCatatanChange={setCatatan} onSaveCatatan={handleSaveCatatan} />
+            <PatientProfileSidebar
+              profile={profile}
+              bmiInfo={bmiInfo}
+              catatan={catatan}
+              savingCatatan={savingCatatan}
+              catatanSavedMsg={catatanSavedMsg}
+              activityLabels={activityLabels}
+              goalLabels={goalLabels}
+              onCatatanChange={setCatatan}
+              onSaveCatatan={handleSaveCatatan}
+            />
           ) : (
             <PatientFoodLogSidebar foodHistory={foodHistory} formatDateShort={formatDateShort} />
           )}
@@ -286,6 +365,8 @@ export function PatientDetailClient({ consultationId, initialProfile, initialFoo
       {/* ── Right: Live Chat ── */}
       <PatientChatArea
         patientName={profile?.full_name || "Pasien"}
+        handledBy={handledBy}
+        coachMessage={initialCoachMessage}
         wsConnected={wsConnected}
         chatMsgs={chatMsgs}
         chatInput={chatInput}

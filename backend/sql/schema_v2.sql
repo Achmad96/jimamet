@@ -112,12 +112,13 @@ CREATE TABLE public.nutritionists (
 -- 8. Consultations (CoachBot → Nutritionist referral)
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.consultations (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id           UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    coach_message     TEXT NOT NULL,
-    status            TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'cancelled')),
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id            UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    coach_message      TEXT NOT NULL,
+    status             TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'completed', 'cancelled')),
     nutritionist_notes TEXT DEFAULT '',
-    created_at        TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    handled_by         TEXT DEFAULT '',
+    created_at         TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════

@@ -1,4 +1,4 @@
-import { ViewMode, Consultation, CoachSession } from "@/lib/coach-utils";
+import { ViewMode, Consultation, CoachSession, getEffectiveConsultationStatus, statusLabels } from "@/lib/coach-utils";
 
 interface CoachHeaderProps {
   viewMode: ViewMode;
@@ -9,6 +9,9 @@ interface CoachHeaderProps {
 }
 
 export function CoachHeader({ viewMode, activeSession, activeConsultation, wsConnected, onOpenSidebar }: CoachHeaderProps) {
+  const consultStatus = activeConsultation ? getEffectiveConsultationStatus(activeConsultation) : null;
+  const consultBadge = consultStatus ? statusLabels[consultStatus] : null;
+
   return (
     <header className="flex items-center px-6 py-3.5 bg-surface-lowest border-b border-surface-high">
       <button className="block md:hidden bg-transparent border-none cursor-pointer p-1.5 mr-2 text-on-surface" onClick={onOpenSidebar}>
@@ -40,10 +43,19 @@ export function CoachHeader({ viewMode, activeSession, activeConsultation, wsCon
             </svg>
           </div>
           <div>
-            <h2 className="m-0 font-headline text-[15px] font-bold text-on-surface">{activeConsultation?.handled_by && activeConsultation.status === "pending" ? `Terhubung dengan ${activeConsultation.handled_by}` : "Konsultasi Ahli Gizi"}</h2>
+            <h2 className="m-0 font-headline text-[15px] font-bold text-on-surface">
+              {consultStatus === "active" && activeConsultation?.handled_by
+                ? `Terhubung dengan ${activeConsultation.handled_by}`
+                : "Konsultasi Ahli Gizi"}
+            </h2>
             <span className="font-mono text-[11px] text-on-surface-variant flex items-center gap-1.5 mt-0.5">
               <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? "bg-primary" : "bg-error"}`} />
               {wsConnected ? "Kanal Real-time" : "Terputus"}
+              {consultBadge && (
+                <span className="font-semibold" style={{ color: consultBadge.color }}>
+                  · Status: {consultBadge.label}
+                </span>
+              )}
             </span>
           </div>
           <div className={`ml-auto px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold whitespace-nowrap ${wsConnected ? "bg-primary/8 text-primary" : "bg-error/8 text-error"}`}>● {wsConnected ? "WebSocket Aktif" : "WebSocket Terputus"}</div>

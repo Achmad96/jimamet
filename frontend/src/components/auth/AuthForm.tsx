@@ -118,8 +118,8 @@ export function AuthForm() {
       try {
         const { ok, data } = await apiLogin(loginData);
         if (ok) {
-          const userRole = data.user?.role;
-          if (userRole === "ahli_gizi") {
+          const userRole = data.role || data.user?.role;
+          if (userRole === "ahli_gizi" || userRole === "nutritionist") {
             router.push("/ahli-gizi");
           } else {
             router.push("/dashboard");
@@ -270,15 +270,29 @@ export function AuthForm() {
             />
           )}
 
-          {/* Footer Links */}
-          <div className="flex items-center justify-center gap-2 mt-6 text-xs text-outline">
-            <a href="#" className="text-on-surface-variant font-medium hover:text-primary transition-colors">
-              Lupa Password?
-            </a>
-            <span className="text-outline-variant">·</span>
-            <a href="#" className="text-on-surface-variant font-medium hover:text-primary transition-colors">
-              Butuh bantuan?
-            </a>
+          {/* Footer Help Info */}
+          <div className="mt-6 text-center text-xs text-outline">
+            {activeTab === "login" ? (
+              <span>
+                Belum memiliki akun?{" "}
+                <button
+                  type="button"
+                  onClick={() => dispatch({ type: "SET_TAB", tab: "register" })}
+                  className="bg-transparent border-none p-0 text-primary font-semibold cursor-pointer hover:underline">
+                  Daftar di sini
+                </button>
+              </span>
+            ) : (
+              <span>
+                Sudah memiliki akun?{" "}
+                <button
+                  type="button"
+                  onClick={() => dispatch({ type: "SET_TAB", tab: "login" })}
+                  className="bg-transparent border-none p-0 text-primary font-semibold cursor-pointer hover:underline">
+                  Masuk sekarang
+                </button>
+              </span>
+            )}
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { getServerMe } from "@/lib/server-api";
+import { getServerMe, getServerConsultations } from "@/lib/server-api";
 import { formatDateHeader } from "@/lib/dashboard-utils";
 import { NutritionistDashboardHeader } from "@/components/nutritionist/NutritionistDashboardHeader";
 import { NutritionistSupervisionModules } from "@/components/nutritionist/NutritionistSupervisionModules";
@@ -9,8 +9,20 @@ export const metadata = {
 };
 
 export default async function AhliGiziDashboard() {
-  const { data: user } = await getServerMe();
+  const [{ data: user }, consultRes] = await Promise.all([
+    getServerMe(),
+    getServerConsultations(),
+  ]);
   const today = formatDateHeader();
+  const consultations = consultRes.ok && Array.isArray(consultRes.data) ? consultRes.data : [];
+
+  const stats = {
+    total: consultations.length,
+    pending: consultations.filter((c) => c.status === "pending" && !c.handled_by).length,
+    active: consultations.filter((c) => c.status === "active" || (c.status === "pending" && Boolean(c.handled_by))).length,
+    completed: consultations.filter((c) => c.status === "completed").length,
+    cancelled: consultations.filter((c) => c.status === "cancelled").length,
+  };
 
   let firstName = "Ahli Gizi";
   if (user?.full_name) {
@@ -21,7 +33,7 @@ export default async function AhliGiziDashboard() {
   return (
     <div>
       <NutritionistDashboardHeader firstName={firstName} today={today} />
-      <NutritionistSupervisionModules />
+      <NutritionistSupervisionModules stats={stats} />
     </div>
   );
 }

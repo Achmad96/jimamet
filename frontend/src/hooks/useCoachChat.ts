@@ -47,6 +47,11 @@ type CoachChatAction =
   | { type: "REMOVE_SESSION"; sessionId: string }
   | { type: "SET_IS_TYPING"; isTyping: boolean }
   | { type: "SET_CONSULTATIONS"; consultations: Consultation[]; loaded?: boolean }
+  | {
+      type: "UPDATE_CONSULTATION";
+      consultationId: string;
+      patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">>;
+    }
   | { type: "SELECT_CONSULTATION"; consultationId: string }
   | { type: "SET_CONSULTATION_CHATS"; chats: ConsultationChat[] }
   | { type: "ADD_CONSULTATION_CHAT"; chat: ConsultationChat }
@@ -93,6 +98,13 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         ...state,
         consultations: action.consultations,
         consultationsLoaded: action.loaded !== undefined ? action.loaded : state.consultationsLoaded,
+      };
+    case "UPDATE_CONSULTATION":
+      return {
+        ...state,
+        consultations: state.consultations.map((c) =>
+          c.id === action.consultationId ? { ...c, ...action.patch } : c
+        ),
       };
     case "SELECT_CONSULTATION":
       return {
@@ -405,6 +417,12 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
                 dispatch({ type: "SET_CONSULTATIONS", consultations: data });
               }
             });
+          } else if (data.type === "consultation_update") {
+            const patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">> = {};
+            if (data.status) patch.status = data.status;
+            if (data.handled_by !== undefined) patch.handled_by = data.handled_by;
+            if (data.nutritionist_notes !== undefined) patch.nutritionist_notes = data.nutritionist_notes;
+            dispatch({ type: "UPDATE_CONSULTATION", consultationId, patch });
           }
         } catch (e) {
           console.error("WS error:", e);
@@ -429,9 +447,15 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
       dispatch({ type: "SELECT_CONSULTATION", consultationId });
 
       try {
-        const { ok, data } = await apiListChat(consultationId);
-        if (ok && Array.isArray(data)) {
-          dispatch({ type: "SET_CONSULTATION_CHATS", chats: data });
+        const [chatRes, listRes] = await Promise.all([
+          apiListChat(consultationId),
+          apiListConsultations(),
+        ]);
+        if (chatRes.ok && Array.isArray(chatRes.data)) {
+          dispatch({ type: "SET_CONSULTATION_CHATS", chats: chatRes.data });
+        }
+        if (listRes.ok && Array.isArray(listRes.data)) {
+          dispatch({ type: "SET_CONSULTATIONS", consultations: listRes.data, loaded: true });
         }
       } catch (e) {
         console.error(e);

@@ -32,6 +32,7 @@ export function CoachClient({
     handleNewSession,
     handleDeleteSession,
     sendMessage,
+    loadConsultations,
     handleShowConsultations,
     selectConsultation,
     handleSendConsultationChat,
@@ -80,6 +81,7 @@ export function CoachClient({
         onSelectSession={selectSession}
         onDeleteSession={handleDeleteSession}
         onShowConsultations={handleShowConsultations}
+        onRefreshConsultations={loadConsultations}
         onSelectConsultation={selectConsultation}
         onCloseSidebar={() => setSidebarOpen(false)}
       />
@@ -110,6 +112,7 @@ export function CoachClient({
           {viewMode === "consultation" && (
             <ConsultationChatView
               activeConsultationId={activeConsultationId}
+              activeConsultation={activeConsultation}
               consultationChats={consultationChats}
             />
           )}

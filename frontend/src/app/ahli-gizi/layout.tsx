@@ -9,11 +9,12 @@ import { apiGetMe, apiLogout } from "@/lib/api";
 export default function AhliGiziLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [user, setUser] = useState<{ full_name?: string; spesialisasi?: string } | null>(null);
+  const [user, setUser] = useState<{ full_name?: string; specialization?: string; spesialisasi?: string } | null>(null);
 
   useEffect(() => {
     apiGetMe().then(({ ok, data }) => {
-      if (!ok || data?.role !== "nutritionist") {
+      const role = data?.role;
+      if (!ok || (role !== "nutritionist" && role !== "ahli_gizi")) {
         router.replace("/login");
         return;
       }
@@ -47,7 +48,7 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
 
         <nav className="flex flex-1 flex-col gap-1">
           {navItems.map((item) => {
-            const active = pathname === item.href;
+            const active = item.href === "/ahli-gizi" ? pathname === item.href : pathname.startsWith(item.href);
             return (
               <Link key={item.href} href={item.href} className={`flex items-center gap-2.5 rounded-md px-3 py-2.5 text-[13px] font-medium transition-all ${active ? "bg-primary-fixed font-semibold text-primary" : "text-[#b8c7be] hover:bg-white/6 hover:text-inverse-on-surface"}`}>
                 <span className="material-symbols-outlined text-[18px]">{item.icon}</span>
@@ -62,7 +63,7 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary-container font-headline text-sm font-bold text-primary-fixed">{user?.full_name?.[0]?.toUpperCase() ?? "A"}</div>
             <div>
               <div className="text-[13px] font-semibold text-inverse-on-surface">{user?.full_name ?? "Ahli Gizi"}</div>
-              <div className="mt-0.5 font-mono text-[11px] text-[#8fa899]">{user?.spesialisasi ?? "Gizi Klinik"}</div>
+              <div className="mt-0.5 font-mono text-[11px] text-[#8fa899]">{user?.specialization || user?.spesialisasi || "Gizi Klinik"}</div>
             </div>
           </div>
           <button className="flex w-full cursor-pointer items-center gap-2 rounded-md border border-white/10 bg-white/4 px-3 py-2 text-xs font-medium text-[#b8c7be] transition-all hover:border-[#ffb4ab]/30 hover:bg-[#ba1a1a]/25 hover:text-[#ffb4ab]" onClick={handleLogout}>

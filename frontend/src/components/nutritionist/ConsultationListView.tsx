@@ -2,7 +2,10 @@
 
 import { useState, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { apiDeleteConsultation, apiListConsultations } from "@/lib/api";
+import { apiDeleteConsultation, apiGetMe, apiListConsultations, apiUpdateConsultation } from "@/lib/api";
+
+export type ConsultationStatus = "pending" | "active" | "completed" | "cancelled";
+export type ConsultationFilter = "semua" | ConsultationStatus;
 
 export interface ConsultationItem {
   id: string;
@@ -10,13 +13,21 @@ export interface ConsultationItem {
   full_name?: string;
   coach_message?: string;
   nutritionist_notes?: string;
-  status: "pending" | "completed" | "cancelled";
+  status: ConsultationStatus;
   handled_by?: string;
   created_at: string;
 }
 
-const statusStyle = {
+function getEffectiveStatus(item: ConsultationItem): ConsultationStatus {
+  if (item.status === "pending" && item.handled_by?.trim()) {
+    return "active";
+  }
+  return item.status || "pending";
+}
+
+const statusStyle: Record<ConsultationStatus, { bg: string; color: string; label: string }> = {
   pending: { bg: "rgba(217, 130, 43, 0.12)", color: "#d9822b", label: "Menunggu Penanganan" },
+  active: { bg: "rgba(43, 111, 119, 0.12)", color: "#2b6f77", label: "Sedang Ditangani" },
   completed: { bg: "rgba(20, 54, 37, 0.12)", color: "#143625", label: "Selesai Ditangani" },
   cancelled: { bg: "rgba(110, 120, 112, 0.12)", color: "#6e7870", label: "Dibatalkan" }
 };
@@ -35,11 +46,18 @@ function formatDate(iso: string) {
   }
 }
 
-export function ConsultationListView({ initialConsultations }: { initialConsultations: ConsultationItem[] }) {
+export function ConsultationListView({
+  initialConsultations,
+  initialFilter = "semua"
+}: {
+  initialConsultations: ConsultationItem[];
+  initialFilter?: ConsultationFilter;
+}) {
   const router = useRouter();
   const [items, setItems] = useState<ConsultationItem[]>(initialConsultations);
-  const [filter, setFilter] = useState<"semua" | "pending" | "completed">("semua");
+  const [filter, setFilter] = useState<ConsultationFilter>(initialFilter);
   const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const handleRefresh = useCallback(async () => {
     setLoading(true);
@@ -50,30 +68,99 @@ export function ConsultationListView({ initialConsultations }: { initialConsulta
     setLoading(false);
   }, []);
 
+  const handleTakeOver = useCallback(
+    async (item: ConsultationItem, e: React.MouseEvent) => {
+      e.stopPropagation();
+      setBusyId(item.id);
+      try {
+        const { ok: meOk, data: me } = await apiGetMe();
+        const nutritionistName = meOk && me ? me.full_name || me.username : "Ahli Gizi";
+        const { ok } = await apiUpdateConsultation(item.id, {
+          status: "active",
+          handled_by: nutritionistName
+        });
+        if (ok) {
+          setItems((prev) =>
+            prev.map((i) =>
+              i.id === item.id ? { ...i, status: "active", handled_by: nutritionistName } : i
+            )
+          );
+          router.push(`/ahli-gizi/pasien/${item.id}`);
+        } else {
+          alert("Gagal mengambil alih konsultasi.");
+        }
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [router]
+  );
+
+  const handleQuickStatus = useCallback(
+    async (id: string, nextStatus: "completed" | "cancelled", e: React.MouseEvent) => {
+      e.stopPropagation();
+      const promptMsg =
+        nextStatus === "completed"
+          ? "Tandai sesi konsultasi ini sebagai SELESAI?"
+          : "Apakah Anda yakin ingin MEMBATALKAN sesi konsultasi ini?";
+      if (!confirm(promptMsg)) return;
+
+      setBusyId(id);
+      try {
+        const { ok } = await apiUpdateConsultation(id, { status: nextStatus });
+        if (ok) {
+          setItems((prev) => prev.map((i) => (i.id === id ? { ...i, status: nextStatus } : i)));
+        } else {
+          alert("Gagal memperbarui status konsultasi.");
+        }
+      } finally {
+        setBusyId(null);
+      }
+    },
+    []
+  );
+
   const handleDelete = useCallback(async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!confirm("Apakah Anda yakin ingin menghapus data konsultasi ini beserta seluruh chatnya?")) return;
 
-    const { ok } = await apiDeleteConsultation(id);
-    if (ok) {
-      setItems((prev) => prev.filter((i) => i.id !== id));
-    } else {
-      alert("Gagal menghapus konsultasi.");
+    setBusyId(id);
+    try {
+      const { ok } = await apiDeleteConsultation(id);
+      if (ok) {
+        setItems((prev) => prev.filter((i) => i.id !== id));
+      } else {
+        alert("Gagal menghapus konsultasi.");
+      }
+    } finally {
+      setBusyId(null);
     }
   }, []);
+
+  const counts = useMemo(() => {
+    const c = { pending: 0, active: 0, completed: 0, cancelled: 0 };
+    for (const item of items) {
+      c[getEffectiveStatus(item)] += 1;
+    }
+    return c;
+  }, [items]);
 
   const displayed = useMemo(
     () =>
       items.filter((i) => {
-        if (filter === "pending") return i.status === "pending";
-        if (filter === "completed") return i.status === "completed";
-        return true;
+        if (filter === "semua") return true;
+        return getEffectiveStatus(i) === filter;
       }),
     [items, filter]
   );
 
-  const pendingCount = useMemo(() => items.filter((i) => i.status === "pending").length, [items]);
-  const completedCount = useMemo(() => items.filter((i) => i.status === "completed").length, [items]);
+  const filterLabels: Record<ConsultationFilter, string> = {
+    semua: `Semua (${items.length})`,
+    pending: `Menunggu (${counts.pending})`,
+    active: `Ditangani (${counts.active})`,
+    completed: `Selesai (${counts.completed})`,
+    cancelled: `Dibatalkan (${counts.cancelled})`
+  };
 
   return (
     <div>
@@ -81,8 +168,8 @@ export function ConsultationListView({ initialConsultations }: { initialConsulta
       <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
         <div>
           <span className="mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-widest text-primary">ANTREAN RUJUKAN KLINIS</span>
-          <h1 className="font-headline text-[26px] font-bold tracking-[-0.03em] text-on-surface">Daftar Konsultasi Pasien</h1>
-          <p className="mt-1 text-sm text-on-surface-variant">Pemeriksaan riwayat makanan dan komunikasi dua arah bersama pasien rujukan.</p>
+          <h1 className="font-headline text-[26px] font-bold tracking-[-0.03em] text-on-surface">Daftar Konsultasi & Medical Q&A</h1>
+          <p className="mt-1 text-sm text-on-surface-variant">Pemeriksaan riwayat makanan, pencatatan klinis, dan komunikasi dua arah bersama pasien rujukan.</p>
         </div>
         <div className="flex items-center gap-2.5">
           <button
@@ -96,16 +183,19 @@ export function ConsultationListView({ initialConsultations }: { initialConsulta
       </div>
 
       {/* ── Filter Tabs ── */}
-      <div className="mb-5 flex gap-2 border-b border-surface-container pb-3">
-        <button onClick={() => setFilter("semua")} className={`cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all ${filter === "semua" ? "bg-primary text-on-primary shadow-xs" : "bg-surface-low text-on-surface-variant hover:bg-surface-high hover:text-on-surface"}`}>
-          Semua ({items.length})
-        </button>
-        <button onClick={() => setFilter("pending")} className={`cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all ${filter === "pending" ? "bg-primary text-on-primary shadow-xs" : "bg-surface-low text-on-surface-variant hover:bg-surface-high hover:text-on-surface"}`}>
-          Menunggu ({pendingCount})
-        </button>
-        <button onClick={() => setFilter("completed")} className={`cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all ${filter === "completed" ? "bg-primary text-on-primary shadow-xs" : "bg-surface-low text-on-surface-variant hover:bg-surface-high hover:text-on-surface"}`}>
-          Selesai ({completedCount})
-        </button>
+      <div className="mb-5 flex flex-wrap gap-2 border-b border-surface-container pb-3">
+        {(["semua", "pending", "active", "completed", "cancelled"] as ConsultationFilter[]).map((tab) => (
+          <button
+            key={tab}
+            onClick={() => setFilter(tab)}
+            className={`cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              filter === tab
+                ? "bg-primary text-on-primary shadow-xs"
+                : "bg-surface-low text-on-surface-variant hover:bg-surface-high hover:text-on-surface"
+            }`}>
+            {filterLabels[tab]}
+          </button>
+        ))}
       </div>
 
       {/* ── Consultation Table / List ── */}
@@ -113,7 +203,11 @@ export function ConsultationListView({ initialConsultations }: { initialConsulta
         <div className="rounded-xl border border-dashed border-surface-high bg-surface-lowest p-12 text-center">
           <span className="material-symbols-outlined mb-2.5 block text-[40px] text-outline-variant">inbox</span>
           <div className="font-headline text-[15px] font-bold text-on-surface">Tidak ada antrean konsultasi</div>
-          <p className="mt-1 text-xs text-on-surface-variant">{filter === "semua" ? "Belum ada pasien yang dirujuk ke portal ahli gizi." : `Tidak ditemukan konsultasi berstatus "${filter === "pending" ? "Menunggu" : "Selesai"}".`}</p>
+          <p className="mt-1 text-xs text-on-surface-variant">
+            {filter === "semua"
+              ? "Belum ada pasien yang dirujuk ke portal ahli gizi."
+              : `Tidak ditemukan konsultasi pada filter "${filterLabels[filter]}".`}
+          </p>
         </div>
       ) : (
         <div className="rounded-xl border border-surface-high bg-surface-lowest p-6">
@@ -122,28 +216,108 @@ export function ConsultationListView({ initialConsultations }: { initialConsulta
           </div>
           <div className="flex flex-col">
             {displayed.map((item) => {
-              const rawStatus = item.status || "pending";
-              let s = statusStyle[rawStatus as keyof typeof statusStyle] || statusStyle.pending;
-              if (item.handled_by && rawStatus === "pending") {
-                s = { bg: "rgba(43, 111, 119, 0.12)", color: "#2b6f77", label: `Ditangani: ${item.handled_by}` };
-              }
-              return (
-                <div key={item.id} onClick={() => router.push(`/ahli-gizi/pasien/${item.id}`)} className="flex cursor-pointer items-start gap-4 rounded-lg border-b border-surface-container px-2 py-4 transition-colors hover:bg-surface-low last:border-b-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/8 font-headline text-base font-bold text-primary">{item.full_name?.[0]?.toUpperCase() ?? "P"}</div>
+              const effStatus = getEffectiveStatus(item);
+              const baseStyle = statusStyle[effStatus];
+              const badgeLabel =
+                effStatus === "active" && item.handled_by
+                  ? `Ditangani: ${item.handled_by}`
+                  : baseStyle.label;
+              const isBusy = busyId === item.id;
 
-                  <div className="min-w-0 flex-1">
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="font-headline text-sm font-bold text-on-surface">{item.full_name || "Pasien"}</span>
-                      <span className="font-mono text-[11px] text-outline">{formatDate(item.created_at)}</span>
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => router.push(`/ahli-gizi/pasien/${item.id}`)}
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-lg border-b border-surface-container px-2 py-4 transition-colors hover:bg-surface-low last:border-b-0 cursor-pointer">
+                  <div className="flex min-w-0 flex-1 items-start gap-4">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/8 font-headline text-base font-bold text-primary">
+                      {item.full_name?.[0]?.toUpperCase() ?? "P"}
                     </div>
-                    <div className="mb-2 truncate text-[13px] leading-normal text-on-surface-variant">{item.coach_message || "Rujukan pemeriksaan gizi lanjutan"}</div>
-                    <span className="inline-block rounded-md px-2.5 py-0.5 font-mono text-[11px] font-semibold" style={{ background: s.bg, color: s.color }}>
-                      {s.label}
-                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-headline text-sm font-bold text-on-surface">{item.full_name || "Pasien"}</span>
+                        <span className="font-mono text-[11px] text-outline">{formatDate(item.created_at)}</span>
+                      </div>
+                      <div className="mb-2 truncate text-[13px] leading-normal text-on-surface-variant">
+                        {item.coach_message || "Rujukan pemeriksaan gizi lanjutan"}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="inline-block rounded-md px-2.5 py-0.5 font-mono text-[11px] font-semibold"
+                          style={{ background: baseStyle.bg, color: baseStyle.color }}>
+                          {badgeLabel}
+                        </span>
+                        {item.nutritionist_notes?.trim() && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-surface-low px-2 py-0.5 font-mono text-[10px] font-medium text-on-surface-variant border border-surface-high">
+                            <span className="material-symbols-outlined text-[13px] text-primary">description</span>
+                            Ada Catatan Klinis
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
+                  {/* ── Direct Status Actions ── */}
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <button onClick={(e) => handleDelete(item.id, e)} title="Hapus Konsultasi" className="flex cursor-pointer items-center justify-center rounded-md p-1.5 text-outline transition-colors hover:bg-error-container hover:text-error">
+                    {effStatus === "pending" && (
+                      <>
+                        <button
+                          onClick={(e) => handleTakeOver(item, e)}
+                          disabled={isBusy}
+                          className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
+                          Tangani
+                        </button>
+                        <button
+                          onClick={(e) => handleQuickStatus(item.id, "cancelled", e)}
+                          disabled={isBusy}
+                          className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:border-error/30 hover:bg-error-container hover:text-error disabled:opacity-50">
+                          Batalkan
+                        </button>
+                      </>
+                    )}
+
+                    {effStatus === "active" && (
+                      <>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            router.push(`/ahli-gizi/pasien/${item.id}`);
+                          }}
+                          className="cursor-pointer rounded-md bg-[#2b6f77] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90">
+                          Lanjutkan Chat
+                        </button>
+                        <button
+                          onClick={(e) => handleQuickStatus(item.id, "completed", e)}
+                          disabled={isBusy}
+                          className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
+                          Selesaikan
+                        </button>
+                        <button
+                          onClick={(e) => handleQuickStatus(item.id, "cancelled", e)}
+                          disabled={isBusy}
+                          className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:border-error/30 hover:bg-error-container hover:text-error disabled:opacity-50">
+                          Batalkan
+                        </button>
+                      </>
+                    )}
+
+                    {(effStatus === "completed" || effStatus === "cancelled") && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          router.push(`/ahli-gizi/pasien/${item.id}`);
+                        }}
+                        className="cursor-pointer rounded-md border border-surface-high bg-surface-low px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:bg-surface-high hover:text-on-surface">
+                        Lihat Detail
+                      </button>
+                    )}
+
+                    <button
+                      onClick={(e) => handleDelete(item.id, e)}
+                      disabled={isBusy}
+                      title="Hapus Konsultasi"
+                      className="flex cursor-pointer items-center justify-center rounded-md p-1.5 text-outline transition-colors hover:bg-error-container hover:text-error disabled:opacity-50">
                       <span className="material-symbols-outlined text-[18px]">delete</span>
                     </button>
                     <span className="material-symbols-outlined text-[18px] text-outline">chevron_right</span>

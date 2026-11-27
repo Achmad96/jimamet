@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getServerMe, getServerDashboardSummary } from "@/lib/server-api";
 import {
   getGreeting,
@@ -50,6 +51,7 @@ export default async function DashboardPage() {
   ];
 
   const meals = (summary.meals || []) as DashboardMeal[];
+  const excessCalories = Math.round(progress.calories - progress.calorieTarget);
 
   return (
     <div className="flex flex-col gap-6">
@@ -59,6 +61,31 @@ export default async function DashboardPage() {
         displayName={displayName}
         dateFormatted={dateFormatted}
       />
+
+      {/* ── Calorie Excess Clinical Warning Banner ── */}
+      {excessCalories > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-macro-protein/30 bg-macro-protein/8 px-5 py-4">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-macro-protein text-white font-mono text-sm font-bold">
+              !
+            </span>
+            <div>
+              <h3 className="font-headline text-sm font-bold text-on-surface">
+                Asupan Energi Melebihi Target Harian (+{excessCalories.toLocaleString("id-ID")} kkal)
+              </h3>
+              <p className="mt-0.5 text-xs text-on-surface-variant leading-relaxed">
+                Pertimbangkan pengurangan porsi pada jadwal makan berikutnya dan pilih alternatif menu rendah kalori tinggi serat/protein.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/dashboard/coach"
+            className="shrink-0 rounded-md bg-primary px-3.5 py-2 font-headline text-xs font-semibold text-on-primary no-underline transition-colors hover:bg-primary-container"
+          >
+            Tanya Alternatif Menu di NutriCoach →
+          </Link>
+        </div>
+      )}
 
       {/* ── 4-Column Clinical Telemetry Strip ── */}
       <DashboardTelemetryStrip

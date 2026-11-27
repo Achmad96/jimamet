@@ -123,6 +123,38 @@ class TestWhiteBoxConsultationService(unittest.TestCase):
         self.assertEqual(len(result["food_history"]), 1)
         self.assertEqual(result["consultation"]["handled_by"], "")
 
+    def test_tc_wb_053_update_invalid_status(self):
+        # TC_WB_053: Menguji validasi status konsultasi yang tidak dikenal
+        with self.assertRaises(ValueError) as ctx:
+            ConsultationService.update_consultation("123", {"status": "invalid_status"})
+        self.assertIn("Invalid status", str(ctx.exception))
+
+    @patch("api.services.consultation_service.ConsultationModel.update")
+    def test_tc_wb_054_update_active_legacy_constraint_fallback(self, mock_update):
+        # TC_WB_054: Menguji fallback otomatis saat Supabase masih memakai CHECK constraint lama
+        mock_update.side_effect = [
+            RuntimeError("violates check constraint consultations_status_check"),
+            {"id": "123", "status": "pending", "handled_by": "Dr. Sarah"},
+        ]
+        result = ConsultationService.update_consultation(
+            "123", {"status": "active", "handled_by": "Dr. Sarah"}
+        )
+        self.assertEqual(result["status"], "active")
+        self.assertEqual(mock_update.call_count, 2)
+
+    @patch("api.services.consultation_service.UserModel.find_by_id")
+    @patch("api.services.consultation_service.ConsultationModel.find_by_user")
+    def test_tc_wb_055_list_consultations_filtered_by_user_and_normalized(self, mock_find_by_user, mock_find_user):
+        # TC_WB_055: Menguji filter daftar konsultasi per user & normalisasi status 'active'
+        mock_find_by_user.return_value = [
+            {"id": "c1", "user_id": "u1", "status": "pending", "handled_by": "Dr. Sarah", "coach_message": "Halo"}
+        ]
+        mock_find_user.return_value = {"id": "u1", "full_name": "Budi", "email": "budi@mail.com"}
+        result = ConsultationService.list_consultations(user_id="u1")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["status"], "active")
+        mock_find_by_user.assert_called_once_with("u1")
+
 
 class TestWhiteBoxPredictionService(unittest.TestCase):
     """White box test suite for PredictionService.chat (Statement Coverage)."""
@@ -465,6 +497,19 @@ class TestWhiteBoxAuthService(unittest.TestCase):
         AuthService.logout(nutri_user)
         mock_update.assert_not_called()
 
+    def test_tc_wb_056_get_current_user_includes_role_and_specialization(self):
+        # TC_WB_056: Menguji /auth/me menyertakan role & spesialisasi untuk ahli gizi
+        reg_user = DummyUser(user_id=1)
+        reg_info = AuthService.get_current_user(reg_user)
+        self.assertEqual(reg_info["role"], "user")
+
+        nutri_user = DummyUser(user_id=2, username="drsarah", full_name="Dr. Sarah")
+        nutri_user.role = "nutritionist"
+        nutri_user.specialization = "Clinical Nutrition"
+        nutri_info = AuthService.get_current_user(nutri_user)
+        self.assertEqual(nutri_info["role"], "nutritionist")
+        self.assertEqual(nutri_info["specialization"], "Clinical Nutrition")
+
 
 class TestWhiteBoxCoachChatService(unittest.TestCase):
     """White box test suite for CoachChatService (Statement Coverage)."""
@@ -494,6 +539,12 @@ class TestWhiteBoxCoachChatService(unittest.TestCase):
         result = CoachChatService.send_chat("123", "user", "Halo")
         self.assertEqual(result["id"], "msg_1")
         mock_create_msg.assert_called_once()
+
+        # Tolak pesan jika sesi sudah ditutup
+        mock_find_cons.return_value = {"id": "123", "status": "completed"}
+        with self.assertRaises(ValueError) as ctx_closed:
+            CoachChatService.send_chat("123", "user", "Masih bisa?")
+        self.assertIn("closed", str(ctx_closed.exception))
 
     @patch("api.models.ConsultationMessageModel.delete")
     @patch("api.models.ConsultationMessageModel.find_by_consultation")

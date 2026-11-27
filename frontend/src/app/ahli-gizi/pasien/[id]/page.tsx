@@ -21,8 +21,12 @@ export default async function ConsultationChatPage({
   const details = detailsRes.data;
   const initialProfile = (details?.profile as PatientProfile | null) || null;
   const initialFoodHistory = (details?.food_history as FoodRecord[]) || [];
-  const initialStatus = details?.consultation?.status || "pending";
+  const rawStatus = details?.consultation?.status || "pending";
+  const initialHandledBy = details?.consultation?.handled_by || "";
+  const initialStatus =
+    rawStatus === "pending" && initialHandledBy.trim() ? "active" : rawStatus;
   const initialCatatan = details?.consultation?.nutritionist_notes || "";
+  const initialCoachMessage = details?.consultation?.coach_message || "";
   const initialChat = (chatRes.data as ChatMsg[]) || [];
 
   return (
@@ -31,6 +35,8 @@ export default async function ConsultationChatPage({
       initialProfile={initialProfile}
       initialFoodHistory={initialFoodHistory}
       initialStatus={initialStatus}
+      initialHandledBy={initialHandledBy}
+      initialCoachMessage={initialCoachMessage}
       initialCatatan={initialCatatan}
       initialChat={initialChat}
     />

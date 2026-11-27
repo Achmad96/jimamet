@@ -5,13 +5,24 @@ interface PatientProfileSidebarProps {
   bmiInfo: string | null;
   catatan: string;
   savingCatatan: boolean;
+  catatanSavedMsg?: string;
   activityLabels: Record<string, string>;
   goalLabels: Record<string, string>;
   onCatatanChange: (val: string) => void;
   onSaveCatatan: () => void;
 }
 
-export function PatientProfileSidebar({ profile, bmiInfo, catatan, savingCatatan, activityLabels, goalLabels, onCatatanChange, onSaveCatatan }: PatientProfileSidebarProps) {
+export function PatientProfileSidebar({
+  profile,
+  bmiInfo,
+  catatan,
+  savingCatatan,
+  catatanSavedMsg,
+  activityLabels,
+  goalLabels,
+  onCatatanChange,
+  onSaveCatatan
+}: PatientProfileSidebarProps) {
   if (!profile) {
     return <p className="text-center text-xs text-outline py-8">Profil pasien belum lengkap.</p>;
   }
@@ -73,12 +84,19 @@ export function PatientProfileSidebar({ profile, bmiInfo, catatan, savingCatatan
           rows={4}
           value={catatan}
           onChange={(e) => onCatatanChange(e.target.value)}
-          placeholder="Instruksi pola makan khusus pasien..."
+          placeholder="Instruksi pola makan khusus pasien (akan tampil di sisi pasien)..."
           className="w-full rounded-md border border-surface-high bg-surface-low p-2.5 text-xs text-on-surface outline-none focus:border-primary focus:bg-surface-lowest"
         />
-        <button onClick={onSaveCatatan} disabled={savingCatatan} className="self-end cursor-pointer rounded-md bg-surface-container px-3 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-high disabled:opacity-50">
-          {savingCatatan ? "Menyimpan..." : "Simpan Catatan"}
-        </button>
+        <div className="flex items-center justify-between gap-2">
+          {catatanSavedMsg ? (
+            <span className="font-mono text-[10px] font-semibold text-primary">✓ {catatanSavedMsg}</span>
+          ) : (
+            <span />
+          )}
+          <button onClick={onSaveCatatan} disabled={savingCatatan} className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary hover:bg-primary-container disabled:opacity-50">
+            {savingCatatan ? "Menyimpan..." : "Simpan Catatan"}
+          </button>
+        </div>
       </div>
     </div>
   );

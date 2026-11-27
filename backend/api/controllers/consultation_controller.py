@@ -3,8 +3,8 @@ Consultation controller: consultation (referral) management.
 Thin HTTP layer — delegates to ConsultationService.
 """
 
-from rest_framework.decorators import api_view, permission_classes, authentication_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
@@ -28,23 +28,32 @@ def create_consultation(request):
 
 
 @api_view(["GET"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def list_consultations(request):
-    """Nutritionist views all incoming consultations."""
+    """
+    List consultations:
+    - Nutritionist sees all incoming patient consultations.
+    - Regular user sees only their own consultations.
+    """
     try:
-        result = ConsultationService.list_consultations()
+        is_nutritionist = getattr(request.user, "role", "user") == "nutritionist"
+        user_filter = None if is_nutritionist else request.user.id
+        result = ConsultationService.list_consultations(user_id=user_filter)
         return Response(result)
     except Exception as e:
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["PATCH"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def update_consultation(request, consultation_id):
-    """Nutritionist updates consultation status & notes."""
+    """Nutritionist updates consultation status & clinical notes."""
     try:
+        if getattr(request.user, "role", "user") != "nutritionist":
+            return Response(
+                {"error": "Hanya ahli gizi yang berwenang memperbarui status dan catatan konsultasi."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         result = ConsultationService.update_consultation(
             consultation_id,
             request.data,
@@ -57,11 +66,15 @@ def update_consultation(request, consultation_id):
 
 
 @api_view(["DELETE"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def delete_consultation(request, consultation_id):
     """Nutritionist deletes a consultation session."""
     try:
+        if getattr(request.user, "role", "user") != "nutritionist":
+            return Response(
+                {"error": "Hanya ahli gizi yang berwenang menghapus konsultasi."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         ConsultationService.delete_consultation(consultation_id)
         return Response({"message": "Consultation deleted successfully."})
     except Exception as e:
@@ -69,11 +82,15 @@ def delete_consultation(request, consultation_id):
 
 
 @api_view(["GET"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def get_patient_details(request, consultation_id):
     """Nutritionist gets patient profile and food history for a consultation."""
     try:
+        if getattr(request.user, "role", "user") != "nutritionist":
+            return Response(
+                {"error": "Hanya ahli gizi yang berwenang mengakses detail klinis pasien."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         result = ConsultationService.get_patient_details(consultation_id)
         return Response(result)
     except ValueError as e:

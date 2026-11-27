@@ -1,4 +1,11 @@
-import { CoachSession, Consultation, ViewMode, formatRelativeTime, statusLabels } from "@/lib/coach-utils";
+import {
+  CoachSession,
+  Consultation,
+  ViewMode,
+  formatRelativeTime,
+  getEffectiveConsultationStatus,
+  statusLabels
+} from "@/lib/coach-utils";
 
 interface CoachSidebarProps {
   sidebarOpen: boolean;
@@ -12,6 +19,7 @@ interface CoachSidebarProps {
   onSelectSession: (id: string) => void;
   onDeleteSession: (e: React.MouseEvent, id: string) => void;
   onShowConsultations: () => void;
+  onRefreshConsultations: () => void;
   onSelectConsultation: (id: string) => void;
   onCloseSidebar: () => void;
 }
@@ -28,6 +36,7 @@ export function CoachSidebar({
   onSelectSession,
   onDeleteSession,
   onShowConsultations,
+  onRefreshConsultations,
   onSelectConsultation,
   onCloseSidebar,
 }: CoachSidebarProps) {
@@ -114,12 +123,25 @@ export function CoachSidebar({
 
         {/* Consultation Section */}
         <div
-          className="px-4 pt-3 pb-2 border-t border-surface-high mt-1 cursor-pointer"
+          className="flex items-center justify-between px-4 pt-3 pb-2 border-t border-surface-high mt-1 cursor-pointer"
           onClick={onShowConsultations}
         >
           <span className="font-mono text-[10px] font-semibold text-primary uppercase tracking-wider">
             Konsultasi Ahli Gizi {!consultationsLoaded && "· Muat"}
           </span>
+          {consultationsLoaded && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRefreshConsultations();
+              }}
+              className="bg-transparent border-none font-mono text-[10px] font-semibold text-outline hover:text-primary cursor-pointer p-0"
+              title="Muat ulang status konsultasi"
+            >
+              Segarkan
+            </button>
+          )}
         </div>
         {consultationsLoaded && (
           <div className="flex-1 overflow-y-auto p-2">
@@ -127,12 +149,12 @@ export function CoachSidebar({
               <div className="text-center py-7 px-3 text-outline text-xs">Belum ada tiket konsultasi</div>
             ) : (
               consultations.map((c) => {
-                const rawStatus = c.status || "pending";
-                let st = statusLabels[rawStatus] || statusLabels.pending;
-
-                if (c.handled_by && rawStatus === "pending") {
-                  st = { label: `Ditangani ${c.handled_by}`, color: "#2b6f77" };
-                }
+                const effStatus = getEffectiveConsultationStatus(c);
+                const baseSt = statusLabels[effStatus] || statusLabels.pending;
+                const st =
+                  effStatus === "active" && c.handled_by
+                    ? { label: `Ditangani ${c.handled_by}`, color: baseSt.color }
+                    : baseSt;
 
                 return (
                   <div
@@ -145,10 +167,17 @@ export function CoachSidebar({
                     onClick={() => onSelectConsultation(c.id)}
                   >
                     <div className="flex-1 overflow-hidden">
-                      <div className="text-[13px] font-semibold text-on-surface truncate">
-                        Konsultasi Klinis
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="text-[13px] font-semibold text-on-surface truncate">
+                          Konsultasi Klinis
+                        </div>
+                        {c.nutritionist_notes?.trim() && (
+                          <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-primary">
+                            Catatan
+                          </span>
+                        )}
                       </div>
-                      <div className="font-mono text-[11px] text-outline mt-0.5">
+                      <div className="font-mono text-[11px] text-outline mt-0.5 truncate">
                         <span className="font-semibold" style={{ color: st.color }}>
                           ● {st.label}
                         </span>

@@ -18,9 +18,19 @@ export interface Consultation {
   id: string;
   user_id: string;
   coach_message: string;
-  status: "pending" | "completed" | "cancelled";
+  nutritionist_notes?: string;
+  status: "pending" | "active" | "completed" | "cancelled";
   handled_by?: string;
   created_at: string;
+}
+
+export function getEffectiveConsultationStatus(
+  c: Pick<Consultation, "status" | "handled_by">
+): "pending" | "active" | "completed" | "cancelled" {
+  if (c.status === "pending" && c.handled_by?.trim()) {
+    return "active";
+  }
+  return c.status || "pending";
 }
 
 export interface ConsultationChat {
@@ -69,6 +79,7 @@ export const quickReplies = [
 
 export const statusLabels: Record<string, { label: string; color: string }> = {
   pending: { label: "Menunggu", color: "#d9822b" },
+  active: { label: "Ditangani", color: "#2b6f77" },
   completed: { label: "Selesai", color: "#143625" },
   cancelled: { label: "Dibatalkan", color: "#6f7771" },
 };

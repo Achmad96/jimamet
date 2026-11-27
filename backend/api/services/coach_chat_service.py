@@ -26,10 +26,12 @@ class CoachChatService:
         if sender not in ("user", "nutritionist"):
             raise ValueError("Sender must be user or nutritionist.")
 
-        # Verify consultation exists
+        # Verify consultation exists and is open
         k = ConsultationModel.find_by_id(consultation_id)
         if not k:
             raise ValueError("Consultation not found.")
+        if k.get("status") in ("completed", "cancelled"):
+            raise ValueError("Consultation is already closed.")
 
         return ConsultationMessageModel.create(
             {

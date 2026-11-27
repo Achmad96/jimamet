@@ -1,11 +1,16 @@
-import { ConsultationChat, formatTime } from "@/lib/coach-utils";
+import { Consultation, ConsultationChat, formatTime, getEffectiveConsultationStatus } from "@/lib/coach-utils";
 
 interface ConsultationChatViewProps {
   activeConsultationId: string | null;
+  activeConsultation: Consultation | null;
   consultationChats: ConsultationChat[];
 }
 
-export function ConsultationChatView({ activeConsultationId, consultationChats }: ConsultationChatViewProps) {
+export function ConsultationChatView({
+  activeConsultationId,
+  activeConsultation,
+  consultationChats
+}: ConsultationChatViewProps) {
   if (!activeConsultationId) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-on-surface-variant text-center p-6">
@@ -15,17 +20,71 @@ export function ConsultationChatView({ activeConsultationId, consultationChats }
           </svg>
         </div>
         <h3 className="font-headline text-lg font-bold m-0 mb-1.5 text-on-surface">Konsultasi Ahli Gizi</h3>
-        <p className="text-[13px] max-w-90 leading-relaxed">Pilih sesi konsultasi di sidebar kiri untuk membuka riwayat pesan klinis.</p>
+        <p className="text-[13px] max-w-90 leading-relaxed">Pilih sesi konsultasi di sidebar kiri untuk membuka riwayat pesan dan catatan klinis.</p>
       </div>
     );
   }
 
+  const effStatus = activeConsultation ? getEffectiveConsultationStatus(activeConsultation) : "pending";
+  const clinicalNotes = activeConsultation?.nutritionist_notes?.trim();
+
   return (
     <>
+      {/* ── Status Banner ── */}
+      {activeConsultation && (
+        <div
+          className={`rounded-lg border px-4 py-3 text-xs leading-relaxed ${
+            effStatus === "active"
+              ? "border-[#2b6f77]/30 bg-[#2b6f77]/8 text-on-surface"
+              : effStatus === "completed"
+                ? "border-primary/25 bg-primary-fixed/45 text-on-surface"
+                : effStatus === "cancelled"
+                  ? "border-surface-high bg-surface-low text-on-surface-variant"
+                  : "border-[#d9822b]/30 bg-[#d9822b]/8 text-on-surface"
+          }`}>
+          {effStatus === "pending" && (
+            <span>
+              <strong className="font-semibold text-[#d9822b]">Menunggu Penanganan:</strong> Permintaan konsultasi Anda sudah masuk antrean dan menunggu diambil alih oleh Ahli Gizi.
+            </span>
+          )}
+          {effStatus === "active" && (
+            <span>
+              <strong className="font-semibold text-[#2b6f77]">Sedang Ditangani:</strong>{" "}
+              {activeConsultation.handled_by ? `${activeConsultation.handled_by} sedang menangani sesi Anda.` : "Ahli Gizi sedang menangani sesi Anda."} Anda dapat berdiskusi secara langsung melalui chat di bawah.
+            </span>
+          )}
+          {effStatus === "completed" && (
+            <span>
+              <strong className="font-semibold text-primary">Sesi Selesai:</strong> Konsultasi ini telah diselesaikan oleh Ahli Gizi.
+            </span>
+          )}
+          {effStatus === "cancelled" && (
+            <span>
+              <strong className="font-semibold">Sesi Dibatalkan:</strong> Tiket konsultasi ini telah dibatalkan.
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* ── Clinical Notes Card (Catatan Klinis Ahli Gizi) ── */}
+      {clinicalNotes && (
+        <div className="rounded-lg border border-primary/25 bg-surface-lowest p-4 shadow-xs">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-primary">
+              Catatan Klinis Ahli Gizi
+            </span>
+            {activeConsultation?.handled_by && (
+              <span className="font-mono text-[10px] text-outline">{activeConsultation.handled_by}</span>
+            )}
+          </div>
+          <p className="m-0 whitespace-pre-wrap text-[13px] leading-relaxed text-on-surface">{clinicalNotes}</p>
+        </div>
+      )}
+
       {consultationChats.length === 0 && (
         <div className="text-center my-4 mx-auto max-w-135 text-on-surface-variant text-[13px]">
           <p>Menunggu respons dari Ahli Gizi yang bertugas...</p>
-          <p className="text-xs text-outline mt-1.5">Pesan disinkronisasikan secara langsung melalui WebSocket.</p>
+          <p className="text-xs text-outline mt-1.5">Pesan dan pembaruan status disinkronisasikan secara langsung melalui WebSocket.</p>
         </div>
       )}
 

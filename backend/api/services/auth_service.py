@@ -144,13 +144,22 @@ class AuthService:
 
     @classmethod
     def get_current_user(cls, user) -> dict:
-        """Return current user info."""
-        return {
+        """Return current user info including role and nutritionist metadata."""
+        role = getattr(user, "role", "user")
+        result = {
             "id": user.id,
             "username": user.username,
             "email": user.email,
             "full_name": user.get_full_name(),
+            "role": role,
         }
+        if role == "nutritionist":
+            raw = getattr(user, "raw_data", {}) or {}
+            specialization = getattr(user, "specialization", "") or raw.get("specialization", "")
+            result["specialization"] = specialization
+            result["spesialisasi"] = specialization
+            result["license_number"] = raw.get("license_number", "")
+        return result
 
     @classmethod
     def handle_webhook(cls, payload: dict, webhook_secret: str = "", incoming_secret: str = "") -> dict:

@@ -23,11 +23,7 @@ def detect_food_api(request):
 
     try:
         predictions = DetectionService.detect_food(image_file, fast_mode=fast_mode)
-        return JsonResponse({
-            "status": "success",
-            "message": "Deteksi berhasil",
-            "data": predictions
-        }, status=200)
+        return JsonResponse({"status": "success", "message": "Deteksi berhasil", "data": predictions}, status=200)
     except Exception as e:
         logger.error(f"Detection API error: {str(e)}")
         return JsonResponse({"status": "error", "message": str(e)}, status=500)

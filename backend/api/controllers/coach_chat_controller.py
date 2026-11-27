@@ -3,8 +3,8 @@ Coach chat controller: chat consultation (live chat between user & nutritionist)
 Thin HTTP layer — delegates to CoachChatService.
 """
 
-from rest_framework.decorators import api_view, permission_classes, authentication_classes
-from rest_framework.permissions import AllowAny
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
@@ -12,8 +12,7 @@ from api.services import CoachChatService
 
 
 @api_view(["GET"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def list_chat(request, consultation_id):
     """Get all chat messages for a consultation session."""
     try:
@@ -24,14 +23,16 @@ def list_chat(request, consultation_id):
 
 
 @api_view(["POST"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def send_chat(request, consultation_id):
     """Send a chat message. sender: 'user' or 'nutritionist'."""
     try:
+        user_role = getattr(request.user, "role", "user")
+        default_sender = "nutritionist" if user_role == "nutritionist" else "user"
+        sender = request.data.get("sender", default_sender)
         result = CoachChatService.send_chat(
             consultation_id,
-            request.data.get("sender", "user"),
+            sender,
             request.data.get("message", ""),
         )
         return Response(result, status=status.HTTP_201_CREATED)
@@ -45,8 +46,7 @@ def send_chat(request, consultation_id):
 
 
 @api_view(["DELETE"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def delete_chat(request, chat_id):
     """Delete a chat message."""
     try:

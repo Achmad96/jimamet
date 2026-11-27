@@ -62,9 +62,15 @@ export async function serverApiFetch<T>(
 // ── Specialized Server-side Fetchers ──
 
 export async function getServerMe() {
-  return serverApiFetch<{ id: string; username: string; email: string; full_name?: string; role?: string }>(
-    "/auth/me/"
-  );
+  return serverApiFetch<{
+    id: string;
+    username: string;
+    email: string;
+    full_name?: string;
+    role?: string;
+    specialization?: string;
+    spesialisasi?: string;
+  }>("/auth/me/");
 }
 
 export async function getServerProfile() {
@@ -119,7 +125,7 @@ export async function getServerFoodRecords() {
     lemak?: number;
     image?: string;
     gambar_url?: string;
-  }>>("/food-records/");
+  }>>("/food/");
 }
 
 export async function getServerConsultations() {
@@ -129,7 +135,7 @@ export async function getServerConsultations() {
     full_name?: string;
     coach_message?: string;
     nutritionist_notes?: string;
-    status: "pending" | "completed" | "cancelled";
+    status: "pending" | "active" | "completed" | "cancelled";
     handled_by?: string;
     created_at: string;
     unread_count?: number;
@@ -140,12 +146,14 @@ export async function getServerPatientDetails(consultationId: string) {
   return serverApiFetch<{
     profile: {
       full_name?: string;
+      email?: string;
       age?: number;
       weight?: number;
       height?: number;
       gender?: string;
       activity_level?: string;
       goal?: string;
+      daily_calorie_target?: number;
       target_calories?: number;
     } | null;
     food_history: Array<{
@@ -159,12 +167,13 @@ export async function getServerPatientDetails(consultationId: string) {
     }>;
     consultation: {
       id: string;
-      status: string;
+      coach_message?: string;
+      status: "pending" | "active" | "completed" | "cancelled";
       handled_by?: string;
       nutritionist_notes?: string;
       created_at: string;
     } | null;
-  }>(`/consultations/${consultationId}/patient-details/`);
+  }>(`/consultations/${consultationId}/patient/`);
 }
 
 export async function getServerChat(consultationId: string) {

@@ -47,10 +47,23 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
         logger.info("WebSocket disconnected: %s", self.room_group_name)
 
     async def receive(self, text_data):
-        """Receive message from WebSocket client and broadcast to room."""
+        """Receive message or consultation status update from WebSocket client and broadcast to room."""
         data = json.loads(text_data)
+        msg_type = data.get("type", "chat_message")
 
-        # Broadcast to room group
+        if msg_type == "consultation_update":
+            await self.channel_layer.group_send(
+                self.room_group_name,
+                {
+                    "type": "consultation_update",
+                    "status": data.get("status", ""),
+                    "handled_by": data.get("handled_by", ""),
+                    "nutritionist_notes": data.get("nutritionist_notes"),
+                },
+            )
+            return
+
+        # Broadcast chat message to room group
         await self.channel_layer.group_send(
             self.room_group_name,
             {
@@ -75,6 +88,17 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
                 }
             )
         )
+
+    async def consultation_update(self, event):
+        """Broadcast consultation status/notes changes to WebSocket clients."""
+        payload = {
+            "type": "consultation_update",
+            "status": event.get("status", ""),
+            "handled_by": event.get("handled_by", ""),
+        }
+        if event.get("nutritionist_notes") is not None:
+            payload["nutritionist_notes"] = event["nutritionist_notes"]
+        await self.send(text_data=json.dumps(payload))
 
 
 class DetectionStreamConsumer(AsyncWebsocketConsumer):

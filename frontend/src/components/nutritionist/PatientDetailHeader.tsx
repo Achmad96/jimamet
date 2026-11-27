@@ -2,23 +2,56 @@ import Link from "next/link";
 
 interface PatientDetailHeaderProps {
   consultationStatus: string;
+  onTangani: () => void;
   onComplete: () => void;
+  onCancel: () => void;
 }
 
-export function PatientDetailHeader({ consultationStatus, onComplete }: PatientDetailHeaderProps) {
+const statusMeta: Record<string, { label: string; className: string }> = {
+  pending: { label: "Menunggu", className: "bg-[#d9822b]/15 text-[#d9822b]" },
+  active: { label: "Ditangani", className: "bg-[#2b6f77]/15 text-[#2b6f77]" },
+  completed: { label: "Selesai", className: "bg-primary-fixed text-primary" },
+  cancelled: { label: "Dibatalkan", className: "bg-surface-high text-outline" }
+};
+
+export function PatientDetailHeader({
+  consultationStatus,
+  onTangani,
+  onComplete,
+  onCancel
+}: PatientDetailHeaderProps) {
+  const badge = statusMeta[consultationStatus] || statusMeta.pending;
+
   return (
-    <div className="flex items-center justify-between border-b border-surface-high p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-high p-4">
       <Link href="/ahli-gizi/pasien" className="flex items-center gap-1.5 text-xs font-semibold text-on-surface-variant hover:text-on-surface">
         <span className="material-symbols-outlined text-[18px]">arrow_back</span>
         Daftar Pasien
       </Link>
-      <div className="flex items-center gap-2">
-        {consultationStatus === "active" && (
-          <button onClick={onComplete} className="cursor-pointer rounded-md bg-macro-cal px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90">
-            Selesaikan
-          </button>
+      <div className="flex items-center gap-1.5">
+        {consultationStatus === "pending" && (
+          <>
+            <button onClick={onTangani} className="cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-on-primary hover:bg-primary-container">
+              Tangani
+            </button>
+            <button onClick={onCancel} className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2 py-1 text-xs font-semibold text-on-surface-variant hover:bg-error-container hover:text-error">
+              Batalkan
+            </button>
+          </>
         )}
-        <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${consultationStatus === "completed" ? "bg-surface-high text-outline" : "bg-primary-fixed text-primary"}`}>{consultationStatus}</span>
+        {consultationStatus === "active" && (
+          <>
+            <button onClick={onComplete} className="cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-on-primary hover:bg-primary-container">
+              Selesaikan
+            </button>
+            <button onClick={onCancel} className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2 py-1 text-xs font-semibold text-on-surface-variant hover:bg-error-container hover:text-error">
+              Batalkan
+            </button>
+          </>
+        )}
+        <span className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${badge.className}`}>
+          {badge.label}
+        </span>
       </div>
     </div>
   );

@@ -63,20 +63,28 @@ export function CoachInputBar({
   }
 
   if (viewMode === "consultation" && activeConsultation) {
+    const isCompleted = activeConsultation.status === "completed";
+    const isCancelled = activeConsultation.status === "cancelled";
     return (
       <form
         onSubmit={onSubmitConsultation}
         className="flex px-6 py-3.5 bg-surface-lowest border-t border-surface-high gap-2.5"
       >
-        {activeConsultation.status === "completed" ? (
+        {isCompleted || isCancelled ? (
           <div className="w-full py-2.5 px-3.5 text-center text-on-surface-variant text-[13px] bg-surface-low border border-surface-high rounded-md">
-            Sesi konsultasi ini telah diselesaikan oleh Ahli Gizi.
+            {isCompleted
+              ? "Sesi konsultasi ini telah diselesaikan oleh Ahli Gizi."
+              : "Sesi konsultasi ini telah dibatalkan."}
           </div>
         ) : (
           <>
             <input
               type="text"
-              placeholder="Ketik balasan untuk Ahli Gizi..."
+              placeholder={
+                activeConsultation.status === "pending" && !activeConsultation.handled_by
+                  ? "Tambahkan detail keluhan sambil menunggu Ahli Gizi..."
+                  : "Ketik balasan untuk Ahli Gizi..."
+              }
               value={consultationInput}
               onChange={(e) => onConsultationInputChange(e.target.value)}
               className="flex-1 py-2.5 px-4 border border-surface-high rounded-md bg-surface-low font-body text-sm text-on-surface outline-none transition-all focus:border-primary focus:bg-surface-lowest focus:ring-3 focus:ring-primary/10"

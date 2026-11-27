@@ -20,9 +20,9 @@ class ConsultationModel:
         return rows[0] if rows else None
 
     @classmethod
-    def find_by_user(cls, user_id) -> list:
+    def find_by_user(cls, user_id, order: str = "created_at.desc") -> list:
         """Find all consultation records for a user."""
-        return supabase.select(cls.TABLE, {"user_id": f"eq.{user_id}"})
+        return supabase.select(cls.TABLE, {"user_id": f"eq.{user_id}", "order": order})
 
     @classmethod
     def create(cls, data: dict) -> dict:
