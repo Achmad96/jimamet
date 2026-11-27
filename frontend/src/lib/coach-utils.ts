@@ -5,6 +5,15 @@ export interface CoachSession {
   updated_at: string;
 }
 
+export interface RagSource {
+  doc_key: string;
+  doc_type: "food_nutrition" | "clinical_guideline";
+  title: string;
+  source: string;
+  score: number;
+  retrieval_mode?: string;
+}
+
 export interface ChatMessage {
   id: string;
   session_id: string;
@@ -12,6 +21,7 @@ export interface ChatMessage {
   message: string;
   needs_consultation: boolean;
   sent_at: string;
+  rag_sources?: RagSource[];
 }
 
 export interface Consultation {

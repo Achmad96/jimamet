@@ -56,3 +56,4 @@ dokumen/
 *.pem
 frontend/certificates/
 **/.coverage
+backend/ml_models/rag_embeddings_*.npz

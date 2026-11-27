@@ -15,6 +15,7 @@ from google.genai import types as genai_types
 
 from api.models import UserModel, FoodRecordModel, CoachSessionModel, CoachMessageModel
 from api import cache as app_cache
+from api.services.rag_service import RAGService
 
 # Consultation trigger keywords
 _CONSULTATION_TRIGGERS = [
@@ -137,13 +138,18 @@ Ini adalah aturan yang mutlak dan tidak boleh dilanggar dalam kondisi apa pun:
 Jika terdeteksi pertanyaan medis, gunakan templat respons berikut (atau variasi yang serupa dan formal):
 *"Mohon maaf, kapasitas saya sebagai Asisten Nutrisi JIMAMET terbatas pada evaluasi gizi dan pola makan umum. Saya tidak memiliki wewenang untuk memberikan diagnosis atau saran medis terkait penyakit. Untuk memastikan kondisi kesehatan Anda tertangani dengan aman dan tepat, silakan gunakan fitur 'Chat dengan Ahli' di aplikasi ini untuk berkonsultasi langsung dengan dokter atau ahli gizi klinis kami."*
 
-**[Instruksi Tambahan Formating]**
+**[Instruksi Penggunaan Referensi RAG & Formating]**
+* Prioritaskan angka kalori, makronutrien (per 100g atau disesuaikan porsi), serta pedoman gizi dari bagian **[REFERENSI BASIS PENGETAHUAN GIZI & PANGAN INDONESIA (RAG)]** di bawah ketika relevan dengan pertanyaan pengguna. Jangan mengarang angka gizi jika data referensi tersedia.
 * Gunakan poin-poin (bullet points) atau daftar bernomor (numbered lists) jika memberikan penjelasan yang panjang agar mudah dibaca oleh pengguna.
 * Awali sapaan dengan sopan tanpa harus selalu mengulang perkenalan diri di setiap pertanyaan lanjutan.
 
 Konteks Pengguna Saat Ini:  
 {nutrition_context}
-Gunakan data ini untuk memberikan evaluasi yang lebih personal, namun tetap patuhi semua batasan yang ada.
+
+[REFERENSI BASIS PENGETAHUAN GIZI & PANGAN INDONESIA (RAG)]
+{rag_context}
+
+Gunakan data konteks pengguna dan referensi RAG ini untuk memberikan evaluasi yang akurat, terverifikasi, dan personal, namun tetap patuhi semua batasan keamanan medis yang ada.
 """
 
 
@@ -241,16 +247,31 @@ class PredictionService:
 
         # Build nutrition context
         nutrition = cls._build_nutrition_context(user_id)
+        meals_list = nutrition.get("today_meals") or []
+        meals_summary = ", ".join(meals_list[:8]) if meals_list else "Belum ada makanan tercatat hari ini"
         nutrition_context = f"""
         [DATA NUTRISI PENGGUNA HARI INI]
-        - Target Kalori Harian (BMR): {nutrition['target_calories']} kkal
+        - Target Kalori Harian (TDEE): {nutrition['target_calories']} kkal
         - Kalori Terkonsumsi: {nutrition['total_cal']} kkal
         - Protein: {nutrition['total_protein']} g
         - Karbohidrat: {nutrition['total_carbs']} g
         - Lemak: {nutrition['total_fat']} g
+        - Rincian Makanan Hari Ini: {meals_summary}
         """
 
-        system_prompt = _SYSTEM_PROMPT_TEMPLATE.format(nutrition_context=nutrition_context)
+        # Retrieve grounded knowledge from Hybrid RAG (Clinical Guidelines + Food Nutrition DB)
+        rag_result = RAGService.retrieve_coach_context(
+            message=message,
+            history=messages[-5:] if messages else [],
+            user_goal=nutrition.get("goal"),
+            top_k_foods=5,
+            top_k_guidelines=3,
+        )
+
+        system_prompt = _SYSTEM_PROMPT_TEMPLATE.format(
+            nutrition_context=nutrition_context,
+            rag_context=rag_result["context_text"],
+        )
 
         # Build chat history context
         history_context = ""
@@ -303,15 +324,22 @@ class PredictionService:
         app_cache.delete(app_cache.key_coach_sessions(user_id))
         app_cache.delete(app_cache.key_coach_session_detail(session_id))
 
-        return {"reply": ai_reply, "needs_consultation": needs_consultation, "session": updated_session}
+        return {
+            "reply": ai_reply,
+            "needs_consultation": needs_consultation,
+            "session": updated_session,
+            "rag_sources": rag_result.get("sources", []),
+        }
 
     @classmethod
     def _build_nutrition_context(cls, user_id) -> dict:
         """Gather user profile and today's nutrition data."""
         target_calories = 2000
+        goal = "maintain"
 
         profile = UserModel.find_by_id(user_id)
         if profile:
+            goal = profile.get("goal", "maintain")
             w = float(profile.get("weight") or 0)
             h = float(profile.get("height") or 0)
             a = float(profile.get("age") or 0)
@@ -326,7 +354,6 @@ class PredictionService:
                     "veryActive": 1.9,
                 }
                 tdee = bmr * factors.get(profile.get("activity_level", "moderate"), 1.55)
-                goal = profile.get("goal", "maintain")
                 if goal == "lose":
                     tdee -= 400
                 elif goal == "gain":
@@ -348,16 +375,23 @@ class PredictionService:
         total_protein = 0
         total_carbs = 0
         total_fat = 0
+        today_meals = []
         for f in food_rows:
             t = f.get("recorded_at", "")
             clean_str = t.split("+")[0].replace("Z", "")
             if clean_str:
                 dt_local = datetime.fromisoformat(clean_str) + timedelta(hours=7)
                 if dt_local.strftime("%Y-%m-%d") == today_wib:
-                    total_cal += float(f.get("calories") or 0)
-                    total_protein += float(f.get("protein") or 0)
-                    total_carbs += float(f.get("carbs") or 0)
-                    total_fat += float(f.get("fat") or 0)
+                    cals = float(f.get("calories") or 0)
+                    prot = float(f.get("protein") or 0)
+                    carbs = float(f.get("carbs") or 0)
+                    fat = float(f.get("fat") or 0)
+                    total_cal += cals
+                    total_protein += prot
+                    total_carbs += carbs
+                    total_fat += fat
+                    fname = f.get("food_name") or "Makanan"
+                    today_meals.append(f"{fname} ({round(cals)} kkal, P:{round(prot, 1)}g)")
 
         return {
             "target_calories": target_calories,
@@ -365,21 +399,31 @@ class PredictionService:
             "total_protein": total_protein,
             "total_carbs": total_carbs,
             "total_fat": total_fat,
+            "goal": goal,
+            "today_meals": today_meals,
         }
+
+    _GEMINI_CHAT_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
     @classmethod
     def _call_gemini(cls, full_prompt: str, api_key: str) -> str | None:
-        """Call Gemini API directly. Returns response text or None."""
-        try:
-            client = genai.Client(api_key=api_key)
-            response = client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=full_prompt,
-            )
-            return response.text.strip()
-        except Exception as e:
-            logger.error("[Gemini ERROR] %s: %s", type(e).__name__, e)
-            return None
+        """Call Gemini API with automatic model fallback on 503/429. Returns response text or None."""
+        client = genai.Client(
+            api_key=api_key,
+            http_options=genai_types.HttpOptions(timeout=15000),
+        )
+        for model_name in cls._GEMINI_CHAT_MODELS:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=full_prompt,
+                )
+                if response and response.text:
+                    return response.text.strip()
+            except Exception as e:
+                logger.error("[Gemini ERROR - %s] %s: %s", model_name, type(e).__name__, e)
+                continue
+        return None
 
     @classmethod
     def _call_openrouter(cls, system_prompt: str, user_message: str, api_key: str) -> str | None:

@@ -14,6 +14,8 @@ TTL_DASHBOARD = 60  # 1 min — dashboard summary
 TTL_FOOD_RECORDS = 60  # 1 min — food record listing
 TTL_COACH_SESSIONS = 30  # 30s  — coach session listing
 TTL_COACH_MESSAGES = 30  # 30s  — messages within a session
+TTL_RAG_EMBEDDING = 3600  # 1 hr — query embedding vector cache
+TTL_RAG_SEARCH = 300  # 5 min — hybrid RAG search results
 
 
 # Key Builders
@@ -46,6 +48,17 @@ def key_coach_sessions(user_id) -> str:
 
 def key_coach_session_detail(session_id) -> str:
     return _key("csdet", session_id)
+
+
+def key_rag_embedding(text: str) -> str:
+    h = hashlib.sha256(text.strip().lower().encode("utf-8")).hexdigest()[:20]
+    return _key("ragemb", h)
+
+
+def key_rag_search(query: str, doc_type: str = "", top_k: int = 5) -> str:
+    raw = f"{query.strip().lower()}|{doc_type or 'all'}|{top_k}"
+    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return _key("ragsrch", h)
 
 
 # Cache Operations

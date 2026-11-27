@@ -463,15 +463,27 @@ class DetectionService:
     @classmethod
     def _get_nutrition_data(cls, food_name: str, pil_image=None) -> dict:
         """
-        Attempts to get nutrition data via TF-IDF Information Retrieval from the CSV first.
-        If TF-IDF match is found above threshold, calls AI to estimate portion size (grams)
-        from the food image and scales the per-100g database values accordingly.
-        Also estimates fiber and sugar via AI since those are not in the CSV.
-        If no satisfactory match found in CSV (or database missing), falls back entirely to Generative AI.
+        Hybrid RAG Nutrition Lookup:
+        1. Retrieves nearest Indonesian food candidates via RAGService (hybrid dense + TF-IDF)
+           to serve as verified nutritional grounding context.
+        2. If direct TF-IDF/exact match >= 0.40 is found in CSV, uses verified per-100g macros
+           and grounds LLM portion/fiber/sugar estimation with the retrieved RAG food context.
+        3. If unmatched (< 0.40), passes top retrieved Indonesian food references into
+           `_get_nutrition_from_ai` for RAG-grounded nutritional estimation instead of zero-shot guessing.
         """
         clean_name = food_name.replace("_", " ").lower()
+        rag_food_ctx = {"candidates": [], "context_text": ""}
 
-        # 1. TF-IDF Information Retrieval lookup
+        try:
+            from api.services.rag_service import RAGService
+
+            rag_food_ctx = RAGService.retrieve_food_rag_context(food_name, top_k=5)
+        except Exception as rag_exc:
+            logger.warning(f"RAG food context retrieval skipped for '{food_name}': {rag_exc}")
+
+        rag_refs = [c["food_name"] for c in rag_food_ctx.get("candidates", [])[:3]]
+
+        # 1. High-precision TF-IDF / Exact lookup
         try:
             from api.services.nutrition_retrieval_service import NutritionRetrievalService
 
@@ -485,8 +497,12 @@ class DetectionService:
                 similarity_score = match.get("similarity_score", 1.0)
                 match_type = match.get("match_type", "tfidf_cosine")
 
-                # Estimate portion size + fiber/sugar from AI using the image
-                portion_extras = cls._estimate_portion_and_extras(matched_name, pil_image)
+                # Estimate portion size + fiber/sugar from AI grounded with RAG context
+                portion_extras = cls._estimate_portion_and_extras(
+                    matched_name,
+                    pil_image,
+                    rag_context=rag_food_ctx.get("context_text", ""),
+                )
                 portion_grams = portion_extras.get("portion_grams", 100)
                 fiber_100 = portion_extras.get("fiber_per_100g", 0)
                 sugar_100 = portion_extras.get("sugar_per_100g", 0)
@@ -507,30 +523,38 @@ class DetectionService:
                     "matched_food_name": matched_name,
                     "retrieval_score": similarity_score,
                     "retrieval_method": match_type,
+                    "rag_references": rag_refs,
                 }
         except Exception as exception:
             logger.error(f"Error during TF-IDF nutrition retrieval: {exception}")
 
-        # 2. Fallback to Generative AI if not matched in database
-        return cls._get_nutrition_from_ai(clean_name)
+        # 2. RAG-grounded Generative AI fallback when not directly matched in CSV
+        ai_res = cls._get_nutrition_from_ai(
+            clean_name,
+            rag_context=rag_food_ctx.get("context_text", ""),
+        )
+        ai_res["rag_references"] = rag_refs
+        return ai_res
 
     # ------------------------------------------------------------------ #
     #  AI-based portion + fiber/sugar estimation (for CSV-matched foods)    #
     # ------------------------------------------------------------------ #
     @classmethod
-    def _estimate_portion_and_extras(cls, food_name: str, pil_image=None) -> dict:
+    def _estimate_portion_and_extras(cls, food_name: str, pil_image=None, rag_context: str = "") -> dict:
         """
         Calls Generative AI to estimate portion size (grams) from the food image,
-        plus fiber and sugar per 100g for the given food.
+        plus fiber and sugar per 100g for the given food, grounded by RAG context.
         Returns { portion_grams, fiber_per_100g, sugar_per_100g }.
         Falls back to defaults (100g, 0, 0) if AI is unavailable.
         """
+        rag_block = f"\n{rag_context}\n" if rag_context else ""
         prompt_text = (
             f"Lihat gambar makanan ini. Makanan yang terdeteksi adalah '{food_name}'.\n"
+            f"{rag_block}"
             "Tugas Anda:\n"
             "1. Estimasi berat total porsi makanan tersebut yang terlihat di gambar (dalam gram).\n"
-            "2. Estimasi kandungan serat (fiber) per 100 gram untuk makanan ini.\n"
-            "3. Estimasi kandungan gula (sugar) per 100 gram untuk makanan ini.\n"
+            "2. Estimasi kandungan serat (fiber) per 100 gram untuk makanan ini berdasarkan komposisi bahan.\n"
+            "3. Estimasi kandungan gula (sugar) per 100 gram untuk makanan ini berdasarkan komposisi bahan.\n"
             "RESPONS WAJIB berupa JSON murni (tanpa markdown, tanpa teks tambahan):\n"
             "{\n"
             '  "portion_grams": <berat porsi dalam gram>,\n'
@@ -577,7 +601,10 @@ class DetectionService:
         """Call Gemini with image to estimate portion, fiber, sugar."""
         import time
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(
+            api_key=api_key,
+            http_options=genai_types.HttpOptions(timeout=12000),
+        )
 
         # Build contents: image (if available) + text prompt
         parts = []
@@ -586,7 +613,7 @@ class DetectionService:
         parts.append(genai_types.Part.from_text(text=prompt_text))
 
         for model_name in cls._GEMINI_MODELS:
-            for attempt in range(3):
+            for attempt in range(2):
                 try:
                     response = client.models.generate_content(
                         model=model_name,
@@ -596,9 +623,9 @@ class DetectionService:
                 except Exception as e:
                     error_str = str(e)
                     is_503 = "503" in error_str or "UNAVAILABLE" in error_str
-                    if is_503 and attempt < 2:
-                        wait = (attempt + 1) * 1.5
-                        logger.warning(f"Gemini {model_name} portion 503 for '{food_name}' " f"(attempt {attempt + 1}/3). Retrying in {wait}s...")
+                    if is_503 and attempt < 1:
+                        wait = 1.5
+                        logger.warning(f"Gemini {model_name} portion 503 for '{food_name}' (attempt {attempt + 1}/2). Retrying in {wait}s...")
                         time.sleep(wait)
                         continue
                     logger.error(f"Gemini {model_name} portion failed for '{food_name}': {e}")
@@ -654,17 +681,25 @@ class DetectionService:
             logger.error(f"Failed to parse portion response: {e}")
             return None
 
-    #  AI-based nutrition + portion estimation (full fallback)
+    #  RAG-grounded AI nutrition + portion estimation (fallback)
     @classmethod
-    def _get_nutrition_from_ai(cls, food_name: str) -> dict:
+    def _get_nutrition_from_ai(cls, food_name: str, rag_context: str = "") -> dict:
         """
         Calls Generative AI to estimate the food name (in Indonesian),
-        standard portion size, and complete macronutrients.
-        All data comes from the AI — no hardcoded defaults.
+        standard portion size, and complete macronutrients, grounded by
+        nearest verified Indonesian food items retrieved via RAG.
         """
+        rag_section = (
+            f"\n{rag_context}\n"
+            "Gunakan angka referensi pangan Indonesia terdekat di atas sebagai jangkar (anchor) "
+            "perhitungan gizi yang proporsional sesuai jenis olahan dan ukuran 1 porsi standar.\n"
+            if rag_context
+            else ""
+        )
         system_prompt = (
             "Anda adalah ahli gizi profesional Indonesia. "
-            f"Berikan estimasi nutrisi lengkap untuk 1 porsi standar makanan: '{food_name}'. "
+            f"Berikan estimasi nutrisi lengkap untuk 1 porsi standar makanan: '{food_name}'.\n"
+            f"{rag_section}"
             "RESPONS WAJIB berupa JSON murni (tanpa markdown, tanpa teks tambahan). "
             "Gunakan struktur berikut PERSIS:\n"
             "{\n"
@@ -688,16 +723,22 @@ class DetectionService:
         import requests
         import google.genai as genai
 
+        has_rag = bool(rag_context)
+
         api_key = os.environ.get("GEMINI_API_KEY")
         if api_key:
             parsed = cls._call_gemini_nutrition(genai, api_key, system_prompt, food_name)
             if parsed:
+                if has_rag and parsed.get("source") == "ai_gemini":
+                    parsed["source"] = "rag_ai_gemini"
                 return parsed
 
         openrouter_key = os.environ.get("OPENROUTER_API_KEY")
         if openrouter_key:
             parsed = cls._call_openrouter_nutrition(requests, openrouter_key, system_prompt, food_name)
             if parsed:
+                if has_rag and parsed.get("source") == "ai_openrouter":
+                    parsed["source"] = "rag_ai_openrouter"
                 return parsed
 
         logger.error(f"All AI providers failed for '{food_name}'. No API keys configured or all calls failed.")
@@ -713,22 +754,25 @@ class DetectionService:
             "source": "unavailable",
         }
 
-    _GEMINI_MODELS = ["gemini-3.8-flash"]
+    _GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
     @classmethod
     def _call_gemini_nutrition(cls, genai, api_key: str, prompt: str, food_name: str) -> dict | None:
         """
         Call Gemini API to estimate nutrition.
-        Retries up to 3 times on 503 (transient overload) with backoff,
-        then falls back to an alternative model.
+        Retries transient 503 once, then falls back across _GEMINI_MODELS.
         Returns parsed dict or None.
         """
         import time
+        from google.genai import types as genai_types
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(
+            api_key=api_key,
+            http_options=genai_types.HttpOptions(timeout=12000),
+        )
 
         for model_name in cls._GEMINI_MODELS:
-            for attempt in range(3):
+            for attempt in range(2):
                 try:
                     response = client.models.generate_content(
                         model=model_name,
@@ -739,14 +783,14 @@ class DetectionService:
                     error_str = str(e)
                     is_503 = "503" in error_str or "UNAVAILABLE" in error_str
 
-                    if is_503 and attempt < 2:
-                        wait = (attempt + 1) * 1.5  # 1.5s, 3s
-                        logger.warning(f"Gemini {model_name} returned 503 for '{food_name}' " f"(attempt {attempt + 1}/3). Retrying in {wait}s...")
+                    if is_503 and attempt < 1:
+                        wait = 1.5
+                        logger.warning(f"Gemini {model_name} returned 503 for '{food_name}' (attempt {attempt + 1}/2). Retrying in {wait}s...")
                         time.sleep(wait)
                         continue
 
                     logger.error(f"Gemini {model_name} failed for '{food_name}': {e}")
-                    break  # Non-retryable error or max retries reached, try next model
+                    break
 
         return None
 

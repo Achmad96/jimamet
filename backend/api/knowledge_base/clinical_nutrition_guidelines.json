@@ -1,0 +1,130 @@
+[
+  {
+    "doc_key": "guideline:isi_piringku_gizi_seimbang",
+    "title": "Pedoman Gizi Seimbang & Isi Piringku (Kemenkes RI)",
+    "category": "pedoman_umum",
+    "source": "Kementerian Kesehatan RI — Pedoman Gizi Seimbang (Permenkes No. 41 Tahun 2014)",
+    "keywords": ["isi piringku", "gizi seimbang", "porsi makan", "sayur", "buah", "makanan pokok", "lauk pauk", "empat pilar"],
+    "content": "Panduan 'Isi Piringku' Kementerian Kesehatan RI mengatur komposisi ideal dalam satu piring makan sekali santap: separuh (50%) piring diisi sayur dan buah (2/3 bagian sayuran dan 1/3 bagian buah-buahan), sedangkan separuh (50%) sisanya diisi makanan pokok dan lauk-pauk (2/3 bagian makanan pokok sumber karbohidrat kompleks dan 1/3 bagian lauk-pauk sumber protein hewani maupun nabati). Empat pilar Gizi Seimbang meliputi: (1) mengonsumsi anekaragam pangan, (2) membiasakan perilaku hidup bersih, (3) melakukan aktivitas fisik minimal 30 menit per hari, dan (4) memantau berat badan secara teratur untuk mempertahankan indeks massa tubuh (IMT) normal 18,5–25,0 kg/m²."
+  },
+  {
+    "doc_key": "guideline:batas_ggl_kemenkes",
+    "title": "Batas Aman Konsumsi Gula, Garam, dan Lemak (GGL)",
+    "category": "batas_konsumsi",
+    "source": "Kementerian Kesehatan RI — Permenkes No. 30 Tahun 2013 (G4-G1-L5)",
+    "keywords": ["gula", "garam", "lemak", "minyak", "natrium", "sodium", "ggl", "g4g1l5", "manis", "asin", "gorengan"],
+    "content": "Batas konsumsi harian Gula, Garam, dan Lemak (rumus G4-G1-L5 Kemenkes RI) per orang per hari adalah: (1) Gula tambahan maksimal 50 gram atau setara 4 sendok makan (~200 kkal, <10% total energi harian; ideal <5% atau 25 gram menurut WHO), (2) Garam maksimal 5 gram atau 1 sendok teh per hari (setara 2.000 mg natrium/sodium), dan (3) Lemak total maksimal 67 gram atau setara 5 sendok makan minyak goreng per hari (~20–25% dari kebutuhan kalori 2.000 kkal). Konsumsi GGL berlebih meningkatkan risiko obesitas, resistensi insulin, diabetes melitus tipe 2, hipertensi, dan penyakit kardiovaskular."
+  },
+  {
+    "doc_key": "guideline:akg_makronutrien_dewasa",
+    "title": "Angka Kecukupan Gizi (AKG) & Distribusi Makronutrien Dewasa Indonesia",
+    "category": "kebutuhan_gizi",
+    "source": "Permenkes RI No. 28 Tahun 2019 tentang Angka Kecukupan Gizi (AKG)",
+    "keywords": ["akg", "makronutrien", "proporsi kalori", "rasio makro", "protein", "karbohidrat", "lemak", "serat", "kebutuhan harian"],
+    "content": "Berdasarkan Angka Kecukupan Gizi (AKG) Indonesia (Permenkes No. 28 Tahun 2019), rata-rata kebutuhan energi dewasa usia 19–49 tahun adalah sekitar 2.150–2.650 kkal/hari untuk laki-laki dan 1.800–2.250 kkal/hari untuk perempuan, disesuaikan berat badan, tinggi badan, usia, dan aktivitas fisik. Proporsi makronutrien seimbang harian yang direkomendasikan adalah: Karbohidrat 45–65% dari total kalori (4 kkal/g), Protein 10–20% atau hingga 25–30% pada program penurunan lemak/pembentukan otot (4 kkal/g, minimal 0,8–1,0 g/kgBB untuk dewasa sehat dan 1,4–2,0 g/kgBB untuk individu aktif atau defisit kalori), Lemak 20–30% dari total kalori (9 kkal/g, lemak jenuh <10%), serta Serat Pangan 25–37 gram per hari."
+  },
+  {
+    "doc_key": "guideline:bmr_tdee_defisit_surplus",
+    "title": "Kalkulasi BMR, TDEE (Mifflin-St Jeor), Defisit & Surplus Kalori Aman",
+    "category": "manajemen_berat_badan",
+    "source": "Pedoman Gizi Klinis & Mifflin-St Jeor Equation",
+    "keywords": ["bmr", "tdee", "defisit kalori", "surplus kalori", "turun berat badan", "diet", "cutting", "bulking", "naik berat badan", "kalori harian"],
+    "content": "Basal Metabolic Rate (BMR) dihitung dengan rumus Mifflin-St Jeor: Laki-laki = (10 × berat kg) + (6,25 × tinggi cm) - (5 × usia tahun) + 5; Perempuan = (10 × berat kg) + (6,25 × tinggi cm) - (5 × usia tahun) - 161. Total Daily Energy Expenditure (TDEE) diperoleh dengan mengalikan BMR dengan faktor aktivitas: Sedentari (1,2), Aktivitas Ringan (1,375), Moderat (1,55), Aktif (1,725), Sangat Aktif (1,9). Untuk penurunan berat badan sehat dan berkelanjutan, terapkan defisit kalori moderat 300–500 kkal/hari di bawah TDEE (target penurunan 0,25–0,5 kg/minggu) dan hindari asupan di bawah 1.200 kkal/hari (perempuan) atau 1.500 kkal/hari (laki-laki) tanpa pengawasan ahli gizi agar tidak kehilangan massa otot dan melambatkan metabolisme. Untuk menaikkan massa tubuh sehat (lean gain), terapkan surplus kalori terukur 250–400 kkal/hari disertai asupan protein 1,6–2,0 g/kgBB dan latihan beban."
+  },
+  {
+    "doc_key": "guideline:protein_kuliner_indonesia",
+    "title": "Sumber Protein Berkualitas Tinggi dalam Kuliner Indonesia",
+    "category": "pemilihan_makanan",
+    "source": "Tabel Komposisi Pangan Indonesia (TKPI) — Kemenkes RI",
+    "keywords": ["tinggi protein", "sumber protein", "lauk sehat", "dada ayam", "ikan", "telur", "tempe", "tahu", "otot", "kenyang"],
+    "content": "Pilihan sumber protein berkualitas tinggi dalam hidangan Indonesia meliputi: (1) Protein hewani rendah lemak: dada ayam panggang/rebus tanpa kulit (~30–34 g protein, ~165–200 kkal per 100g tanpa tepung goreng), ikan kembung/tongkol/cakalang/tuna/bandeng (~18–26 g protein per 100g segar, kaya omega-3), telur ayam (~12,5 g protein per 100g atau ~6–7 g per butir; putih telur ~3,6 g protein & bebas lemak), serta daging sapi tanpa lemak/has dalam. (2) Protein nabati unggulan: tempe kedelai murni (~18–20 g protein & tinggi serat/probiotik per 100g, ~190–200 kkal sebelum digoreng), tahu (~8–10 g protein, ~75–85 kkal per 100g), kacang hijau, dan edamame. Mengutamakan olahan kukus, pepes, rebus, sup bening, atau bakar minim minyak menjaga rasio protein-terhadap-kalori tetap optimal."
+  },
+  {
+    "doc_key": "guideline:metode_memasak_kalori",
+    "title": "Dampak Metode Memasak (Goreng & Santan vs Kukus, Rebus, Pepes, Bakar)",
+    "category": "metode_pengolahan",
+    "source": "Pedoman Dietetik & Gizi Kuliner Indonesia",
+    "keywords": ["goreng", "deep fry", "santan", "gulai", "opor", "kukus", "rebus", "pepes", "bakar", "panggang", "minyak", "kalori tersembunyi"],
+    "content": "Metode pengolahan makanan di Indonesia sangat memengaruhi densitas kalori dan lemak: Penggorengan rendam minyak (deep-frying) seperti ayam goreng tepung, gorengan bakwan, tahu isi, atau tempe mendoan menyerap minyak 10–25% dari berat bahan (1 sdm minyak = 10g = 90 kkal), sehingga dapat menggandakan kalori dibanding bahan segarnya. Masakan bersantan kental yang dimasak lama (gulai, opor, rendang berminyak) menyumbang lemak jenuh tinggi. Alternatif pengolahan yang jauh lebih sehat adalah: pepes (bumbu rempah dibungkus daun pisang tanpa minyak), kukus, rebus/kuah bening (sayur asem, sayur bening bayam, soto bening, sop ayam tanpa kulit), tumis minim minyak (1 sdt minyak zaitun/kanola), atau bakar/panggang dengan olesan bumbu tipis."
+  },
+  {
+    "doc_key": "guideline:karbohidrat_indeks_glikemik_serat",
+    "title": "Pemilihan Karbohidrat Kompleks, Indeks Glikemik, dan Serat Pangan",
+    "category": "pemilihan_makanan",
+    "source": "Pedoman Pengelolaan Gizi & Kontrol Glikemik",
+    "keywords": ["karbohidrat kompleks", "indeks glikemik", "nasi putih", "nasi merah", "ubi", "oat", "serat", "gula darah", "kenyang lama"],
+    "content": "Karbohidrat kompleks dengan Indeks Glikemik (IG) rendah hingga sedang dicerna lebih lambat sehingga menjaga kestabilan energi dan rasa kenyang lebih lama. Contoh sumber karbohidrat kompleks lokal yang baik: beras merah, beras hitam, beras cokelat, ubi jalar rebus/kukus, singkong rebus, jagung pipil, kentang rebus dengan kulit, dan oatmeal. Sebaliknya, nasi putih porsi besar, roti tawar putih, tepung terigu olahan, dan minuman berpemanis memiliki IG tinggi yang memicu lonjakan gula darah cepat diikuti rasa lapar berulang. Mengombinasikan nasi dengan sayuran tinggi serat (kangkung, bayam, brokoli, buncis, lalapan) dan lauk berprotein menurunkan beban glikemik total makanan secara signifikan."
+  },
+  {
+    "doc_key": "guideline:mi_instan_makanan_ultra_proses",
+    "title": "Evaluasi Gizi Mi Instan, Makanan Cepat Saji, dan Camilan Ultra-Proses",
+    "category": "evaluasi_pangan",
+    "source": "Edukasi Gizi Masyarakat & Pembacaan Label Informasi Nilai Gizi BPOM",
+    "keywords": ["indomie", "mie instan", "mi instan", "fast food", "keripik", "snack", "ultra proses", "msg", "natrium tinggi"],
+    "content": "Satu bungkus mi instan goreng/kuah rata-rata mengandung 320–390 kkal, 42–57 g karbohidrat rafinasi, 14–16 g lemak (tinggi lemak jenuh dari proses penggorengan mi & minyak bumbu), hanya 7–8 g protein, serat sangat rendah (<2 g), serta natrium sangat tinggi (1.000–1.600 mg atau 50–80% batas harian 2.000 mg). Hindari kebiasaan makan 'mi instan pakai nasi' karena menumpuk karbohidrat ganda (>550 kkal) dengan minim protein dan mikronutrien. Jika sesekali mengonsumsi mi instan: gunakan maksimal setengah takaran bumbu serbuk untuk memangkas natrium, buang sebagian air rebusan pertama bila perlu, tambahkan 1–2 butir telur rebus/orak-arik atau dada ayam suwir (+12–20 g protein), dan masukkan minimal 1 mangkuk sawi hijau, pakcoy, tomat, atau wortel."
+  },
+  {
+    "doc_key": "guideline:rekomendasi_makan_malam_sehat",
+    "title": "Rekomendasi Menu Makan Malam Sehat, Tinggi Protein, & Rendah Kalori",
+    "category": "waktu_makan",
+    "source": "Panduan Praktis Dietetik Harian",
+    "keywords": ["makan malam", "dinner", "malam hari", "lapar malam", "menu malam", "begadang", "tidur"],
+    "content": "Makan malam tidak otomatis menyebabkan kenaikan berat badan selama total kalori harian masih sesuai target TDEE. Komposisi makan malam ideal (sekitar 400–550 kkal untuk target defisit/pemeliharaan) sebaiknya mengutamakan protein berkualitas (25–35 gram), sayuran tinggi serat, dan karbohidrat kompleks porsi sedang hingga kecil sekitar 2–3 jam sebelum tidur agar pencernaan nyaman. Contoh menu makan malam sehat khas Indonesia: (1) Ikan bakar/pepes ikan (120g) + nasi merah (100g) + sayur bening bayam & jagung + lalapan sambal tomat segar (~430 kkal, ~30g protein); (2) Sop dada ayam bening wortel-buncis-kentang tanpa nasi tambahan (~350 kkal, ~32g protein); (3) Pepes tahu & telur rebus + tumis capcay sayur minim minyak + nasi putih 1 centong kecil (~420 kkal, ~24g protein)."
+  },
+  {
+    "doc_key": "guideline:sarapan_dan_camilan_sehat",
+    "title": "Strategi Sarapan Bergizi & Pilihan Camilan (Snack) Rendah Kalori",
+    "category": "waktu_makan",
+    "source": "Pedoman Gizi Seimbang Kemenkes RI",
+    "keywords": ["sarapan", "pagi", "camilan", "snack", "ngemil", "buah", "yogurt", "kacang", "bubur ayam", "nasi uduk"],
+    "content": "Sarapan menyumbang sekitar 15–25% kebutuhan energi harian untuk memulihkan glukosa otak dan mencegah makan berlebihan saat siang. Waspadai sarapan tinggi lemak & karbohidrat murni tetapi rendah protein seperti nasi uduk komplit gorengan+kerupuk atau lontong sayur santan kental (>650 kkal). Pilihan sarapan seimbang (350–450 kkal): bubur ayam tanpa kerupuk dengan tambahan telur rebus & sate putih telur/ayam suwir ekstra, roti gandum + 2 telur dadar tipis + tomat/timun, atau oatmeal + pisang + susu rendah lemak. Untuk camilan sehat di sela waktu makan (100–200 kkal): buah potong segar (apel, pepaya, pisang, jambu biji, pir), edamame rebus, telur rebus, yogurt plain rendah gula, atau segenggam kecil (20–25g) kacang panggang tanpa garam."
+  },
+  {
+    "doc_key": "guideline:hidrasi_dan_minuman_manis",
+    "title": "Kebutuhan Hidrasi Harian & Bahaya Kalori Cair dari Minuman Manis",
+    "category": "hidrasi",
+    "source": "Kemenkes RI & Pedoman Hidrasi Sehat",
+    "keywords": ["air putih", "minum", "hidrasi", "dehidrasi", "es teh manis", "kopi susu", "boba", "jus", "minuman manis"],
+    "content": "Kebutuhan cairan dewasa rata-rata adalah 2,0–2,5 liter atau sekitar 8 gelas air putih per hari (atau ~30–35 ml per kg berat badan), meningkat saat cuaca panas atau berolahraga. Kalori cair dari minuman berpemanis tidak memberikan sinyal kenyang yang setara dengan makanan padat sehingga mudah memicu surplus kalori: 1 gelas es teh manis mengandung ~120–180 kkal (3–4 sdm gula), kopi susu gula aren kekinian ~220–320 kkal, dan minuman boba ~350–500 kkal. Gantilah dengan air mineral, es teh tawar, kopi hitam tanpa gula (americano), atau buah utuh dibanding jus buah kental manis."
+  },
+  {
+    "doc_key": "guideline:lemak_sehat_omega3_kolesterol",
+    "title": "Lemak Sehat (Tak Jenuh & Omega-3 Lokal) vs Lemak Jenuh dan Trans",
+    "category": "pemilihan_makanan",
+    "source": "Pedoman Gizi Kardioprotektif & TKPI",
+    "keywords": ["lemak sehat", "omega 3", "lemak jenuh", "lemak trans", "ikan kembung", "alpukat", "minyak jelantah"],
+    "content": "Tubuh tetap membutuhkan lemak sehat (20–30% kalori harian) untuk penyerapan vitamin larut lemak (A, D, E, K) dan fungsi hormon. Utamakan asam lemak tak jenuh tunggal dan ganda (omega-3): ikan laut lokal seperti ikan kembung, sarden, tongkol, cakalang, dan teri segar merupakan sumber EPA/DHA (omega-3) unggulan yang ekonomis; sumber nabati meliputi alpukat, kacang tanah/almond panggang, biji chia, dan minyak zaitun/kanola. Batasi lemak jenuh (kulit ayam, gajih/sandung lamur, jeroan, santan kental berulang, minyak sawit berlebih) di bawah 10% total kalori, dan hindari lemak trans (gorengan dengan minyak jelantah dipakai berulang kali, margarin padat/shortening pada pastri dan biskuit kemasan)."
+  },
+  {
+    "doc_key": "guideline:ukuran_rumah_tangga_porsi_indonesia",
+    "title": "Panduan Ukuran Rumah Tangga (URT) & Estimasi Gramasi Porsi Makanan Indonesia",
+    "category": "estimasi_porsi",
+    "source": "Daftar Bahan Makanan Penukar (DBMP) & TKPI Kemenkes RI",
+    "keywords": ["urt", "ukuran rumah tangga", "centong", "gram", "porsi standar", "potong sedang", "sendok makan", "kalori nasi"],
+    "content": "Acuan Ukuran Rumah Tangga (URT) standar Indonesia untuk memudahkan pemantauan porsi tanpa timbangan: (1) Nasi putih: 1 centong datar = ~100 gram (~130–175 kkal, ~28–40g karbohidrat); 1 porsi nasi bungkus/warteg penuh sering mencapai 200–250 gram (~300–430 kkal hanya dari nasi). (2) Daging ayam/ikan: 1 potong sedang tanpa tepung = ~50–80 gram; 1 dada ayam utuh fillet = ~120–150 gram. (3) Tempe: 2 potong sedang = ~50 gram (~100 kkal, ~10g protein sebelum digoreng). (4) Tahu: 1 biji besar = ~100–110 gram (~80 kkal, ~8g protein). (5) Telur ayam negeri: 1 butir sedang = ~55 gram (~75–85 kkal rebus, ~110–130 kkal jika diceplok/dadar minyak). (6) Sayuran matang ditiriskan: 1 mangkuk kecil/gelas = ~100 gram (~25–50 kkal bila bening/rebus)."
+  },
+  {
+    "doc_key": "guideline:tips_makan_warteg_padang_luar",
+    "title": "Strategi Memilih Menu Sehat saat Makan di Warteg, Rumah Makan Padang, & Kaki Lima",
+    "category": "tips_praktis",
+    "source": "Edukasi Gizi Praktis Harian",
+    "keywords": ["warteg", "nasi padang", "makan di luar", "kantoran", "anak kos", "pecel lele", "gado gado", "sate"],
+    "content": "Tips menjaga kalori dan gizi saat membeli makan di luar (Warteg, RM Padang, atau warung makan): (1) Minta nasi setengah porsi (~100–125g) dibanding porsi penuh. (2) Di RM Padang: pilih Ayam Bakar, Ayam Pop (tanpa kulit), atau Ikan Bakar/Asam Padeh dibanding gulai tunjang/otak/rendang berminyak; minta kuah gulai/bumbu rendang tidak disiram ke nasi (cukup sedikit di pinggir), dan ambil daun singkong rebus + mentimun + sambal ijo secukupnya. (3) Di Warteg: kombinasikan 1 lauk hewani tidak digoreng tepung (ikan pesmol/tongkol balado minim minyak/ayam panggang/telur bulat) + 1 lauk nabati (tempe orek basah/tahu bacem) + 2 macam sayur tumis/bening. (4) Untuk Gado-gado/Pecel/Sate Ayam: minta bumbu kacang dipisah dan gunakan secukupnya (2 sdm bumbu kacang kental menyumbang ~130–160 kkal)."
+  },
+  {
+    "doc_key": "guideline:nutrisi_olahraga_dan_pemulihan",
+    "title": "Nutrisi Olahraga: Asupan Sebelum (Pre-Workout) dan Sesudah Latihan (Post-Workout)",
+    "category": "olahraga",
+    "source": "Panduan Gizi Kebugaran & Olahraga",
+    "keywords": ["olahraga", "gym", "lari", "workout", "pre workout", "post workout", "pemulihan", "massa otot"],
+    "content": "Pengaturan nutrisi di sekitar waktu olahraga membantu performa dan pemulihan otot: (1) Sebelum olahraga (60–120 menit sebelum latihan): konsumsi karbohidrat mudah cerna berlemak rendah disertai sedikit protein (150–300 kkal), seperti 1–2 buah pisang, roti gandum selai tipis + putih telur, atau ubi rebus agar lambung nyaman dan energi stabil. (2) Sesudah olahraga (dalam 1–2 jam pasca latihan): utamakan 20–35 gram protein berkualitas tinggi (dada ayam, ikan, telur, susu tinggi protein/whey, atau tempe/tahu) dikombinasikan karbohidrat sesuai target kalori harian untuk sintesis protein otot dan pengisian ulang glikogen, serta ganti cairan tubuh yang hilang melalui keringat dengan air putih."
+  },
+  {
+    "doc_key": "guideline:mikronutrien_zat_besi_kalsium_vitamind",
+    "title": "Pemenuhan Mikronutrien Penting: Zat Besi, Kalsium, Vitamin C, dan Vitamin D",
+    "category": "mikronutrien",
+    "source": "Permenkes AKG 2019 & Pedoman Pencegahan Defisiensi Mikronutrien",
+    "keywords": ["zat besi", "kalsium", "vitamin c", "vitamin d", "vitamin", "mineral", "bayam", "teh setelah makan", "penyerapan"],
+    "content": "Selain makronutrien, kecukupan vitamin dan mineral sangat krusial bagi metabolisme energi dan daya tahan tubuh: (1) Zat Besi: zat besi heme dari pangan hewani (daging sapi merah tanpa lemak, hati ayam, ikan) diserap jauh lebih efisien dibanding zat besi non-heme nabati (bayam, kacang-kacangan, tempe). Konsumsi buah kaya Vitamin C (jeruk, jambu biji, pepaya, tomat) bersama waktu makan meningkatkan penyerapan zat besi nabati, sedangkan minum teh pekat atau kopi tepat saat/segera sesudah makan menghambat penyerapan zat besi akibat kandungan tanin/polifenol (beri jeda 1–2 jam). (2) Kalsium & Vitamin D: dipenuhi dari susu, yogurt, ikan teri/bandeng presto tulang lunak, tahu yang dipadatkan kalsium sulfat, tempe, serta paparan sinar matahari pagi yang aman."
+  }
+]

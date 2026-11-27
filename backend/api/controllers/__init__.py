@@ -45,6 +45,11 @@ from api.controllers.detection_controller import (
     detect_frame_api,
     detect_video_api,
 )
+from api.controllers.rag_controller import (
+    rag_status_api,
+    rag_search_api,
+    rag_sync_api,
+)
 
 __all__ = [
     'health_check',
@@ -56,4 +61,5 @@ __all__ = [
     'list_chat', 'send_chat', 'delete_chat',
     'coachbot_chat', 'list_sessions', 'create_session', 'get_session', 'delete_session',
     'detect_food_api', 'detect_frame_api', 'detect_video_api',
+    'rag_status_api', 'rag_search_api', 'rag_sync_api',
 ]

@@ -350,6 +350,24 @@ export async function apiSendCoachMessage(sessionId: string, message: string) {
   return { ok: res.ok, data: json };
 }
 
+export async function apiRagStatus() {
+  const res = await apiFetch("/rag/status/");
+  const json = await res.json();
+  return { ok: res.ok, data: json };
+}
+
+export async function apiRagSearch(
+  query: string,
+  k = 5,
+  docType?: "food_nutrition" | "clinical_guideline"
+) {
+  const params = new URLSearchParams({ q: query, k: String(k) });
+  if (docType) params.set("type", docType);
+  const res = await apiFetch(`/rag/search/?${params.toString()}`);
+  const json = await res.json();
+  return { ok: res.ok, data: json };
+}
+
 
 // ═══════════════════════════════════════════════════
 //  FOOD DETECTION (Real-time Vision & Video)

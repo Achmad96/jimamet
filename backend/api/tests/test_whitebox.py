@@ -457,6 +457,22 @@ class TestWhiteBoxAuthService(unittest.TestCase):
         self.assertEqual(result["token"], "ahligizi_ahli_1")
         self.assertEqual(result["user"]["full_name"], "Dr. Sarah Sp.GK")
 
+    @patch("api.supabase_client.supabase.select")
+    def test_tc_wb_028b_login_nutritionist_hashed_password_success(self, mock_select):
+        # Memastikan login nutritionist mendukung password ter-hash (pbkdf2_sha256)
+        from api.supabase_auth import hash_password
+        mock_select.return_value = [{
+            "id": "ahli_1",
+            "username": "drsarah",
+            "password": hash_password("Gizi1234!"),
+            "full_name": "Dr. Sarah Amelia, S.Gz",
+            "specialization": "Clinical Nutrition",
+            "license_number": "STR-GZ-2024-001"
+        }]
+        result = AuthService.login("drsarah", "Gizi1234!")
+        self.assertEqual(result["role"], "ahli_gizi")
+        self.assertEqual(result["token"], "ahligizi_ahli_1")
+
     @patch("api.models.UserModel.find_by_username")
     @patch("api.supabase_client.supabase.select")
     def test_tc_wb_029_login_invalid_credentials(self, mock_select, mock_find_user):

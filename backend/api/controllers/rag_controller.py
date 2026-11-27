@@ -1,0 +1,94 @@
+"""
+RAG Controller: status telemetry, hybrid retrieval search, and vector index synchronization.
+"""
+
+import logging
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.response import Response
+from rest_framework import status
+
+from api.services.rag_service import RAGService
+
+logger = logging.getLogger(__name__)
+
+_ALLOWED_DOC_TYPES = {"food_nutrition", "clinical_guideline"}
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def rag_status_api(request):
+    """Return RAG corpus & vector store status."""
+    try:
+        return Response(RAGService.get_status(), status=status.HTTP_200_OK)
+    except Exception as exc:
+        logger.exception("rag_status_api error")
+        return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def rag_search_api(request):
+    """
+    Hybrid RAG search endpoint.
+    Query params:
+    - q (required): search query string (1..300 chars)
+    - k (optional): number of results (1..20, default 5)
+    - type (optional): 'food_nutrition' or 'clinical_guideline'
+    """
+    query = (request.query_params.get("q") or "").strip()
+    if not query:
+        return Response(
+            {"error": "Query parameter 'q' wajib diisi."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if len(query) > 300:
+        return Response(
+            {"error": "Query parameter 'q' maksimal 300 karakter."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    doc_type = (request.query_params.get("type") or "").strip() or None
+    if doc_type and doc_type not in _ALLOWED_DOC_TYPES:
+        return Response(
+            {"error": "Parameter 'type' harus berupa 'food_nutrition' atau 'clinical_guideline'."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        top_k = int(request.query_params.get("k", 5))
+        top_k = max(1, min(20, top_k))
+    except ValueError:
+        return Response(
+            {"error": "Parameter 'k' harus berupa angka bulat."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        results = RAGService.search(query=query, top_k=top_k, doc_type=doc_type)
+        return Response(
+            {
+                "query": query,
+                "count": len(results),
+                "results": results,
+            },
+            status=status.HTTP_200_OK,
+        )
+    except Exception as exc:
+        logger.exception("rag_search_api error")
+        return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def rag_sync_api(request):
+    """Synchronize corpus embeddings into local cache & Supabase pgvector."""
+    try:
+        force = bool(request.data.get("force_reembed", False))
+        summary = RAGService.sync_to_pgvector(force_reembed=force)
+        return Response(summary, status=status.HTTP_200_OK)
+    except RuntimeError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+    except Exception as exc:
+        logger.exception("rag_sync_api error")
+        return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

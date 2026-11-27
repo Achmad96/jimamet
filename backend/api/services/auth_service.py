@@ -92,7 +92,8 @@ class AuthService:
             ahli_rows = supabase.select("nutritionists", {"username": f"eq.{username}"})
             if ahli_rows:
                 ag = ahli_rows[0]
-                if ag.get("password") == password:
+                stored_pw = ag.get("password") or ""
+                if verify_password(password, stored_pw) or hmac.compare_digest(stored_pw, password):
                     return {
                         "message": "Login berhasil.",
                         "token": f'ahligizi_{ag["id"]}',

@@ -62,11 +62,15 @@ export function buildAnalysisResultFromDetection(top: DetectionBox): AnalysisRes
       ? ["Data Tidak Tersedia"]
       : nut.source === "csv"
       ? ["Data Akurat (Dataset)", "Real-time Low Latency"]
+      : nut.source?.startsWith("rag_ai")
+      ? ["Estimasi AI + Referensi RAG"]
       : ["Estimasi AI"],
     recommendation: isUnavailable
       ? "Layanan AI sedang tidak tersedia. Silakan coba analisis ulang beberapa saat lagi."
       : nut.source === "csv"
       ? "Data kalori dan makronutrisi divalidasi langsung dari basis data gizi makanan Indonesia."
+      : nut.source?.startsWith("rag_ai")
+      ? "Estimasi makronutrisi dipandu oleh referensi pangan terdekat dari basis data gizi makanan Indonesia (RAG)."
       : "Nutrisi di atas merupakan estimasi model berdasarkan komposisi porsi makanan standar.",
     nutritionUnavailable: isUnavailable,
   };

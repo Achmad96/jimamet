@@ -48,6 +48,24 @@ export function CoachAiChatView({ activeSessionId, messages, isTyping, konsultas
             {msg.sender === "ai" ? (
               <div className="flex flex-col gap-2 wrap-break-word [&_p]:m-0 [&_p]:whitespace-pre-wrap [&_ul]:m-0 [&_ul]:pl-5 [&_ol]:m-0 [&_ol]:pl-5">
                 <ReactMarkdown>{msg.message}</ReactMarkdown>
+                {msg.rag_sources && msg.rag_sources.length > 0 && (
+                  <div className="mt-2 pt-2.5 border-t border-surface-high flex flex-col gap-1.5">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-outline">
+                      Sumber Referensi RAG ({msg.rag_sources.length})
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {msg.rag_sources.slice(0, 5).map((src) => (
+                        <span
+                          key={src.doc_key}
+                          title={`${src.source} (skor: ${src.score})`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-surface-low border border-surface-high font-mono text-[10px] text-on-surface-variant">
+                          <span>{src.doc_type === "clinical_guideline" ? "📘" : "🍲"}</span>
+                          <span className="truncate max-w-48">{src.title}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="m-0 whitespace-pre-wrap">{msg.message}</p>

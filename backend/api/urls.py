@@ -52,4 +52,9 @@ urlpatterns = [
     path('detect-food/', views.detect_food_api, name='detect_food_api'),
     path('detect-frame/', views.detect_frame_api, name='detect_frame_api'),
     path('detect-video/', views.detect_video_api, name='detect_video_api'),
+
+    # Hybrid RAG (Status, Search, Vector Sync)
+    path('rag/status/', views.rag_status_api, name='rag_status_api'),
+    path('rag/search/', views.rag_search_api, name='rag_search_api'),
+    path('rag/sync/', views.rag_sync_api, name='rag_sync_api'),
 ]

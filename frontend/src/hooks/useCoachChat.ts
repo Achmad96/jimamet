@@ -343,6 +343,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
             message: res.data.reply,
             needs_consultation: res.data.needs_consultation,
             sent_at: new Date().toISOString(),
+            rag_sources: Array.isArray(res.data.rag_sources) ? res.data.rag_sources : undefined,
           };
           dispatch({ type: "ADD_MESSAGE", message: aiMsg });
 

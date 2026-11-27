@@ -6,8 +6,8 @@ Proyek ini dibangun menggunakan:
 - **Frontend**: Next.js (React), TypeScript, CSS Modules
 - **Backend**: Django (Python), Django REST Framework, Daphne (ASGI)
 - **Database**: Supabase (PostgreSQL) — satu-satunya database, tidak ada SQLite
-- **AI Engine (Chat)**: Google Gemini 2.5 Flash (untuk NutriCoach AI)
-- **AI Engine (Vision)**: Ultralytics YOLOv8 (Pendeteksi Makanan via file `best.pt`)
+- **AI Engine (Chat & RAG)**: Google Gemini (`gemini-3.8-flash`) + Hybrid RAG (`gemini-embedding-001` 768-dim + Supabase `pgvector` + Dual TF-IDF RRF)
+- **AI Engine (Vision)**: Ultralytics YOLOv8 (Pendeteksi Makanan via file `JIMAMET_MODEL.pt` / `best.pt`)
 
 ---
 
@@ -156,6 +156,7 @@ Seluruh data disimpan di **Supabase (PostgreSQL)** dengan penamaan English:
 | `consultation_messages` | Chat antar user & ahli gizi |
 | `coach_sessions` | Sesi chat NutriCoach AI |
 | `coach_messages` | Pesan chat dalam sesi NutriCoach AI |
+| `rag_documents` | Vector store `pgvector(768)` pangan Indonesia & pedoman gizi klinis |
 
 ### Autentikasi — Custom Supabase Token Auth
 
@@ -282,14 +283,21 @@ jimamet2.0/
 | DELETE | `/api/food/<id>/delete/` | Hapus catatan makanan | ✅ |
 | GET | `/api/dashboard/summary/` | Ringkasan nutrisi harian | ✅ |
 
-### NutriCoach AI (Session-based)
+### NutriCoach AI (Session-based + Hybrid RAG)
 | Method | Endpoint | Deskripsi | Auth |
 |---|---|---|---|
 | GET | `/api/coach/sessions/` | List sesi chat AI | ✅ |
 | POST | `/api/coach/sessions/create/` | Buat sesi baru | ✅ |
 | GET | `/api/coach/sessions/<id>/` | Detail sesi + pesan | ✅ |
 | DELETE | `/api/coach/sessions/<id>/delete/` | Hapus sesi | ✅ |
-| POST | `/api/coach/sessions/<id>/chat/` | Kirim pesan ke AI | ✅ |
+| POST | `/api/coach/sessions/<id>/chat/` | Kirim pesan ke AI (dengan grounding RAG + sitasi `rag_sources`) | ✅ |
+
+### Hybrid RAG Knowledge Base
+| Method | Endpoint | Deskripsi | Auth |
+|---|---|---|---|
+| GET | `/api/rag/status/` | Status indeks korpus pangan, pedoman klinis, & `pgvector` | ❌ |
+| GET | `/api/rag/search/?q=...&k=5` | Pencarian hybrid (`pgvector` + TF-IDF RRF) | ❌ |
+| POST | `/api/rag/sync/` | Sinkronisasi ulang vektor embedding ke Supabase `pgvector` | ✅ |
 
 ### Konsultasi (User ↔ Ahli Gizi)
 | Method | Endpoint | Deskripsi | Auth |

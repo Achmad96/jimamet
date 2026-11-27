@@ -98,6 +98,30 @@ class SupabaseClient:
         self._handle_response(resp, "DELETE", table)
         return True
 
+    def upsert(self, table: str, data: list | dict, on_conflict: str = "doc_key") -> list | dict:
+        """UPSERT one or multiple rows using PostgREST merge-duplicates."""
+        headers = {"Prefer": "resolution=merge-duplicates,return=representation"}
+        resp = self._session.post(
+            self._url(table),
+            params={"on_conflict": on_conflict} if on_conflict else {},
+            json=data,
+            headers=headers,
+            timeout=30,
+        )
+        self._handle_response(resp, "UPSERT", table)
+        return resp.json()
+
+    def rpc(self, fn_name: str, params: dict = None) -> list:
+        """Invoke a PostgreSQL RPC function via PostgREST."""
+        url = f"{self.rest_url}/rpc/{fn_name}"
+        resp = self._session.post(
+            url,
+            json=params or {},
+            timeout=10,
+        )
+        self._handle_response(resp, "RPC", fn_name)
+        return resp.json()
+
 
 # Singleton instance
 supabase = SupabaseClient()
