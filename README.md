@@ -35,11 +35,11 @@ cd jimamet2.0
 
 1. Buat project baru di [Supabase Dashboard](https://supabase.com/dashboard).
 2. Buka menu **SQL Editor**.
-3. Salin seluruh isi file **`backend/sql/schema_v2.sql`** lalu *paste* ke SQL Editor.
+3. Salin seluruh isi file **`backend/sql/full_schema.sql`** lalu *paste* ke SQL Editor.
 4. Klik **Run** untuk membuat semua tabel + data dummy ahli gizi.
 5. Buka menu **Project Settings → API** untuk mendapatkan **Project URL** dan **Service Role Key**.
 
-> ⚠️ File `schema_v2.sql` sudah mencakup **semua** tabel dan seed data. Hanya perlu dijalankan **sekali saja**.
+> ⚠️ File `full_schema.sql` sudah mencakup **semua** tabel dan seed data. Hanya perlu dijalankan **sekali saja**.
 
 ---
 
@@ -240,7 +240,7 @@ jimamet2.0/
 │   │   └── urls.py             # API route definitions
 │   ├── config/                 # Django settings, wsgi
 │   ├── sql/
-│   │   └── schema_v2.sql       # ← Jalankan ini di Supabase SQL Editor
+│   │   └── full_schema.sql     # ← Jalankan ini di Supabase SQL Editor
 │   ├── .env.example
 │   └── requirements.txt
 ├── frontend/

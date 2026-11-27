@@ -26,7 +26,7 @@ CREATE INDEX IF NOT EXISTS rag_documents_embedding_hnsw_idx
     ON public.rag_documents
     USING hnsw (embedding vector_cosine_ops);
 
--- 4. Row Level Security (consistent with schema_v2.sql service role access)
+-- 4. Row Level Security (consistent with full_schema.sql service role access)
 ALTER TABLE public.rag_documents ENABLE ROW LEVEL SECURITY;
 
 DO $$

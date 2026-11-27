@@ -40,12 +40,12 @@ def main():
     password = os.getenv("DATABASE_PASSWORD")
     conn_string = f"postgresql://postgres:{password}@{parsed.hostname}:{parsed.port}{parsed.path}"
 
-    print("Applying schema_v2.sql...")
+    print("Applying full_schema.sql...")
     conn = psycopg2.connect(conn_string)
     conn.autocommit = True
     cursor = conn.cursor()
 
-    with open("sql/schema_v2.sql", "r", encoding="utf-8") as f:
+    with open("sql/full_schema.sql", "r", encoding="utf-8") as f:
         sql = f.read()
 
     cursor.execute(sql)
