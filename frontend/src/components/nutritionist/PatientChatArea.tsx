@@ -8,16 +8,19 @@ interface PatientChatAreaProps {
   patientName: string;
   handledBy?: string;
   coachMessage?: string;
-  wsConnected: boolean;
   chatMsgs: ChatMsg[];
   chatInput: string;
   chatSending: boolean;
   consultationStatus: string;
   chatEndRef: RefObject<HTMLDivElement | null>;
+  infoPanelOpen: boolean;
+  onOpenInfoPanel: () => void;
   onChatInputChange: (val: string) => void;
   onEditMsg: (id: string, newText: string) => Promise<boolean>;
   onDeleteMsg: (id: string) => void;
   onTangani: () => void;
+  onComplete: () => void;
+  onCancel: () => void;
   onSend: (e: FormEvent) => void;
 }
 
@@ -25,16 +28,19 @@ export function PatientChatArea({
   patientName,
   handledBy,
   coachMessage,
-  wsConnected,
   chatMsgs,
   chatInput,
   chatSending,
   consultationStatus,
   chatEndRef,
+  infoPanelOpen,
+  onOpenInfoPanel,
   onChatInputChange,
   onEditMsg,
   onDeleteMsg,
   onTangani,
+  onComplete,
+  onCancel,
   onSend
 }: PatientChatAreaProps) {
   const isClosed = consultationStatus === "completed" || consultationStatus === "cancelled";
@@ -50,24 +56,82 @@ export function PatientChatArea({
 
   return (
     <main className="flex flex-1 flex-col bg-surface min-w-0">
-      <header className="flex items-center justify-between gap-3 border-b border-surface-high bg-surface-lowest px-5 py-3.5">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-surface-high bg-surface-lowest px-5 py-3.5">
         <div className="flex min-w-0 items-center gap-3">
+          {!infoPanelOpen && (
+            <button
+              type="button"
+              onClick={onOpenInfoPanel}
+              title="Tampilkan informasi pasien"
+              aria-label="Tampilkan informasi pasien"
+              className="hidden min-[1101px]:inline-flex items-center gap-1.5 rounded-lg border border-surface-high bg-surface-low px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant hover:bg-surface-high hover:text-on-surface cursor-pointer transition-colors shrink-0"
+            >
+              <svg className="w-3.5 h-3.5 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+                <polyline points="14 9 17 12 14 15" />
+              </svg>
+              <span>Info Pasien</span>
+            </button>
+          )}
+
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary">
             <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
           </div>
           <div className="min-w-0">
-            <h3 className="font-headline text-[15px] font-bold text-on-surface truncate">Konsultasi: {patientName}</h3>
-            <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-outline">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`inline-block h-1.5 w-1.5 rounded-full ${wsConnected ? "bg-macro-fiber" : "bg-error"}`} />
-                {wsConnected ? "WebSocket Real-time Aktif" : "Offline"}
-              </span>
-              {handledBy && <span className="truncate">· Penanggung jawab: {handledBy}</span>}
+            <h3 className="font-headline text-[15px] font-bold text-on-surface truncate">
+              Konsultasi: {patientName}
+            </h3>
+            <span className="mt-0.5 block font-mono text-[11px] text-outline truncate">
+              {handledBy ? `Penanggung jawab: ${handledBy}` : "Sesi Konsultasi Klinis"}
             </span>
           </div>
         </div>
+
+        {/* Session Actions (UI/UX separated cleanly from navigation) */}
+        {!isClosed && (
+          <div className="flex items-center gap-2 shrink-0">
+            {consultationStatus === "pending" && (
+              <button
+                type="button"
+                onClick={onTangani}
+                className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-on-primary shadow-2xs transition-colors hover:bg-primary-container"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                Tangani Sesi
+              </button>
+            )}
+            {consultationStatus === "active" && (
+              <button
+                type="button"
+                onClick={onComplete}
+                className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-on-primary shadow-2xs transition-colors hover:bg-primary-container"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                  <polyline points="22 4 12 14.01 9 11.01" />
+                </svg>
+                Selesaikan Sesi
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onCancel}
+              className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-error/25 bg-surface-lowest px-3 py-1.5 text-xs font-semibold text-error transition-colors hover:bg-error-container/60"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+              </svg>
+              Batalkan
+            </button>
+          </div>
+        )}
       </header>
 
       {coachMessage && (

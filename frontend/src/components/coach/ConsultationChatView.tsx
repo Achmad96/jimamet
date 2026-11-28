@@ -112,7 +112,7 @@ export function ConsultationChatView({
       {consultationChats.length === 0 && (
         <div className="text-center my-4 mx-auto max-w-135 text-on-surface-variant text-[13px]">
           <p>Menunggu respons dari Ahli Gizi yang bertugas...</p>
-          <p className="text-xs text-outline mt-1.5">Pesan dan pembaruan status disinkronisasikan secara langsung melalui WebSocket.</p>
+          <p className="text-xs text-outline mt-1.5">Pesan dan pembaruan status disinkronisasikan secara langsung.</p>
         </div>
       )}
 

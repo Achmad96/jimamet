@@ -95,16 +95,48 @@ export function PatientDetailClient({
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>(initialChat);
   const [chatInput, setChatInput] = useState("");
   const [chatSending, setChatSending] = useState(false);
-  const [wsConnected, setWsConnected] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<"profile" | "food">("profile");
   const [consultationStatus, setConsultationStatus] = useState<string>(initialStatus);
   const [handledBy, setHandledBy] = useState<string>(initialHandledBy);
   const [catatan, setCatatan] = useState(initialCatatan);
   const [savingCatatan, setSavingCatatan] = useState(false);
   const [catatanSavedMsg, setCatatanSavedMsg] = useState("");
+  const [infoPanelOpen, setInfoPanelOpen] = useState(true);
+  const [infoPanelWidth, setInfoPanelWidth] = useState(350);
+  const [isResizingInfo, setIsResizingInfo] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const draggingInfoRef = useRef(false);
+
+  const handleInfoResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    draggingInfoRef.current = true;
+    setIsResizingInfo(true);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      if (!draggingInfoRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      const rawWidth = moveEvent.clientX - rect.left;
+      const clamped = Math.min(540, Math.max(280, rawWidth));
+      setInfoPanelWidth(clamped);
+    };
+
+    const onMouseUp = () => {
+      draggingInfoRef.current = false;
+      setIsResizingInfo(false);
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+  }, []);
 
   const notifyReceipt = useCallback(
     (status: "delivered" | "read", messageIds?: string[]) => {
@@ -137,7 +169,6 @@ export function PatientDetailClient({
 
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
-      setWsConnected(true);
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         ws.send(
           JSON.stringify({
@@ -237,12 +268,10 @@ export function PatientDetailClient({
 
     ws.onclose = () => {
       if (wsRef.current !== ws) return;
-      setWsConnected(false);
     };
 
     ws.onerror = () => {
       if (wsRef.current !== ws) return;
-      setWsConnected(false);
     };
 
     wsRef.current = ws;
@@ -533,60 +562,84 @@ export function PatientDetailClient({
   }, [profile?.weight, profile?.height]);
 
   return (
-    <div className="flex h-[calc(100vh-48px)] min-h-130 overflow-hidden rounded-xl border border-surface-high bg-surface-lowest max-[1100px]:h-auto max-[1100px]:flex-col">
+    <div
+      ref={splitContainerRef}
+      style={{ "--info-width": `${infoPanelWidth}px` } as React.CSSProperties}
+      className="flex h-[calc(100vh-48px)] min-h-130 overflow-hidden rounded-xl border border-surface-high bg-surface-lowest max-[1100px]:h-auto max-[1100px]:flex-col"
+    >
       {/* ── Left Sidebar: Patient Profile & History ── */}
-      <aside className="flex w-84 xl:w-96 shrink-0 flex-col border-r border-surface-high bg-surface-lowest max-[1100px]:w-full max-[1100px]:border-r-0 max-[1100px]:border-b">
-        <PatientDetailHeader
-          consultationStatus={consultationStatus}
-          onTangani={handleTangani}
-          onComplete={handleComplete}
-          onCancel={handleCancel}
-        />
-
-        {/* Tab Toggle */}
-        <div className="flex border-b border-surface-container bg-surface-low">
-          <button onClick={() => setSidebarTab("profile")} className={`flex-1 py-2.5 text-center text-xs font-semibold transition-colors ${sidebarTab === "profile" ? "border-b-2 border-primary bg-surface-lowest text-primary" : "text-on-surface-variant hover:text-on-surface"}`}>
-            Profil Pasien
-          </button>
-          <button onClick={() => setSidebarTab("food")} className={`flex-1 py-2.5 text-center text-xs font-semibold transition-colors ${sidebarTab === "food" ? "border-b-2 border-primary bg-surface-lowest text-primary" : "text-on-surface-variant hover:text-on-surface"}`}>
-            Log Makanan ({foodHistory.length})
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5">
-          {sidebarTab === "profile" ? (
-            <PatientProfileSidebar
-              profile={profile}
-              bmiInfo={bmiInfo}
-              catatan={catatan}
-              savingCatatan={savingCatatan}
-              catatanSavedMsg={catatanSavedMsg}
-              activityLabels={activityLabels}
-              goalLabels={goalLabels}
-              onCatatanChange={setCatatan}
-              onSaveCatatan={handleSaveCatatan}
+      {infoPanelOpen && (
+        <>
+          <aside className="flex shrink-0 flex-col border-r border-surface-high bg-surface-lowest min-[1101px]:w-(--info-width) max-[1100px]:w-full max-[1100px]:border-r-0 max-[1100px]:border-b">
+            <PatientDetailHeader
+              consultationStatus={consultationStatus}
+              onClosePanel={() => setInfoPanelOpen(false)}
             />
-          ) : (
-            <PatientFoodLogSidebar foodHistory={foodHistory} formatDateShort={formatDateShort} />
-          )}
-        </div>
-      </aside>
+
+            {/* Tab Toggle */}
+            <div className="flex border-b border-surface-container bg-surface-low">
+              <button onClick={() => setSidebarTab("profile")} className={`flex-1 py-2.5 text-center text-xs font-semibold transition-colors cursor-pointer ${sidebarTab === "profile" ? "border-b-2 border-primary bg-surface-lowest text-primary" : "text-on-surface-variant hover:text-on-surface"}`}>
+                Profil Pasien
+              </button>
+              <button onClick={() => setSidebarTab("food")} className={`flex-1 py-2.5 text-center text-xs font-semibold transition-colors cursor-pointer ${sidebarTab === "food" ? "border-b-2 border-primary bg-surface-lowest text-primary" : "text-on-surface-variant hover:text-on-surface"}`}>
+                Log Makanan ({foodHistory.length})
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              {sidebarTab === "profile" ? (
+                <PatientProfileSidebar
+                  profile={profile}
+                  bmiInfo={bmiInfo}
+                  catatan={catatan}
+                  savingCatatan={savingCatatan}
+                  catatanSavedMsg={catatanSavedMsg}
+                  activityLabels={activityLabels}
+                  goalLabels={goalLabels}
+                  onCatatanChange={setCatatan}
+                  onSaveCatatan={handleSaveCatatan}
+                />
+              ) : (
+                <PatientFoodLogSidebar foodHistory={foodHistory} formatDateShort={formatDateShort} />
+              )}
+            </div>
+          </aside>
+
+          {/* Desktop Resize Handle for Patient Info Panel */}
+          <div
+            onMouseDown={handleInfoResizeStart}
+            title="Geser untuk mengatur lebar panel informasi pasien"
+            className={`hidden min-[1101px]:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center transition-colors group ${
+              isResizingInfo ? "bg-primary/25" : "bg-transparent hover:bg-primary/15"
+            }`}
+          >
+            <span
+              className={`h-10 w-0.5 rounded-full transition-colors ${
+                isResizingInfo ? "bg-primary" : "bg-outline-variant/60 group-hover:bg-primary"
+              }`}
+            />
+          </div>
+        </>
+      )}
 
       {/* ── Right: Live Chat ── */}
       <PatientChatArea
         patientName={profile?.full_name || "Pasien"}
         handledBy={handledBy}
         coachMessage={initialCoachMessage}
-        wsConnected={wsConnected}
         chatMsgs={chatMsgs}
         chatInput={chatInput}
         chatSending={chatSending}
         consultationStatus={consultationStatus}
         chatEndRef={chatEndRef}
+        infoPanelOpen={infoPanelOpen}
+        onOpenInfoPanel={() => setInfoPanelOpen(true)}
         onChatInputChange={setChatInput}
         onEditMsg={handleEditMsg}
         onDeleteMsg={handleDeleteMsg}
         onTangani={handleTangani}
+        onComplete={handleComplete}
+        onCancel={handleCancel}
         onSend={handleSend}
       />
     </div>

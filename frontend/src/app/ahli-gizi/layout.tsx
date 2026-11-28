@@ -1,16 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { apiGetMe, apiLogout } from "@/lib/api";
+
+const MIN_MENU_WIDTH = 180;
+const MAX_MENU_WIDTH = 360;
+const DEFAULT_MENU_WIDTH = 240;
 
 export default function AhliGiziLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [user, setUser] = useState<{ full_name?: string; specialization?: string; spesialisasi?: string } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopMenuOpen, setDesktopMenuOpen] = useState(true);
+  const [menuWidth, setMenuWidth] = useState(DEFAULT_MENU_WIDTH);
+  const [isResizing, setIsResizing] = useState(false);
+  const draggingRef = useRef(false);
 
   useEffect(() => {
     apiGetMe().then(({ ok, data }) => {
@@ -22,6 +30,32 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
       setUser(data);
     });
   }, [router]);
+
+  const handleResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    draggingRef.current = true;
+    setIsResizing(true);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      if (!draggingRef.current) return;
+      const nextWidth = Math.min(MAX_MENU_WIDTH, Math.max(MIN_MENU_WIDTH, moveEvent.clientX));
+      setMenuWidth(nextWidth);
+    };
+
+    const onMouseUp = () => {
+      draggingRef.current = false;
+      setIsResizing(false);
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+  }, []);
 
   const handleLogout = async () => {
     await apiLogout();
@@ -62,27 +96,48 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
         />
       )}
 
-      {/* ── Sidebar ── */}
+      {/* ── Sidebar Menu ── */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col bg-inverse-surface px-4 py-6 text-inverse-on-surface transition-transform duration-200 ${
-          mobileMenuOpen ? "translate-x-0" : "-translate-x-full min-[901px]:translate-x-0"
-        }`}
+        style={{ "--menu-width": `${menuWidth}px` } as React.CSSProperties}
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col bg-inverse-surface px-4 py-5 text-inverse-on-surface shrink-0 transition-transform duration-200 min-[901px]:sticky min-[901px]:top-0 min-[901px]:h-screen min-[901px]:w-(--menu-width) max-[900px]:w-64 ${
+          mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
+        } ${desktopMenuOpen ? "min-[901px]:translate-x-0" : "min-[901px]:hidden"}`}
       >
-        <div className="mb-7 flex items-center gap-3 border-b border-white/8 px-2 pb-5">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/6 p-1">
-            <Image src="/jimamet_logo.webp" alt="Jimamet Logo" width={32} height={32} className="object-contain" />
-          </span>
-          <div className="min-w-0">
-            <div className="font-headline text-[15px] font-bold tracking-[-0.02em] text-inverse-on-surface truncate">
-              Jimamet Expert
-            </div>
-            <div className="mt-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8fa899]">
-              Portal Ahli Gizi
+        <div className="mb-6 flex items-center justify-between gap-2 border-b border-white/8 px-1 pb-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/6 p-1">
+              <Image src="/jimamet_logo.webp" alt="Jimamet Logo" width={28} height={28} className="object-contain" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-headline text-[14px] font-bold tracking-[-0.02em] text-inverse-on-surface truncate">
+                Jimamet Expert
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8fa899] truncate">
+                Portal Ahli Gizi
+              </div>
             </div>
           </div>
+
+          {/* Close / Collapse Sidebar Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setDesktopMenuOpen(false);
+              setMobileMenuOpen(false);
+            }}
+            title="Tutup sidebar menu"
+            aria-label="Tutup sidebar menu"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/5 text-[#b8c7be] hover:bg-white/12 hover:text-white cursor-pointer transition-colors"
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+              <polyline points="15 9 12 12 15 15" />
+            </svg>
+          </button>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1">
+        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto">
           {navItems.map((item) => {
             const active = item.href === "/ahli-gizi" ? pathname === item.href : pathname.startsWith(item.href);
             return (
@@ -90,7 +145,7 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center gap-2.5 rounded-md px-3 py-2.5 text-[13px] font-medium whitespace-nowrap transition-all ${
+                className={`flex items-center gap-2.5 rounded-md px-3 py-2.5 text-[13px] font-medium whitespace-nowrap transition-all no-underline ${
                   active
                     ? "bg-primary-fixed font-semibold text-primary"
                     : "text-[#b8c7be] hover:bg-white/6 hover:text-inverse-on-surface"
@@ -127,13 +182,28 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
               <polyline points="16 17 21 12 16 7" />
               <line x1="21" y1="12" x2="9" y2="12" />
             </svg>
-            <span>Keluar</span>
+            <span className="truncate">Keluar</span>
           </button>
+        </div>
+
+        {/* Desktop Resize Handle */}
+        <div
+          onMouseDown={handleResizeStart}
+          title="Geser untuk mengatur lebar sidebar"
+          className={`hidden min-[901px]:flex absolute inset-y-0 -right-1 w-2 cursor-col-resize items-center justify-center group z-50 ${
+            isResizing ? "bg-primary-fixed/40" : "hover:bg-primary-fixed/25"
+          }`}
+        >
+          <span
+            className={`h-8 w-0.5 rounded-full transition-colors ${
+              isResizing ? "bg-primary-fixed" : "bg-white/0 group-hover:bg-primary-fixed/70"
+            }`}
+          />
         </div>
       </aside>
 
       {/* ── Main Content ── */}
-      <div className="ml-60 flex min-h-screen flex-1 flex-col min-w-0 max-[900px]:ml-0">
+      <div className="flex min-h-screen flex-1 flex-col min-w-0">
         {/* Mobile Header */}
         <header className="hidden max-[900px]:flex items-center justify-between border-b border-surface-high bg-inverse-surface px-4 py-3 text-inverse-on-surface">
           <div className="flex items-center gap-2.5">
@@ -154,7 +224,26 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
           </button>
         </header>
 
-        <main className="flex-1 px-8 py-6 max-[900px]:px-4 max-[900px]:py-5">{children}</main>
+        <main className="flex-1 px-7 py-5 max-[900px]:px-4 max-[900px]:py-4">
+          {/* Desktop reopen button when sidebar menu is closed */}
+          {!desktopMenuOpen && (
+            <div className="hidden min-[901px]:flex items-center mb-3">
+              <button
+                type="button"
+                onClick={() => setDesktopMenuOpen(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-surface-high bg-surface-lowest px-3 py-1.5 text-xs font-semibold text-on-surface-variant shadow-2xs hover:border-outline-variant hover:text-on-surface cursor-pointer transition-colors"
+              >
+                <svg className="w-3.5 h-3.5 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <line x1="9" y1="3" x2="9" y2="21" />
+                  <polyline points="14 9 17 12 14 15" />
+                </svg>
+                Buka Menu
+              </button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

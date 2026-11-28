@@ -4,11 +4,10 @@ interface CoachHeaderProps {
   viewMode: ViewMode;
   activeSession?: CoachSession | null;
   activeConsultation: Consultation | null;
-  wsConnected: boolean;
   onOpenSidebar: () => void;
 }
 
-export function CoachHeader({ viewMode, activeSession, activeConsultation, wsConnected, onOpenSidebar }: CoachHeaderProps) {
+export function CoachHeader({ viewMode, activeSession, activeConsultation, onOpenSidebar }: CoachHeaderProps) {
   const consultStatus = activeConsultation ? getEffectiveConsultationStatus(activeConsultation) : null;
   const consultBadge = consultStatus ? statusLabels[consultStatus] : null;
 
@@ -23,7 +22,7 @@ export function CoachHeader({ viewMode, activeSession, activeConsultation, wsCon
       </button>
       {viewMode === "coach" ? (
         <>
-          <div className="w-9 h-9 rounded-[8px] bg-primary flex items-center justify-center mr-3 shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-primary flex items-center justify-center mr-3 shrink-0">
             <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
@@ -37,28 +36,34 @@ export function CoachHeader({ viewMode, activeSession, activeConsultation, wsCon
         </>
       ) : (
         <>
-          <div className="w-9 h-9 rounded-[8px] bg-macro-fat flex items-center justify-center mr-3 shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-macro-fat flex items-center justify-center mr-3 shrink-0">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
             </svg>
           </div>
-          <div>
-            <h2 className="m-0 font-headline text-[15px] font-bold text-on-surface">
+          <div className="min-w-0">
+            <h2 className="m-0 font-headline text-[15px] font-bold text-on-surface truncate">
               {consultStatus === "active" && activeConsultation?.handled_by
                 ? `Terhubung dengan ${activeConsultation.handled_by}`
                 : "Konsultasi Ahli Gizi"}
             </h2>
             <span className="font-mono text-[11px] text-on-surface-variant flex items-center gap-1.5 mt-0.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? "bg-primary" : "bg-error"}`} />
-              {wsConnected ? "Kanal Real-time" : "Terputus"}
-              {consultBadge && (
-                <span className="font-semibold" style={{ color: consultBadge.color }}>
-                  · Status: {consultBadge.label}
-                </span>
-              )}
+              <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+              Sesi Konsultasi Klinis
             </span>
           </div>
-          <div className={`ml-auto px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold whitespace-nowrap ${wsConnected ? "bg-primary/8 text-primary" : "bg-error/8 text-error"}`}>● {wsConnected ? "WebSocket Aktif" : "WebSocket Terputus"}</div>
+          {consultBadge && (
+            <div
+              className="ml-auto px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold whitespace-nowrap border"
+              style={{
+                color: consultBadge.color,
+                borderColor: `${consultBadge.color}33`,
+                backgroundColor: `${consultBadge.color}14`,
+              }}
+            >
+              ● {consultBadge.label}
+            </div>
+          )}
         </>
       )}
     </header>

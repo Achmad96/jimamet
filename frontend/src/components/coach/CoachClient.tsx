@@ -57,7 +57,6 @@ export function CoachClient({
     activeConsultationId,
     consultationChats,
     consultationSending,
-    wsConnected,
     viewMode,
     sidebarOpen,
     input,
@@ -99,7 +98,6 @@ export function CoachClient({
             viewMode={viewMode}
             activeSession={activeSession}
             activeConsultation={activeConsultation}
-            wsConnected={wsConnected}
             onOpenSidebar={() => setSidebarOpen(true)}
           />
 
