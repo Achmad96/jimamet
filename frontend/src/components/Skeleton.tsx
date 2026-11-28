@@ -237,13 +237,126 @@ export function SkeletonProfile() {
 
 /* ── Coach / NutriCoach AI Skeleton ── */
 
+interface SkeletonChatAreaProps {
+  mode?: "coach" | "consultation";
+  onOpenSidebar?: () => void;
+}
+
+export function SkeletonChatArea({ mode = "coach", onOpenSidebar }: SkeletonChatAreaProps) {
+  return (
+    <main className="flex-1 flex flex-col bg-surface min-w-0">
+      {/* Chat header skeleton (including recipient / session info & status) */}
+      <header className="flex items-center px-6 py-3.5 bg-surface-lowest border-b border-surface-high">
+        {onOpenSidebar && (
+          <button
+            type="button"
+            className="block md:hidden bg-transparent border-none cursor-pointer p-1.5 mr-2 text-on-surface"
+            onClick={onOpenSidebar}
+            aria-label="Buka sidebar"
+          >
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+        )}
+        <SkeletonLine className="w-9 h-9 rounded-[8px] mr-3 shrink-0" />
+        <div className="space-y-1.5">
+          <SkeletonLine className="h-4 w-52 max-w-[45vw]" />
+          <SkeletonLine className="h-3 w-40 max-w-[35vw]" />
+        </div>
+        {mode === "consultation" && (
+          <SkeletonCircle className="ml-auto h-6 w-32 shrink-0" />
+        )}
+      </header>
+
+      {/* Messages / Banners skeleton */}
+      <div className="flex-1 p-6 overflow-y-auto flex flex-col gap-3.5">
+        {mode === "consultation" ? (
+          <>
+            {/* Status banner skeleton */}
+            <div className="rounded-lg border border-surface-high bg-surface-lowest px-4 py-3.5">
+              <SkeletonLine className="h-3.5 w-3/4 max-w-xl" />
+            </div>
+
+            {/* Clinical notes card skeleton */}
+            <div className="rounded-lg border border-surface-high bg-surface-lowest p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <SkeletonLine className="h-2.5 w-36" />
+                <SkeletonLine className="h-2.5 w-28" />
+              </div>
+              <SkeletonLine className="h-3.5 w-64 max-w-full" />
+            </div>
+
+            {/* Consultation chat bubbles skeleton */}
+            <div className="flex w-full justify-end">
+              <div className="max-w-[75%] sm:max-w-[72%] space-y-2 rounded-lg rounded-br-sm bg-surface-container py-3.5 px-4.5">
+                <SkeletonLine className="h-3.5 w-64 max-w-[55vw]" />
+                <div className="flex justify-end pt-1">
+                  <SkeletonLine className="h-2.5 w-10" />
+                </div>
+              </div>
+            </div>
+            <div className="flex w-full justify-start">
+              <div className="max-w-[75%] sm:max-w-[72%] space-y-2 rounded-lg rounded-bl-sm border border-surface-high border-l-3 border-l-surface-highest bg-surface-lowest py-3.5 px-4.5">
+                <SkeletonLine className="h-2.5 w-24" />
+                <SkeletonLine className="h-3.5 w-56 max-w-[50vw]" />
+                <SkeletonLine className="h-3.5 w-40 max-w-[40vw]" />
+                <div className="flex justify-end pt-1">
+                  <SkeletonLine className="h-2.5 w-10" />
+                </div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex w-full justify-end">
+              <div className="max-w-[75%] sm:max-w-[72%] space-y-2 rounded-lg rounded-br-sm bg-surface-container py-3.5 px-4.5">
+                <SkeletonLine className="h-3.5 w-48 max-w-[50vw]" />
+                <div className="flex justify-end pt-1">
+                  <SkeletonLine className="h-2.5 w-10" />
+                </div>
+              </div>
+            </div>
+            <div className="flex w-full justify-start">
+              <div className="max-w-[75%] sm:max-w-[72%] space-y-2 rounded-lg rounded-bl-sm border border-surface-high bg-surface-lowest py-3.5 px-4.5">
+                <SkeletonLine className="h-3.5 w-72 max-w-[58vw]" />
+                <SkeletonLine className="h-3.5 w-60 max-w-[50vw]" />
+                <SkeletonLine className="h-3.5 w-44 max-w-[40vw]" />
+                <div className="flex justify-end pt-1">
+                  <SkeletonLine className="h-2.5 w-10" />
+                </div>
+              </div>
+            </div>
+            <div className="flex w-full justify-end">
+              <div className="max-w-[75%] sm:max-w-[72%] space-y-2 rounded-lg rounded-br-sm bg-surface-container py-3.5 px-4.5">
+                <SkeletonLine className="h-3.5 w-56 max-w-[52vw]" />
+                <div className="flex justify-end pt-1">
+                  <SkeletonLine className="h-2.5 w-10" />
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Input bar skeleton */}
+      <div className="flex px-6 py-3.5 bg-surface-lowest border-t border-surface-high gap-2.5">
+        <SkeletonLine className="h-[42px] flex-1 rounded-md" />
+        <SkeletonLine className="h-[42px] w-[42px] rounded-md shrink-0" />
+      </div>
+    </main>
+  );
+}
+
 export function SkeletonCoach() {
   return (
-    <div className="flex h-[calc(100vh-116px)] min-h-125 overflow-hidden rounded-xl border border-surface-high bg-surface-lowest">
+    <div className="flex h-[calc(100vh-116px)] min-h-125 overflow-hidden rounded-lg border border-surface-high bg-surface-lowest">
       {/* Sidebar */}
-      <aside className="flex w-70 shrink-0 flex-col border-r border-surface-high bg-surface-low">
-        <div className="border-b border-surface-high p-5">
-          <SkeletonLine className="mb-4 h-5 w-32" />
+      <aside className="hidden md:flex w-[280px] shrink-0 flex-col border-r border-surface-high bg-surface-low">
+        <div className="border-b border-surface-high p-4 pt-5">
+          <SkeletonLine className="mb-3.5 h-5 w-32" />
           <SkeletonLine className="h-10 w-full rounded-md" />
         </div>
         <div className="flex-1 space-y-2 overflow-hidden p-3">
@@ -257,37 +370,7 @@ export function SkeletonCoach() {
       </aside>
 
       {/* Chat area */}
-      <div className="flex flex-1 flex-col bg-surface">
-        {/* Chat header */}
-        <header className="flex items-center gap-3 border-b border-surface-high bg-surface-lowest p-4">
-          <SkeletonLine className="h-9 w-9 rounded-md" />
-          <div className="space-y-1">
-            <SkeletonLine className="h-4 w-28" />
-            <SkeletonLine className="h-3 w-16" />
-          </div>
-        </header>
-
-        {/* Messages */}
-        <div className="flex-1 space-y-4 overflow-hidden p-6">
-          <div className="flex justify-start">
-            <div className="max-w-[65%] space-y-2 rounded-xl border border-surface-high bg-surface-lowest p-4">
-              <SkeletonLine className="h-4 w-56" />
-              <SkeletonLine className="h-4 w-40" />
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <div className="max-w-[50%] space-y-2 rounded-xl bg-surface-container p-4">
-              <SkeletonLine className="h-4 w-44" />
-            </div>
-          </div>
-        </div>
-
-        {/* Input area */}
-        <div className="flex gap-3 border-t border-surface-high bg-surface-lowest p-4">
-          <SkeletonLine className="h-10 flex-1 rounded-md" />
-          <SkeletonLine className="h-10 w-10 rounded-md" />
-        </div>
-      </div>
+      <SkeletonChatArea mode="coach" />
     </div>
   );
 }

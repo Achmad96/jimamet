@@ -8,6 +8,7 @@ import { CoachHeader } from "./CoachHeader";
 import { CoachAiChatView } from "./CoachAiChatView";
 import { ConsultationChatView } from "./ConsultationChatView";
 import { CoachInputBar } from "./CoachInputBar";
+import { SkeletonChatArea } from "@/components/Skeleton";
 
 interface CoachClientProps {
   initialSessions: CoachSession[];
@@ -48,6 +49,7 @@ export function CoachClient({
     activeSessionId,
     messages,
     isTyping,
+    isChatLoading,
     consultations,
     consultationsLoaded,
     activeConsultationId,
@@ -87,54 +89,58 @@ export function CoachClient({
       />
 
       {/* ── Main Chat Area ── */}
-      <main className="flex-1 flex flex-col bg-surface min-w-0">
-        <CoachHeader
-          viewMode={viewMode}
-          activeSession={activeSession}
-          activeConsultation={activeConsultation}
-          wsConnected={wsConnected}
-          onOpenSidebar={() => setSidebarOpen(true)}
-        />
+      {isChatLoading ? (
+        <SkeletonChatArea mode={viewMode} onOpenSidebar={() => setSidebarOpen(true)} />
+      ) : (
+        <main className="flex-1 flex flex-col bg-surface min-w-0">
+          <CoachHeader
+            viewMode={viewMode}
+            activeSession={activeSession}
+            activeConsultation={activeConsultation}
+            wsConnected={wsConnected}
+            onOpenSidebar={() => setSidebarOpen(true)}
+          />
 
-        <div className="flex-1 p-6 overflow-y-auto flex flex-col gap-3.5">
-          {viewMode === "coach" && (
-            <CoachAiChatView
-              activeSessionId={activeSessionId}
-              messages={messages}
-              isTyping={isTyping}
-              konsultasiStatus={konsultasiStatus}
-              onNewSession={handleNewSession}
-              onSendMessage={sendMessage}
-              onKirimKonsultasi={handleKirimKonsultasi}
-            />
-          )}
+          <div className="flex-1 p-6 overflow-y-auto flex flex-col gap-3.5">
+            {viewMode === "coach" && (
+              <CoachAiChatView
+                activeSessionId={activeSessionId}
+                messages={messages}
+                isTyping={isTyping}
+                konsultasiStatus={konsultasiStatus}
+                onNewSession={handleNewSession}
+                onSendMessage={sendMessage}
+                onKirimKonsultasi={handleKirimKonsultasi}
+              />
+            )}
 
-          {viewMode === "consultation" && (
-            <ConsultationChatView
-              activeConsultationId={activeConsultationId}
-              activeConsultation={activeConsultation}
-              consultationChats={consultationChats}
-            />
-          )}
+            {viewMode === "consultation" && (
+              <ConsultationChatView
+                activeConsultationId={activeConsultationId}
+                activeConsultation={activeConsultation}
+                consultationChats={consultationChats}
+              />
+            )}
 
-          <div ref={messagesEndRef} />
-        </div>
+            <div ref={messagesEndRef} />
+          </div>
 
-        {/* ── Input Bar Component ── */}
-        <CoachInputBar
-          viewMode={viewMode}
-          activeSessionId={activeSessionId}
-          activeConsultation={activeConsultation}
-          input={input}
-          consultationInput={consultationInput}
-          isTyping={isTyping}
-          consultationSending={consultationSending}
-          onInputChange={setInput}
-          onConsultationInputChange={setConsultationInput}
-          onSubmitCoach={handleCoachSubmit}
-          onSubmitConsultation={handleSendConsultationChat}
-        />
-      </main>
+          {/* ── Input Bar Component ── */}
+          <CoachInputBar
+            viewMode={viewMode}
+            activeSessionId={activeSessionId}
+            activeConsultation={activeConsultation}
+            input={input}
+            consultationInput={consultationInput}
+            isTyping={isTyping}
+            consultationSending={consultationSending}
+            onInputChange={setInput}
+            onConsultationInputChange={setConsultationInput}
+            onSubmitCoach={handleCoachSubmit}
+            onSubmitConsultation={handleSendConsultationChat}
+          />
+        </main>
+      )}
     </div>
   );
 }

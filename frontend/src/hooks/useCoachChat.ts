@@ -25,6 +25,7 @@ interface CoachChatState {
   activeSessionId: string | null;
   messages: ChatMessage[];
   isTyping: boolean;
+  isChatLoading: boolean;
   consultations: Consultation[];
   consultationsLoaded: boolean;
   activeConsultationId: string | null;
@@ -41,6 +42,16 @@ interface CoachChatState {
 type CoachChatAction =
   | { type: "SET_SESSIONS"; sessions: CoachSession[] }
   | { type: "SELECT_SESSION"; sessionId: string }
+  | { type: "SELECT_DRAFT_SESSION" }
+  | { type: "START_SESSION_LOAD"; sessionId: string }
+  | { type: "FINISH_SESSION_LOAD"; messages: ChatMessage[] }
+  | {
+      type: "FINISH_INITIAL_LOAD";
+      sessions: CoachSession[];
+      activeSessionId: string;
+      messages: ChatMessage[];
+    }
+  | { type: "SET_CHAT_LOADING"; loading: boolean }
   | { type: "SET_MESSAGES"; messages: ChatMessage[] }
   | { type: "ADD_MESSAGE"; message: ChatMessage }
   | { type: "UPDATE_SESSION"; session: CoachSession }
@@ -53,6 +64,13 @@ type CoachChatAction =
       patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">>;
     }
   | { type: "SELECT_CONSULTATION"; consultationId: string }
+  | { type: "START_CONSULTATION_LOAD"; consultationId: string }
+  | {
+      type: "FINISH_CONSULTATION_LOAD";
+      chats: ConsultationChat[];
+      consultations?: Consultation[];
+      wsConnected: boolean;
+    }
   | { type: "SET_CONSULTATION_CHATS"; chats: ConsultationChat[] }
   | { type: "ADD_CONSULTATION_CHAT"; chat: ConsultationChat }
   | { type: "SET_CONSULTATION_SENDING"; sending: boolean }
@@ -75,6 +93,49 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         activeConsultationId: null,
         sidebarOpen: false,
       };
+    case "SELECT_DRAFT_SESSION":
+      return {
+        ...state,
+        viewMode: "coach",
+        activeSessionId: "draft",
+        activeConsultationId: null,
+        messages: [],
+        consultationChats: [],
+        wsConnected: false,
+        isChatLoading: false,
+        sidebarOpen: false,
+        input: "",
+      };
+    case "START_SESSION_LOAD":
+      return {
+        ...state,
+        viewMode: "coach",
+        activeSessionId: action.sessionId,
+        activeConsultationId: null,
+        messages: [],
+        consultationChats: [],
+        wsConnected: false,
+        isChatLoading: true,
+        sidebarOpen: false,
+      };
+    case "FINISH_SESSION_LOAD":
+      return {
+        ...state,
+        messages: action.messages,
+        isChatLoading: false,
+      };
+    case "FINISH_INITIAL_LOAD":
+      return {
+        ...state,
+        viewMode: "coach",
+        sessions: action.sessions,
+        activeSessionId: action.activeSessionId,
+        activeConsultationId: null,
+        messages: action.messages,
+        isChatLoading: false,
+      };
+    case "SET_CHAT_LOADING":
+      return { ...state, isChatLoading: action.loading };
     case "SET_MESSAGES":
       return { ...state, messages: action.messages };
     case "ADD_MESSAGE":
@@ -113,6 +174,27 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         activeConsultationId: action.consultationId,
         activeSessionId: null,
         sidebarOpen: false,
+      };
+    case "START_CONSULTATION_LOAD":
+      return {
+        ...state,
+        viewMode: "consultation",
+        activeConsultationId: action.consultationId,
+        activeSessionId: null,
+        consultationChats: [],
+        messages: [],
+        wsConnected: false,
+        isChatLoading: true,
+        sidebarOpen: false,
+      };
+    case "FINISH_CONSULTATION_LOAD":
+      return {
+        ...state,
+        consultationChats: action.chats,
+        consultations: action.consultations ?? state.consultations,
+        consultationsLoaded: action.consultations ? true : state.consultationsLoaded,
+        wsConnected: action.wsConnected,
+        isChatLoading: false,
       };
     case "SET_CONSULTATION_CHATS":
       return { ...state, consultationChats: action.chats };
@@ -157,6 +239,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
     activeSessionId: initialSessions.length > 0 ? initialSessions[0].id : "draft",
     messages: initialMessages,
     isTyping: false,
+    isChatLoading: initialSessions.length === 0,
     consultations: initialConsultations,
     consultationsLoaded: initialConsultations.length > 0,
     activeConsultationId: null,
@@ -172,6 +255,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const loadRequestIdRef = useRef(0);
 
   // Derived values using useMemo
   const activeSession = useMemo(
@@ -191,13 +275,19 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
   // Auto-scroll on chat changes
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [state.messages, state.isTyping, state.consultationChats]);
+    if (!state.isChatLoading) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [state.messages, state.isTyping, state.consultationChats, state.isChatLoading]);
 
   // Clean up WebSocket on unmount
   useEffect(() => {
     return () => {
       if (wsRef.current) {
+        wsRef.current.onopen = null;
+        wsRef.current.onmessage = null;
+        wsRef.current.onclose = null;
+        wsRef.current.onerror = null;
         wsRef.current.close();
         wsRef.current = null;
       }
@@ -209,25 +299,36 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
     if (initialSessions.length > 0) return;
 
     let ignore = false;
+    const reqId = ++loadRequestIdRef.current;
+
     apiListCoachSessions()
       .then(async ({ ok, data }) => {
-        if (ignore) return;
-        if (ok && Array.isArray(data)) {
-          dispatch({ type: "SET_SESSIONS", sessions: data });
-          if (data.length > 0) {
-            const firstId = data[0].id;
-            dispatch({ type: "SELECT_SESSION", sessionId: firstId });
-            const res = await apiGetCoachSession(firstId);
-            if (!ignore && res.ok) {
-              dispatch({ type: "SET_MESSAGES", messages: res.data.messages || [] });
-            }
-          } else {
-            dispatch({ type: "SELECT_SESSION", sessionId: "draft" });
-            dispatch({ type: "SET_MESSAGES", messages: [] });
-          }
+        if (ignore || reqId !== loadRequestIdRef.current) return;
+        if (ok && Array.isArray(data) && data.length > 0) {
+          const firstId = data[0].id;
+          const res = await apiGetCoachSession(firstId);
+          if (ignore || reqId !== loadRequestIdRef.current) return;
+          dispatch({
+            type: "FINISH_INITIAL_LOAD",
+            sessions: data,
+            activeSessionId: firstId,
+            messages: res.ok ? res.data.messages || [] : [],
+          });
+        } else {
+          dispatch({
+            type: "FINISH_INITIAL_LOAD",
+            sessions: ok && Array.isArray(data) ? data : [],
+            activeSessionId: "draft",
+            messages: [],
+          });
         }
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.error(err);
+        if (!ignore && reqId === loadRequestIdRef.current) {
+          dispatch({ type: "SET_CHAT_LOADING", loading: false });
+        }
+      });
 
     return () => {
       ignore = true;
@@ -237,38 +338,54 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
   // Stable callbacks using useCallback
   const closeWs = useCallback(() => {
     if (wsRef.current) {
-      wsRef.current.close();
+      const oldWs = wsRef.current;
       wsRef.current = null;
+      oldWs.onopen = null;
+      oldWs.onmessage = null;
+      oldWs.onclose = null;
+      oldWs.onerror = null;
+      oldWs.close();
       dispatch({ type: "SET_WS_CONNECTED", connected: false });
     }
   }, []);
 
   const selectSession = useCallback(
     async (sessionId: string) => {
-      closeWs();
-      dispatch({ type: "SELECT_SESSION", sessionId });
-      if (sessionId === "draft") {
-        dispatch({ type: "SET_MESSAGES", messages: [] });
+      if (state.viewMode === "coach" && state.activeSessionId === sessionId && !state.isChatLoading) {
         return;
       }
+
+      const reqId = ++loadRequestIdRef.current;
+      closeWs();
+
+      if (sessionId === "draft") {
+        dispatch({ type: "SELECT_DRAFT_SESSION" });
+        return;
+      }
+
+      dispatch({ type: "START_SESSION_LOAD", sessionId });
       try {
         const { ok, data } = await apiGetCoachSession(sessionId);
-        if (ok) {
-          dispatch({ type: "SET_MESSAGES", messages: data.messages || [] });
-        }
+        if (reqId !== loadRequestIdRef.current) return;
+        dispatch({
+          type: "FINISH_SESSION_LOAD",
+          messages: ok ? data.messages || [] : [],
+        });
       } catch (e) {
         console.error(e);
+        if (reqId === loadRequestIdRef.current) {
+          dispatch({ type: "FINISH_SESSION_LOAD", messages: [] });
+        }
       }
     },
-    [closeWs]
+    [closeWs, state.viewMode, state.activeSessionId, state.isChatLoading]
   );
 
   // When creating a new session, do not persist to backend until first message is sent
   const handleNewSession = useCallback(() => {
+    loadRequestIdRef.current += 1;
     closeWs();
-    dispatch({ type: "SELECT_SESSION", sessionId: "draft" });
-    dispatch({ type: "SET_MESSAGES", messages: [] });
-    dispatch({ type: "SET_INPUT", input: "" });
+    dispatch({ type: "SELECT_DRAFT_SESSION" });
   }, [closeWs]);
 
   const handleDeleteSession = useCallback(
@@ -280,8 +397,8 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         if (ok) {
           dispatch({ type: "REMOVE_SESSION", sessionId });
           if (state.activeSessionId === sessionId) {
-            dispatch({ type: "SELECT_SESSION", sessionId: "draft" });
-            dispatch({ type: "SET_MESSAGES", messages: [] });
+            loadRequestIdRef.current += 1;
+            dispatch({ type: "SELECT_DRAFT_SESSION" });
           }
         }
       } catch (e) {
@@ -390,81 +507,142 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
   }, [state.consultationsLoaded, loadConsultations]);
 
   const connectWebSocket = useCallback(
-    (consultationId: string) => {
+    (consultationId: string): Promise<boolean> => {
       closeWs();
 
-      const wsUrl = getWsConsultationUrl(consultationId);
-      const ws = new WebSocket(wsUrl);
+      return new Promise((resolve) => {
+        let settled = false;
+        const settle = (connected: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve(connected);
+        };
 
-      ws.onopen = () => {
-        dispatch({ type: "SET_WS_CONNECTED", connected: true });
-      };
+        const timeoutId = setTimeout(() => {
+          settle(wsRef.current?.readyState === WebSocket.OPEN);
+        }, 1500);
 
-      ws.onmessage = (event) => {
+        let ws: WebSocket;
         try {
-          const data = JSON.parse(event.data);
-          if (data.type === "chat_message") {
-            const newMsg: ConsultationChat = {
-              id: data.id || generateTempId("ws"),
-              consultation_id: consultationId,
-              sender: data.sender,
-              message: data.message,
-              sent_at: data.sent_at,
-            };
-            dispatch({ type: "ADD_CONSULTATION_CHAT", chat: newMsg });
-
-            apiListConsultations().then(({ ok, data }) => {
-              if (ok && Array.isArray(data)) {
-                dispatch({ type: "SET_CONSULTATIONS", consultations: data });
-              }
-            });
-          } else if (data.type === "consultation_update") {
-            const patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">> = {};
-            if (data.status) patch.status = data.status;
-            if (data.handled_by !== undefined) patch.handled_by = data.handled_by;
-            if (data.nutritionist_notes !== undefined) patch.nutritionist_notes = data.nutritionist_notes;
-            dispatch({ type: "UPDATE_CONSULTATION", consultationId, patch });
-          }
-        } catch (e) {
-          console.error("WS error:", e);
+          ws = new WebSocket(getWsConsultationUrl(consultationId));
+        } catch (err) {
+          console.error("WS init error:", err);
+          settle(false);
+          return;
         }
-      };
 
-      ws.onclose = () => {
-        dispatch({ type: "SET_WS_CONNECTED", connected: false });
-      };
+        wsRef.current = ws;
 
-      ws.onerror = () => {
-        dispatch({ type: "SET_WS_CONNECTED", connected: false });
-      };
+        ws.onopen = () => {
+          if (wsRef.current !== ws) {
+            settle(false);
+            return;
+          }
+          dispatch({ type: "SET_WS_CONNECTED", connected: true });
+          settle(true);
+        };
 
-      wsRef.current = ws;
+        ws.onmessage = (event) => {
+          if (wsRef.current !== ws) return;
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === "chat_message") {
+              const newMsg: ConsultationChat = {
+                id: data.id || generateTempId("ws"),
+                consultation_id: consultationId,
+                sender: data.sender,
+                message: data.message,
+                sent_at: data.sent_at,
+              };
+              dispatch({ type: "ADD_CONSULTATION_CHAT", chat: newMsg });
+
+              apiListConsultations().then(({ ok, data }) => {
+                if (wsRef.current === ws && ok && Array.isArray(data)) {
+                  dispatch({ type: "SET_CONSULTATIONS", consultations: data });
+                }
+              });
+            } else if (data.type === "consultation_update") {
+              const patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">> = {};
+              if (data.status) patch.status = data.status;
+              if (data.handled_by !== undefined) patch.handled_by = data.handled_by;
+              if (data.nutritionist_notes !== undefined) patch.nutritionist_notes = data.nutritionist_notes;
+              dispatch({ type: "UPDATE_CONSULTATION", consultationId, patch });
+            }
+          } catch (e) {
+            console.error("WS error:", e);
+          }
+        };
+
+        ws.onclose = () => {
+          if (wsRef.current !== ws) {
+            settle(false);
+            return;
+          }
+          dispatch({ type: "SET_WS_CONNECTED", connected: false });
+          settle(false);
+        };
+
+        ws.onerror = () => {
+          if (wsRef.current !== ws) {
+            settle(false);
+            return;
+          }
+          dispatch({ type: "SET_WS_CONNECTED", connected: false });
+          settle(false);
+        };
+      });
     },
     [closeWs]
   );
 
   const selectConsultation = useCallback(
     async (consultationId: string) => {
-      dispatch({ type: "SELECT_CONSULTATION", consultationId });
-
-      try {
-        const [chatRes, listRes] = await Promise.all([
-          apiListChat(consultationId),
-          apiListConsultations(),
-        ]);
-        if (chatRes.ok && Array.isArray(chatRes.data)) {
-          dispatch({ type: "SET_CONSULTATION_CHATS", chats: chatRes.data });
-        }
-        if (listRes.ok && Array.isArray(listRes.data)) {
-          dispatch({ type: "SET_CONSULTATIONS", consultations: listRes.data, loaded: true });
-        }
-      } catch (e) {
-        console.error(e);
+      if (
+        state.viewMode === "consultation" &&
+        state.activeConsultationId === consultationId &&
+        !state.isChatLoading
+      ) {
+        return;
       }
 
-      connectWebSocket(consultationId);
+      const reqId = ++loadRequestIdRef.current;
+      dispatch({ type: "START_CONSULTATION_LOAD", consultationId });
+
+      const [chatResult, listResult, wsResult] = await Promise.allSettled([
+        apiListChat(consultationId),
+        apiListConsultations(),
+        connectWebSocket(consultationId),
+      ]);
+
+      if (reqId !== loadRequestIdRef.current) return;
+
+      const chats =
+        chatResult.status === "fulfilled" &&
+        chatResult.value.ok &&
+        Array.isArray(chatResult.value.data)
+          ? chatResult.value.data
+          : [];
+
+      const consultations =
+        listResult.status === "fulfilled" &&
+        listResult.value.ok &&
+        Array.isArray(listResult.value.data)
+          ? listResult.value.data
+          : undefined;
+
+      const wsConnected =
+        wsRef.current?.readyState === WebSocket.OPEN ||
+        (wsResult.status === "fulfilled" && wsResult.value);
+
+      dispatch({
+        type: "FINISH_CONSULTATION_LOAD",
+        chats,
+        consultations,
+        wsConnected,
+      });
     },
-    [connectWebSocket]
+    [connectWebSocket, state.viewMode, state.activeConsultationId, state.isChatLoading]
   );
 
   const handleSendConsultationChat = useCallback(
