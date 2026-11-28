@@ -81,6 +81,30 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
             )
             return
 
+        if msg_type == "chat_edited":
+            await self.channel_layer.group_send(
+                self.room_group_name,
+                {
+                    "type": "chat_edited",
+                    "id": data.get("id", ""),
+                    "message": data.get("message", ""),
+                    "edited_at": data.get("edited_at", ""),
+                    "sender": data.get("sender", self.role or ""),
+                },
+            )
+            return
+
+        if msg_type == "chat_deleted":
+            await self.channel_layer.group_send(
+                self.room_group_name,
+                {
+                    "type": "chat_deleted",
+                    "id": data.get("id", ""),
+                    "sender": data.get("sender", self.role or ""),
+                },
+            )
+            return
+
         if msg_type in ("messages_read", "messages_delivered", "message_status"):
             actor = data.get("reader") or data.get("receiver") or data.get("actor") or self.role
             if actor not in ("user", "nutritionist"):
@@ -155,6 +179,32 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
                     "actor": event.get("actor", ""),
                     "target_sender": event.get("target_sender", ""),
                     "message_ids": event.get("message_ids", []),
+                }
+            )
+        )
+
+    async def chat_edited(self, event):
+        """Broadcast edited message update to WebSocket clients."""
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "type": "chat_edited",
+                    "id": event.get("id", ""),
+                    "message": event.get("message", ""),
+                    "edited_at": event.get("edited_at", ""),
+                    "sender": event.get("sender", ""),
+                }
+            )
+        )
+
+    async def chat_deleted(self, event):
+        """Broadcast message deletion to WebSocket clients."""
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "type": "chat_deleted",
+                    "id": event.get("id", ""),
+                    "sender": event.get("sender", ""),
                 }
             )
         )

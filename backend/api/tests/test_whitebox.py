@@ -587,6 +587,46 @@ class TestWhiteBoxCoachChatService(unittest.TestCase):
         self.assertEqual(res, {"updated": 1, "status": "read"})
         mock_mark_status.assert_called_once_with("123", "nutritionist", "read", message_ids=["msg_1"])
 
+    @patch("api.models.ConsultationMessageModel.update_message")
+    @patch("api.models.ConsultationModel.find_by_id")
+    @patch("api.models.ConsultationMessageModel.find_by_id")
+    def test_tc_wb_034c_edit_chat_within_and_after_15_min(self, mock_find_msg, mock_find_cons, mock_update_msg):
+        from datetime import timezone, timedelta
+
+        recent_iso = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        expired_iso = (datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat()
+
+        mock_find_msg.return_value = {
+            "id": "msg_1",
+            "consultation_id": "123",
+            "sender": "user",
+            "message": "Lama",
+            "sent_at": recent_iso,
+            "status": "sent",
+        }
+        mock_find_cons.return_value = {"id": "123", "status": "active"}
+        mock_update_msg.return_value = {"id": "msg_1", "message": "Baru", "edited_at": recent_iso}
+
+        updated = CoachChatService.edit_chat("msg_1", "user", "  Baru  ")
+        self.assertEqual(updated["message"], "Baru")
+        mock_update_msg.assert_called_once()
+
+        # Penolakan jika bukan pengirim
+        with self.assertRaises(PermissionError):
+            CoachChatService.edit_chat("msg_1", "nutritionist", "Ubah")
+
+        # Penolakan jika sudah lewat 15 menit
+        mock_find_msg.return_value = {
+            "id": "msg_1",
+            "consultation_id": "123",
+            "sender": "user",
+            "message": "Lama",
+            "sent_at": expired_iso,
+        }
+        with self.assertRaises(ValueError) as ctx:
+            CoachChatService.edit_chat("msg_1", "user", "Baru")
+        self.assertIn("15 menit", str(ctx.exception))
+
 
 class TestWhiteBoxAnalysisService(unittest.TestCase):
     """White box test suite for AnalysisService (Statement Coverage)."""

@@ -1,17 +1,31 @@
-import { Consultation, ConsultationChat, formatTime, getEffectiveConsultationStatus } from "@/lib/coach-utils";
+import { useState, useEffect } from "react";
+import { Consultation, ConsultationChat, canEditMessage, formatTime, getEffectiveConsultationStatus } from "@/lib/coach-utils";
 import { MessageStatusIcon } from "@/components/chat/MessageStatusIcon";
+import { ChatBubbleActions, ChatInlineEditor } from "@/components/chat/MessageBubbleControls";
 
 interface ConsultationChatViewProps {
   activeConsultationId: string | null;
   activeConsultation: Consultation | null;
   consultationChats: ConsultationChat[];
+  onEditChat: (msgId: string, newText: string) => Promise<boolean>;
+  onDeleteChat: (msgId: string) => void;
 }
 
 export function ConsultationChatView({
   activeConsultationId,
   activeConsultation,
-  consultationChats
+  consultationChats,
+  onEditChat,
+  onDeleteChat,
 }: ConsultationChatViewProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(Date.now);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
   if (!activeConsultationId) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-on-surface-variant text-center p-6">
@@ -27,6 +41,7 @@ export function ConsultationChatView({
   }
 
   const effStatus = activeConsultation ? getEffectiveConsultationStatus(activeConsultation) : "pending";
+  const isClosed = effStatus === "completed" || effStatus === "cancelled";
   const clinicalNotes = activeConsultation?.nutritionist_notes?.trim();
 
   return (
@@ -89,18 +104,45 @@ export function ConsultationChatView({
         </div>
       )}
 
-      {consultationChats.map((msg, i) => (
-        <div key={msg.id || i} className={`flex w-full ${msg.sender === "user" ? "justify-end" : "justify-start"}`}>
-          <div className={`max-w-[75%] sm:max-w-[72%] py-3.5 px-4.5 rounded-lg text-sm leading-relaxed ${msg.sender === "user" ? "bg-primary text-on-primary rounded-br-sm" : "bg-surface-lowest text-on-surface rounded-bl-sm border border-surface-high border-l-3 border-l-macro-fat"}`}>
-            {msg.sender === "nutritionist" && <div className="font-mono text-[10px] font-semibold tracking-wider text-macro-fat mb-1.5">AHLI GIZI KLINIS</div>}
-            <p className="m-0 whitespace-pre-wrap">{msg.message}</p>
-            <div className="mt-2 flex items-center justify-end gap-1.5">
-              <span className="font-mono text-[10px] opacity-65">{formatTime(msg.sent_at)}</span>
-              {msg.sender === "user" && <MessageStatusIcon status={msg.status || "sent"} />}
+      {consultationChats.map((msg, i) => {
+        const isOutgoing = msg.sender === "user";
+        const isReady = msg.status !== "pending" && msg.status !== "failed";
+        const canModify = isOutgoing && !isClosed && isReady;
+        const canEdit = canModify && canEditMessage(msg.sent_at, nowMs);
+        const isEditing = editingId === msg.id;
+
+        return (
+          <div key={msg.id || i} className={`flex w-full ${isOutgoing ? "justify-end" : "justify-start"}`}>
+            <div className={`group max-w-[75%] sm:max-w-[72%] py-3.5 px-4.5 rounded-lg text-sm leading-relaxed ${isOutgoing ? "bg-primary text-on-primary rounded-br-sm" : "bg-surface-lowest text-on-surface rounded-bl-sm border border-surface-high border-l-3 border-l-macro-fat"}`}>
+              {msg.sender === "nutritionist" && <div className="font-mono text-[10px] font-semibold tracking-wider text-macro-fat mb-1.5">AHLI GIZI KLINIS</div>}
+              {isEditing ? (
+                <ChatInlineEditor
+                  initialText={msg.message}
+                  onSave={(newText) => onEditChat(msg.id, newText)}
+                  onCancel={() => setEditingId(null)}
+                />
+              ) : (
+                <p className="m-0 whitespace-pre-wrap">{msg.message}</p>
+              )}
+              <div className="mt-2 flex items-center justify-end gap-1.5">
+                {canModify && !isEditing && (
+                  <ChatBubbleActions
+                    canEdit={canEdit}
+                    canDelete={canModify}
+                    onStartEdit={() => setEditingId(msg.id)}
+                    onDelete={() => onDeleteChat(msg.id)}
+                  />
+                )}
+                {msg.edited_at && (
+                  <span className="font-mono text-[10px] opacity-60 italic">Diedit</span>
+                )}
+                <span className="font-mono text-[10px] opacity-65">{formatTime(msg.sent_at)}</span>
+                {isOutgoing && <MessageStatusIcon status={msg.status || "sent"} />}
+              </div>
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }

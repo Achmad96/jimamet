@@ -69,7 +69,17 @@ export interface ConsultationChat {
   sender: "user" | "nutritionist";
   message: string;
   sent_at: string;
+  edited_at?: string | null;
   status?: MessageStatus;
+}
+
+export const EDIT_WINDOW_MS = 15 * 60 * 1000;
+
+export function canEditMessage(sentAt: string, nowMs: number = Date.now()): boolean {
+  if (!sentAt) return false;
+  const sentMs = new Date(sentAt).getTime();
+  if (Number.isNaN(sentMs)) return false;
+  return nowMs - sentMs < EDIT_WINDOW_MS;
 }
 
 export type ViewMode = "coach" | "consultation";

@@ -37,6 +37,8 @@ export function CoachClient({
     handleShowConsultations,
     selectConsultation,
     handleSendConsultationChat,
+    handleEditConsultationChat,
+    handleDeleteConsultationChat,
     handleKirimKonsultasi,
   } = useCoachChat({
     initialSessions,
@@ -119,6 +121,8 @@ export function CoachClient({
                 activeConsultationId={activeConsultationId}
                 activeConsultation={activeConsultation}
                 consultationChats={consultationChats}
+                onEditChat={handleEditConsultationChat}
+                onDeleteChat={handleDeleteConsultationChat}
               />
             )}
 

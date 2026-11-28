@@ -307,6 +307,15 @@ export async function apiMarkChatStatus(
   return { ok: res.ok, data: json };
 }
 
+export async function apiEditChat(chatId: string, message: string) {
+  const res = await apiFetch(`/chat/${chatId}/edit/`, {
+    method: "PATCH",
+    body: JSON.stringify({ message }),
+  });
+  const json = await res.json();
+  return { ok: res.ok, data: json };
+}
+
 export async function apiDeleteChat(chatId: string) {
   const res = await apiFetch(`/chat/${chatId}/delete/`, {
     method: "DELETE",

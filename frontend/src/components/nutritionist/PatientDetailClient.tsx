@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { apiListChat, apiSendChat, apiMarkChatStatus, apiDeleteChat, apiUpdateConsultation, apiGetMe, getWsConsultationUrl } from "@/lib/api";
+import { apiSendChat, apiEditChat, apiMarkChatStatus, apiDeleteChat, apiUpdateConsultation, apiGetMe, getWsConsultationUrl } from "@/lib/api";
 import { MessageStatus, generateTempId, mergeMessageStatus } from "@/lib/coach-utils";
 import { PatientDetailHeader } from "./PatientDetailHeader";
 import { PatientProfileSidebar } from "./PatientProfileSidebar";
@@ -14,6 +14,7 @@ export interface ChatMsg {
   sender: "user" | "nutritionist";
   message: string;
   sent_at: string;
+  edited_at?: string | null;
   status?: MessageStatus;
 }
 
@@ -104,13 +105,6 @@ export function PatientDetailClient({
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
-
-  const loadChat = useCallback(async () => {
-    const { ok, data } = await apiListChat(consultationId);
-    if (ok && Array.isArray(data)) {
-      setChatMsgs(data);
-    }
-  }, [consultationId]);
 
   const notifyReceipt = useCallback(
     (status: "delivered" | "read", messageIds?: string[]) => {
@@ -217,6 +211,24 @@ export function PatientDetailClient({
               return { ...m, status: mergeMessageStatus(m.status, data.status) };
             })
           );
+        } else if (data.type === "chat_edited") {
+          if (data.id) {
+            setChatMsgs((prev) =>
+              prev.map((m) =>
+                m.id === data.id
+                  ? {
+                      ...m,
+                      message: data.message,
+                      edited_at: data.edited_at || new Date().toISOString(),
+                    }
+                  : m
+              )
+            );
+          }
+        } else if (data.type === "chat_deleted") {
+          if (data.id) {
+            setChatMsgs((prev) => prev.filter((m) => m.id !== data.id));
+          }
         }
       } catch (e) {
         console.error("WS Parse error", e);
@@ -353,17 +365,70 @@ export function PatientDetailClient({
     [chatInput, chatSending, consultationId]
   );
 
+  const handleEditMsg = useCallback(
+    async (msgId: string, newText: string): Promise<boolean> => {
+      const trimmed = newText.trim();
+      if (!trimmed) return false;
+      try {
+        const { ok, data } = await apiEditChat(msgId, trimmed);
+        if (!ok) {
+          alert(data?.error || "Gagal mengedit pesan.");
+          return false;
+        }
+        const editedAt = data?.edited_at || new Date().toISOString();
+        setChatMsgs((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? { ...m, message: data?.message || trimmed, edited_at: editedAt }
+              : m
+          )
+        );
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: "chat_edited",
+              id: msgId,
+              message: data?.message || trimmed,
+              edited_at: editedAt,
+              sender: "nutritionist",
+            })
+          );
+        }
+        return true;
+      } catch (e) {
+        console.error(e);
+        alert("Terjadi kesalahan saat mengedit pesan.");
+        return false;
+      }
+    },
+    []
+  );
+
   const handleDeleteMsg = useCallback(
     async (msgId: string) => {
       if (!confirm("Hapus pesan ini?")) return;
-      const { ok } = await apiDeleteChat(msgId);
-      if (ok) {
-        await loadChat();
-      } else {
-        alert("Gagal menghapus pesan.");
+      try {
+        const { ok, data } = await apiDeleteChat(msgId);
+        if (ok) {
+          setChatMsgs((prev) => prev.filter((m) => m.id !== msgId));
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(
+              JSON.stringify({
+                type: "chat_deleted",
+                id: msgId,
+                sender: "nutritionist",
+              })
+            );
+          }
+        } else {
+          alert(data?.error || "Gagal menghapus pesan.");
+        }
+      } catch (e) {
+        console.error(e);
+        alert("Terjadi kesalahan saat menghapus pesan.");
       }
     },
-    [loadChat]
+    []
   );
 
   const broadcastConsultationUpdate = useCallback(
@@ -520,6 +585,7 @@ export function PatientDetailClient({
         chatEndRef={chatEndRef}
         formatDateShort={formatDateShort}
         onChatInputChange={setChatInput}
+        onEditMsg={handleEditMsg}
         onDeleteMsg={handleDeleteMsg}
         onTangani={handleTangani}
         onSend={handleSend}

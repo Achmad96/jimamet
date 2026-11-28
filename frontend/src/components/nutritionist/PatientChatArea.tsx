@@ -1,6 +1,8 @@
-import { FormEvent, RefObject } from "react";
+import { FormEvent, RefObject, useState, useEffect } from "react";
 import { ChatMsg } from "./PatientDetailClient";
+import { canEditMessage } from "@/lib/coach-utils";
 import { MessageStatusIcon } from "@/components/chat/MessageStatusIcon";
+import { ChatBubbleActions, ChatInlineEditor } from "@/components/chat/MessageBubbleControls";
 
 interface PatientChatAreaProps {
   patientName: string;
@@ -14,6 +16,7 @@ interface PatientChatAreaProps {
   chatEndRef: RefObject<HTMLDivElement | null>;
   formatDateShort: (iso: string) => string;
   onChatInputChange: (val: string) => void;
+  onEditMsg: (id: string, newText: string) => Promise<boolean>;
   onDeleteMsg: (id: string) => void;
   onTangani: () => void;
   onSend: (e: FormEvent) => void;
@@ -31,11 +34,19 @@ export function PatientChatArea({
   chatEndRef,
   formatDateShort,
   onChatInputChange,
+  onEditMsg,
   onDeleteMsg,
   onTangani,
   onSend
 }: PatientChatAreaProps) {
   const isClosed = consultationStatus === "completed" || consultationStatus === "cancelled";
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(Date.now);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   return (
     <main className="flex flex-1 flex-col bg-surface">
@@ -69,22 +80,44 @@ export function PatientChatArea({
           </div>
         )}
 
-        {chatMsgs.map((msg) => (
-          <div key={msg.id} className={`flex ${msg.sender === "nutritionist" ? "justify-end" : "justify-start"}`}>
-            <div className={`max-w-[65%] px-4 py-3 text-[13px] leading-[1.55] ${msg.sender === "nutritionist" ? "rounded-[12px_12px_2px_12px] bg-primary text-on-primary" : "rounded-[12px_12px_12px_2px] border border-surface-high bg-surface-lowest text-on-surface"}`}>
-              <p className="whitespace-pre-wrap">{msg.message}</p>
-              <div className="mt-1.5 flex items-center justify-end gap-1.5">
-                <span className="font-mono text-[10px] opacity-65">{formatDateShort(msg.sent_at)}</span>
-                {msg.sender === "nutritionist" && <MessageStatusIcon status={msg.status || "sent"} />}
-                {msg.sender === "nutritionist" && !isClosed && (
-                  <button className="flex cursor-pointer items-center p-0.5 text-inherit opacity-55 transition-opacity hover:opacity-100" onClick={() => onDeleteMsg(msg.id)} title="Hapus pesan">
-                    <span className="material-symbols-outlined text-[14px]">delete</span>
-                  </button>
+        {chatMsgs.map((msg) => {
+          const isOutgoing = msg.sender === "nutritionist";
+          const isReady = msg.status !== "pending" && msg.status !== "failed";
+          const canModify = isOutgoing && !isClosed && isReady;
+          const canEdit = canModify && canEditMessage(msg.sent_at, nowMs);
+          const isEditing = editingId === msg.id;
+
+          return (
+            <div key={msg.id} className={`flex ${isOutgoing ? "justify-end" : "justify-start"}`}>
+              <div className={`group max-w-[65%] px-4 py-3 text-[13px] leading-[1.55] ${isOutgoing ? "rounded-[12px_12px_2px_12px] bg-primary text-on-primary" : "rounded-[12px_12px_12px_2px] border border-surface-high bg-surface-lowest text-on-surface"}`}>
+                {isEditing ? (
+                  <ChatInlineEditor
+                    initialText={msg.message}
+                    onSave={(newText) => onEditMsg(msg.id, newText)}
+                    onCancel={() => setEditingId(null)}
+                  />
+                ) : (
+                  <p className="whitespace-pre-wrap">{msg.message}</p>
                 )}
+                <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                  {canModify && !isEditing && (
+                    <ChatBubbleActions
+                      canEdit={canEdit}
+                      canDelete={canModify}
+                      onStartEdit={() => setEditingId(msg.id)}
+                      onDelete={() => onDeleteMsg(msg.id)}
+                    />
+                  )}
+                  {msg.edited_at && (
+                    <span className="font-mono text-[10px] opacity-60 italic">Diedit</span>
+                  )}
+                  <span className="font-mono text-[10px] opacity-65">{formatDateShort(msg.sent_at)}</span>
+                  {isOutgoing && <MessageStatusIcon status={msg.status || "sent"} />}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
         <div ref={chatEndRef} />
       </div>
 

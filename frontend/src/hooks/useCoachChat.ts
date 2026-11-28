@@ -17,6 +17,8 @@ import {
   apiSendCoachMessage,
   apiCreateConsultation,
   apiSendChat,
+  apiEditChat,
+  apiDeleteChat,
   apiMarkChatStatus,
   apiListConsultations,
   apiListChat,
@@ -87,6 +89,7 @@ type CoachChatAction =
       targetId: string;
       patch: Partial<ConsultationChat>;
     }
+  | { type: "REMOVE_CONSULTATION_CHAT"; messageId: string }
   | {
       type: "APPLY_CONSULTATION_STATUS_UPDATE";
       targetSender: "user" | "nutritionist";
@@ -262,6 +265,11 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         consultationChats: state.consultationChats.map((m) =>
           m.id === action.targetId ? { ...m, ...action.patch } : m
         ),
+      };
+    case "REMOVE_CONSULTATION_CHAT":
+      return {
+        ...state,
+        consultationChats: state.consultationChats.filter((m) => m.id !== action.messageId),
       };
     case "APPLY_CONSULTATION_STATUS_UPDATE": {
       const idSet =
@@ -707,6 +715,21 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
                   messageIds: Array.isArray(data.message_ids) ? data.message_ids : undefined,
                 });
               }
+            } else if (data.type === "chat_edited") {
+              if (data.id) {
+                dispatch({
+                  type: "UPDATE_CONSULTATION_CHAT",
+                  targetId: data.id,
+                  patch: {
+                    message: data.message,
+                    edited_at: data.edited_at || new Date().toISOString(),
+                  },
+                });
+              }
+            } else if (data.type === "chat_deleted") {
+              if (data.id) {
+                dispatch({ type: "REMOVE_CONSULTATION_CHAT", messageId: data.id });
+              }
             } else if (data.type === "consultation_update") {
               const patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">> = {};
               if (data.status) patch.status = data.status;
@@ -899,6 +922,67 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
     [state.consultationInput, state.activeConsultationId, state.consultationSending]
   );
 
+  const handleEditConsultationChat = useCallback(
+    async (msgId: string, newText: string): Promise<boolean> => {
+      const trimmed = newText.trim();
+      if (!trimmed) return false;
+      try {
+        const { ok, data } = await apiEditChat(msgId, trimmed);
+        if (!ok) {
+          alert(data?.error || "Gagal mengedit pesan.");
+          return false;
+        }
+        const editedAt = data?.edited_at || new Date().toISOString();
+        dispatch({
+          type: "UPDATE_CONSULTATION_CHAT",
+          targetId: msgId,
+          patch: { message: data?.message || trimmed, edited_at: editedAt },
+        });
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: "chat_edited",
+              id: msgId,
+              message: data?.message || trimmed,
+              edited_at: editedAt,
+              sender: "user",
+            })
+          );
+        }
+        return true;
+      } catch (e) {
+        console.error(e);
+        alert("Terjadi kesalahan saat mengedit pesan.");
+        return false;
+      }
+    },
+    []
+  );
+
+  const handleDeleteConsultationChat = useCallback(async (msgId: string) => {
+    if (!confirm("Hapus pesan ini?")) return;
+    try {
+      const { ok, data } = await apiDeleteChat(msgId);
+      if (!ok) {
+        alert(data?.error || "Gagal menghapus pesan.");
+        return;
+      }
+      dispatch({ type: "REMOVE_CONSULTATION_CHAT", messageId: msgId });
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: "chat_deleted",
+            id: msgId,
+            sender: "user",
+          })
+        );
+      }
+    } catch (e) {
+      console.error(e);
+      alert("Terjadi kesalahan saat menghapus pesan.");
+    }
+  }, []);
+
   const handleKirimKonsultasi = useCallback(
     async (msgId: string, contextMsgText: string) => {
       dispatch({ type: "SET_KONSULTASI_STATUS", msgId, status: "loading" });
@@ -971,6 +1055,8 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
     handleShowConsultations,
     selectConsultation,
     handleSendConsultationChat,
+    handleEditConsultationChat,
+    handleDeleteConsultationChat,
     handleKirimKonsultasi,
   };
 }
