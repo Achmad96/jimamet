@@ -22,7 +22,7 @@ export function CoachSidebar({ sidebarOpen, viewMode, sessions, activeSessionId,
     <>
       {sidebarOpen && <div className="fixed inset-0 bg-on-surface/40 z-20 md:hidden" onClick={onCloseSidebar} />}
 
-      <aside className={`w-[280px] bg-surface-low border-r border-surface-high flex flex-col transition-transform duration-200 z-30 absolute md:static inset-y-0 left-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
+      <aside className={`w-70 bg-surface-low border-r border-surface-high flex flex-col transition-transform duration-200 z-30 absolute md:static inset-y-0 left-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
         <div className="p-4 pt-5 border-b border-surface-high">
           <h2 className="m-0 mb-3.5 font-headline text-[17px] text-on-surface font-bold tracking-tight">NutriCoach AI</h2>
           <button
