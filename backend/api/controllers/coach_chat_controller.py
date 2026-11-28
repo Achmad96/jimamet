@@ -69,12 +69,45 @@ def mark_chat_status(request, consultation_id):
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def edit_chat(request, chat_id):
+    """Edit a chat message within the 15-minute window."""
+    try:
+        user_role = getattr(request.user, "role", "user")
+        editor_role = "nutritionist" if user_role == "nutritionist" else "user"
+        result = CoachChatService.edit_chat(
+            chat_id,
+            editor_role,
+            request.data.get("message", ""),
+        )
+        return Response(result)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
+    except ValueError as e:
+        error_msg = str(e)
+        if "not found" in error_msg.lower():
+            return Response({"error": error_msg}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"error": error_msg}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
 def delete_chat(request, chat_id):
     """Delete a chat message."""
     try:
-        CoachChatService.delete_chat(chat_id)
+        user_role = getattr(request.user, "role", "user")
+        requester_role = "nutritionist" if user_role == "nutritionist" else "user"
+        CoachChatService.delete_chat(chat_id, requester_role=requester_role)
         return Response({"message": "Chat deleted successfully."})
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
+    except ValueError as e:
+        error_msg = str(e)
+        if "not found" in error_msg.lower():
+            return Response({"error": error_msg}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"error": error_msg}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

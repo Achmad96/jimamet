@@ -32,6 +32,7 @@ from api.controllers.coach_chat_controller import (
     list_chat,
     send_chat,
     mark_chat_status,
+    edit_chat,
     delete_chat,
 )
 from api.controllers.prediction_controller import (
@@ -59,7 +60,7 @@ __all__ = [
     'list_food_records', 'create_food_record', 'get_food_record', 'delete_food_record',
     'dashboard_summary',
     'create_consultation', 'list_consultations', 'update_consultation', 'delete_consultation', 'get_patient_details',
-    'list_chat', 'send_chat', 'mark_chat_status', 'delete_chat',
+    'list_chat', 'send_chat', 'mark_chat_status', 'edit_chat', 'delete_chat',
     'coachbot_chat', 'list_sessions', 'create_session', 'get_session', 'delete_session',
     'detect_food_api', 'detect_frame_api', 'detect_video_api',
     'rag_status_api', 'rag_search_api', 'rag_sync_api',

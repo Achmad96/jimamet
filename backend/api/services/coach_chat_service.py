@@ -2,6 +2,7 @@
 Business logic for chat konsultasi (live chat between user & ahli gizi).
 """
 
+from datetime import datetime, timezone
 from api.models import ConsultationMessageModel, ConsultationModel
 
 
@@ -9,6 +10,20 @@ class CoachChatService:
     """Chat consultation business logic."""
 
     VALID_DELIVERY_STATUSES = {"delivered", "read"}
+    EDIT_WINDOW_SECONDS = 15 * 60
+
+    @staticmethod
+    def _parse_iso_datetime(iso_str: str) -> datetime | None:
+        if not iso_str:
+            return None
+        try:
+            normalized = str(iso_str).replace("Z", "+00:00")
+            dt = datetime.fromisoformat(normalized)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt
+        except ValueError:
+            return None
 
     @classmethod
     def list_chat(cls, consultation_id) -> list:
@@ -72,6 +87,51 @@ class CoachChatService:
         return {"updated": len(updated), "status": new_status}
 
     @classmethod
-    def delete_chat(cls, message_id) -> bool:
-        """Delete a chat message."""
+    def edit_chat(cls, message_id: str, editor_role: str, new_message: str) -> dict:
+        """
+        Edit an existing chat message within 15 minutes of sending.
+
+        Raises PermissionError if sender mismatches, ValueError on validation/expiry.
+        """
+        cleaned = (new_message or "").strip()
+        if not cleaned:
+            raise ValueError("Message cannot be empty.")
+        if editor_role not in ("user", "nutritionist"):
+            raise ValueError("Editor role must be user or nutritionist.")
+
+        msg = ConsultationMessageModel.find_by_id(message_id)
+        if not msg:
+            raise ValueError("Message not found.")
+        if msg.get("sender") != editor_role:
+            raise PermissionError("Anda hanya dapat mengedit pesan Anda sendiri.")
+
+        consultation = ConsultationModel.find_by_id(msg.get("consultation_id"))
+        if consultation and consultation.get("status") in ("completed", "cancelled"):
+            raise ValueError("Consultation is already closed.")
+
+        sent_dt = cls._parse_iso_datetime(msg.get("sent_at", ""))
+        if sent_dt is not None:
+            elapsed = (datetime.now(timezone.utc) - sent_dt).total_seconds()
+            if elapsed > cls.EDIT_WINDOW_SECONDS:
+                raise ValueError("Pesan hanya dapat diedit dalam 15 menit setelah dikirim.")
+
+        edited_at = datetime.now(timezone.utc).isoformat()
+        updated = ConsultationMessageModel.update_message(message_id, cleaned, edited_at)
+        if isinstance(updated, dict):
+            updated.setdefault("status", msg.get("status") or "sent")
+            updated.setdefault("edited_at", edited_at)
+        return updated
+
+    @classmethod
+    def delete_chat(cls, message_id, requester_role: str | None = None) -> bool:
+        """Delete a chat message (verifying sender & open consultation when requester_role is given)."""
+        if requester_role is not None:
+            msg = ConsultationMessageModel.find_by_id(message_id)
+            if not msg:
+                raise ValueError("Message not found.")
+            if msg.get("sender") != requester_role:
+                raise PermissionError("Anda hanya dapat menghapus pesan Anda sendiri.")
+            consultation = ConsultationModel.find_by_id(msg.get("consultation_id"))
+            if consultation and consultation.get("status") in ("completed", "cancelled"):
+                raise ValueError("Consultation is already closed.")
         return ConsultationMessageModel.delete(message_id)

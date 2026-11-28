@@ -131,6 +131,7 @@ CREATE TABLE public.consultation_messages (
     message         TEXT NOT NULL,
     status          TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('pending', 'sent', 'delivered', 'read')),
     read_at         TIMESTAMP WITH TIME ZONE,
+    edited_at       TIMESTAMP WITH TIME ZONE,
     sent_at         TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 

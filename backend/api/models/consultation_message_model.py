@@ -25,6 +25,40 @@ class ConsultationMessageModel:
         )
 
     @classmethod
+    def find_by_id(cls, message_id) -> dict | None:
+        """Find a single chat message by id."""
+        rows = supabase.select(cls.TABLE, {"id": f"eq.{message_id}"})
+        return rows[0] if rows else None
+
+    @classmethod
+    def update_message(cls, message_id, message: str, edited_at: str) -> dict:
+        """Update message text and edited_at timestamp, falling back if column not migrated."""
+        try:
+            updated = supabase.update(
+                cls.TABLE,
+                {"id": message_id},
+                {"message": message, "edited_at": edited_at},
+            )
+            if isinstance(updated, dict):
+                updated.setdefault("edited_at", edited_at)
+            return updated
+        except RuntimeError as exc:
+            if "edited_at" in str(exc).lower():
+                logger.warning(
+                    "Column 'edited_at' not found on consultation_messages; updating message only. "
+                    "Run backend/sql/consultation_message_edit_migration.sql on Supabase."
+                )
+                updated = supabase.update(
+                    cls.TABLE,
+                    {"id": message_id},
+                    {"message": message},
+                )
+                if isinstance(updated, dict):
+                    updated["edited_at"] = edited_at
+                return updated
+            raise
+
+    @classmethod
     def create(cls, data: dict) -> dict:
         """Insert a new chat message, falling back if 'status' column is not migrated yet."""
         payload = {**data, "status": data.get("status", "sent")}
