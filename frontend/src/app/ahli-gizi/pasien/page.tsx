@@ -1,16 +1,9 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, FormEvent } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import styles from "../ahli-gizi.module.css";
-import { apiListConsultations, apiUpdateConsultation, apiListChat, apiSendChat, apiDeleteChat, apiDeleteConsultation, getWsConsultationUrl } from "@/lib/api";
-
-interface ChatMsg {
-  id: string;
-  sender: "user" | "nutritionist";
-  message: string;
-  sent_at: string;
-}
+import { apiListConsultations, apiDeleteConsultation } from "@/lib/api";
 
 interface Consultation {
   id: string;
@@ -34,7 +27,7 @@ function formatDate(iso: string) {
 
 const statusStyle = {
   pending:   { bg: "#fff3cd", color: "#856404", label: "Menunggu" },
-  completed:    { bg: "rgba(76,175,80,0.12)", color: "#2e7d32", label: "Selesai" },
+  completed: { bg: "rgba(76,175,80,0.12)", color: "#2e7d32", label: "Selesai" },
   cancelled: { bg: "#f5f5f5", color: "#707a6c", label: "Dibatalkan" },
 };
 
@@ -43,81 +36,11 @@ export default function KonsultasiPage() {
   const [items, setItems] = useState<Consultation[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"semua" | "pending" | "completed">("semua");
-  const [selected, setSelected] = useState<Consultation | null>(null);
-  const [catatan, setCatatan] = useState("");
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
-  // Live Chat state (WebSocket)
-  const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
-  const [chatInput, setChatInput] = useState("");
-  const [chatSending, setChatSending] = useState(false);
-  const [wsConnected, setWsConnected] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-
-  const loadChatHistory = useCallback(async (kId: string) => {
-    const { ok, data } = await apiListChat(kId);
-    if (ok && Array.isArray(data)) {
-      setChatMsgs(data);
-    }
-  }, []);
-
-  const connectWebSocket = useCallback((consultationId: string) => {
-    if (wsRef.current) wsRef.current.close();
-
-    const ws = new WebSocket(getWsConsultationUrl(consultationId));
-
-    ws.onopen = () => {
-      console.log("[WS Nutritionist] Connected to", consultationId);
-      setWsConnected(true);
-    };
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === "chat_message") {
-        setChatMsgs((prev) => {
-          if (prev.some(m => m.id === data.id && data.id !== "")) return prev;
-          return [...prev, {
-            id: data.id || `ws-${Date.now()}`,
-            consultation_id: consultationId,
-            sender: data.sender,
-            message: data.message,
-            sent_at: data.sent_at,
-          }];
-        });
-      }
-    };
-
-    ws.onclose = () => {
-      console.log("[WS Nutritionist] Disconnected");
-      setWsConnected(false);
-    };
-
-    ws.onerror = () => setWsConnected(false);
-
-    wsRef.current = ws;
-  }, []);
-
-  // Connect WS when consultation is selected
-  useEffect(() => {
-    if (selected && selected.status === "pending") {
-      loadChatHistory(selected.id);
-      connectWebSocket(selected.id);
-    } else {
-      setChatMsgs([]);
-      if (wsRef.current) { wsRef.current.close(); wsRef.current = null; setWsConnected(false); }
-    }
-    return () => { if (wsRef.current) { wsRef.current.close(); wsRef.current = null; } };
-  }, [selected, loadChatHistory, connectWebSocket]);
-
-  // Scroll to bottom when messages change
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMsgs]);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
+    setError("");
     const { ok, data } = await apiListConsultations();
     if (ok && Array.isArray(data)) {
       setItems(data);
@@ -127,87 +50,28 @@ export default function KonsultasiPage() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
-
-  const handleOpenDetail = (item: Consultation) => {
-    setSelected(item);
-    setCatatan(item.nutritionist_notes || "");
-    setChatInput("");
-  };
-
-  const handleSendChat = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim() || !selected || chatSending) return;
-    
-    setChatSending(true);
-    const text = chatInput.trim();
-    setChatInput("");
-    
-    const { ok, data } = await apiSendChat(selected.id, text, "nutritionist");
-    if (ok) {
-      // Broadcast via WebSocket
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
-          id: data?.id || `sent-${Date.now()}`,
-          message: text,
-          sender: "nutritionist",
-          sent_at: new Date().toISOString(),
-        }));
+  useEffect(() => {
+    let active = true;
+    apiListConsultations().then(({ ok, data }) => {
+      if (!active) return;
+      if (ok && Array.isArray(data)) {
+        setItems(data);
       } else {
-        setChatMsgs((prev) => [...prev, {
-          id: data?.id || `local-${Date.now()}`,
-          consultation_id: selected.id,
-          sender: "nutritionist",
-          message: text,
-          sent_at: new Date().toISOString(),
-        }]);
+        setError("Gagal memuat data konsultasi.");
       }
-    }
-    setChatSending(false);
-  };
-
-  const handleDeleteChat = async (chatId: string) => {
-    if (!confirm("Apakah Anda yakin ingin menghapus pesan ini?")) return;
-    
-    const { ok } = await apiDeleteChat(chatId);
-    if (ok && selected) {
-      await loadChatHistory(selected.id);
-    } else {
-      alert("Gagal menghapus pesan chat.");
-    }
-  };
-
-  const handleUpdate = async (status: "completed" | "cancelled") => {
-    if (!selected) return;
-    setSaving(true);
-    const { ok } = await apiUpdateConsultation(selected.id, {
-      status,
-      nutritionist_notes: catatan,
+      setLoading(false);
     });
-    if (ok) {
-      setItems((prev) =>
-        prev.map((i) =>
-          i.id === selected.id
-            ? { ...i, status, nutritionist_notes: catatan }
-            : i
-        )
-      );
-      setSelected(null);
-    }
-    setSaving(false);
-  };
+    return () => { active = false; };
+  }, []);
 
   const handleDeleteKonsultasi = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation(); // Mencegah membuka detail saat tombol hapus diklik
+    e.stopPropagation();
     if (!confirm("Apakah Anda yakin ingin menghapus data konsultasi ini beserta seluruh chatnya?")) return;
-    
+
     setLoading(true);
     const { ok } = await apiDeleteConsultation(id);
     if (ok) {
       setItems((prev) => prev.filter((i) => i.id !== id));
-      if (selected?.id === id) {
-        setSelected(null);
-      }
     } else {
       alert("Gagal menghapus konsultasi.");
     }
@@ -257,44 +121,42 @@ export default function KonsultasiPage() {
         ].map(({ label, count, color }) => (
           <div key={label} className={styles.statCard}>
             <div className={styles.statLabel}>{label}</div>
-            <div style={{ fontSize: 32, fontWeight: 700, color, fontFamily: "Plus Jakarta Sans", lineHeight: 1 }}>{count}</div>
+            <div className={styles.statValue} style={{ color }}>{count}</div>
           </div>
         ))}
       </div>
 
-      {/* ── Filter tabs ── */}
+      {/* ── Filter Tabs ── */}
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        {(["semua", "pending", "completed"] as const).map((f) => (
+        {(["semua", "pending", "completed"] as const).map((tab) => (
           <button
-            key={f}
-            onClick={() => setFilter(f)}
+            key={tab}
+            onClick={() => setFilter(tab)}
             style={{
-              padding: "7px 16px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer",
-              border: filter === f ? "2px solid var(--ag-primary-dark)" : "1px solid var(--ag-border)",
-              background: filter === f ? "rgba(46,125,50,0.08)" : "#fff",
-              color: filter === f ? "var(--ag-primary-dark)" : "var(--ag-on-variant)",
+              padding: "7px 16px", borderRadius: 999, fontSize: 13, fontWeight: 600,
+              cursor: "pointer", border: "1px solid var(--ag-border)",
+              background: filter === tab ? "var(--ag-primary)" : "#fff",
+              color: filter === tab ? "#fff" : "var(--ag-on-variant)",
+              transition: "all 0.15s",
             }}
           >
-            {f === "semua" ? "Semua" : f === "pending" ? "Menunggu" : "Selesai"}
+            {tab === "semua" ? "Semua" : tab === "pending" ? "Menunggu" : "Selesai"}
           </button>
         ))}
       </div>
 
-      {/* ── List ── */}
+      {/* ── Consultation List ── */}
       {loading ? (
-        <div className={styles.loading}>
-          <span className="material-symbols-outlined" style={{ fontSize: 32, marginRight: 10 }}>hourglass_top</span>
-          Memuat data konsultasi...
+        <div className={styles.card}>
+          <div style={{ textAlign: "center", padding: 48, color: "var(--ag-outline)", fontSize: 14 }}>
+            Memuat data konsultasi...
+          </div>
         </div>
       ) : displayed.length === 0 ? (
-        <div className={styles.card} style={{ textAlign: "center", padding: 48 }}>
-          <span className="material-symbols-outlined" style={{ fontSize: 48, color: "var(--ag-border)", display: "block", marginBottom: 12 }}>
-            inbox
-          </span>
-          <div style={{ color: "var(--ag-outline)", fontSize: 15 }}>
-            {filter === "semua"
-              ? "Belum ada pasien yang dirujuk CoachBot."
-              : `Tidak ada konsultasi berstatus "${filter === "pending" ? "Menunggu" : "Selesai"}".`}
+        <div className={styles.card}>
+          <div style={{ textAlign: "center", padding: 48, color: "var(--ag-outline)" }}>
+            <span className="material-symbols-outlined" style={{ fontSize: 40, display: "block", marginBottom: 8 }}>inbox</span>
+            <p style={{ fontSize: 14, margin: 0 }}>Belum ada permintaan konsultasi pada filter ini.</p>
           </div>
         </div>
       ) : (
@@ -304,7 +166,7 @@ export default function KonsultasiPage() {
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
             {displayed.map((item) => {
-              let rawStatus = item.status || "pending";
+              const rawStatus = item.status || "pending";
               let s = statusStyle[rawStatus as keyof typeof statusStyle] || statusStyle.pending;
               if (item.handled_by && rawStatus === "pending") {
                 s = { bg: "rgba(25,118,210,0.12)", color: "#1976d2", label: `Ditangani: ${item.handled_by}` };
@@ -327,7 +189,7 @@ export default function KonsultasiPage() {
                     background: "rgba(46,125,50,0.12)", display: "flex",
                     alignItems: "center", justifyContent: "center",
                     fontSize: 18, fontWeight: 700, color: "var(--ag-primary-dark)",
-                    fontFamily: "Plus Jakarta Sans",
+                    fontFamily: "var(--font-headline)",
                   }}>
                     {item.full_name?.[0]?.toUpperCase() ?? "?"}
                   </div>
@@ -341,8 +203,10 @@ export default function KonsultasiPage() {
                         {formatDate(item.created_at)}
                       </span>
                     </div>
-                    <div style={{ fontSize: 13, color: "var(--ag-on-variant)", marginBottom: 6, lineHeight: 1.5,
-                      overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <div style={{
+                      fontSize: 13, color: "var(--ag-on-variant)", marginBottom: 6, lineHeight: 1.5,
+                      overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                    }}>
                       🤖 {item.coach_message}
                     </div>
                     <span style={{ background: s.bg, color: s.color, padding: "2px 10px", borderRadius: 999, fontSize: 11, fontWeight: 600 }}>
@@ -357,7 +221,7 @@ export default function KonsultasiPage() {
                       style={{
                         background: "transparent", border: "none", color: "#d32f2f", cursor: "pointer",
                         padding: 8, display: "flex", alignItems: "center", justifyContent: "center",
-                        borderRadius: "50%", transition: "background 0.2s"
+                        borderRadius: "50%", transition: "background 0.2s",
                       }}
                       onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(211,47,47,0.1)")}
                       onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
@@ -371,178 +235,6 @@ export default function KonsultasiPage() {
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* ── Detail Modal ── */}
-      {selected && (
-        <div
-          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}
-          onClick={() => setSelected(null)}
-        >
-          <div
-            style={{ background: "#fff", borderRadius: 16, padding: 32, width: 560, maxWidth: "90vw", boxShadow: "0 20px 60px rgba(0,0,0,0.15)", maxHeight: "85vh", overflowY: "auto" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal header */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
-              <div>
-                <h3 style={{ fontFamily: "Plus Jakarta Sans", fontSize: 18, fontWeight: 700, color: "var(--ag-on-surface)", margin: "0 0 4px" }}>
-                  Detail Konsultasi
-                </h3>
-                <p style={{ fontSize: 13, color: "var(--ag-outline)", margin: 0 }}>
-                  {selected.full_name} · {selected.email}
-                </p>
-              </div>
-              <span style={{ background: statusStyle[selected.status].bg, color: statusStyle[selected.status].color, padding: "3px 12px", borderRadius: 999, fontSize: 12, fontWeight: 700 }}>
-                {statusStyle[selected.status].label}
-              </span>
-            </div>
-
-            {/* Pesan CoachBot */}
-            <div style={{ marginBottom: 16 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ag-outline)", letterSpacing: "0.05em", textTransform: "uppercase", marginBottom: 8 }}>
-                Pesan dari CoachBot
-              </div>
-              <div style={{ background: "rgba(46,125,50,0.06)", border: "1px solid rgba(46,125,50,0.2)", borderRadius: 10, padding: 14, fontSize: 14, color: "var(--ag-on-surface)", lineHeight: 1.7 }}>
-                🤖 {selected.coach_message}
-              </div>
-            </div>
-
-            {/* Waktu */}
-            <div style={{ fontSize: 12, color: "var(--ag-outline)", marginBottom: 16 }}>
-              📅 Dikirim: {formatDate(selected.created_at)}
-            </div>
-
-            {/* Chat Ahli Gizi */}
-            {selected.status === "pending" ? (
-              <div style={{ marginBottom: 20 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ag-outline)", letterSpacing: "0.05em", textTransform: "uppercase", marginBottom: 8 }}>
-                  Live Chat dengan Pasien
-                </div>
-                <div style={{
-                  border: "1px solid var(--ag-border)",
-                  borderRadius: 8,
-                  display: "flex",
-                  flexDirection: "column",
-                  maxHeight: 300,
-                  overflow: "hidden"
-                }}>
-                  {/* Daftar pesan */}
-                  <div style={{
-                    flex: 1, overflowY: "auto", padding: 12, background: "#fafafa",
-                    display: "flex", flexDirection: "column", gap: 8, maxHeight: 200
-                  }}>
-                    {chatMsgs.length === 0 ? (
-                      <div style={{ textAlign: "center", fontSize: 12, color: "#888", padding: 20 }}>
-                        Belum ada pesan chat.
-                      </div>
-                    ) : (
-                      chatMsgs.map((m) => (
-                        <div key={m.id} style={{
-                          display: "flex", flexDirection: "column",
-                          alignItems: m.sender === "nutritionist" ? "flex-end" : "flex-start",
-                          position: "relative"
-                        }}>
-                          <div style={{
-                            display: "flex", alignItems: "center", gap: 6,
-                            flexDirection: m.sender === "nutritionist" ? "row-reverse" : "row"
-                          }}>
-                            <div style={{
-                              maxWidth: "100%", padding: "8px 12px",
-                              borderRadius: m.sender === "nutritionist" ? "14px 14px 2px 14px" : "14px 14px 14px 2px",
-                              background: m.sender === "nutritionist" ? "#2e7d32" : "#fff",
-                              color: m.sender === "nutritionist" ? "#fff" : "#1a1c1c",
-                              border: m.sender === "user" ? "1px solid #eee" : "none",
-                              fontSize: 13, lineHeight: 1.5, boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
-                            }}>
-                              {m.sender === "user" && (
-                                <div style={{ fontSize: 10, fontWeight: 700, color: "#666", marginBottom: 3 }}>
-                                  👤 Pasien
-                                </div>
-                              )}
-                              {m.message}
-                            </div>
-                            
-                            {/* Tombol Hapus (ikon trash) */}
-                            <button
-                              onClick={() => handleDeleteChat(m.id)}
-                              title="Hapus pesan"
-                              style={{
-                                background: "transparent", border: "none", color: "#d32f2f", cursor: "pointer",
-                                padding: 4, display: "flex", alignItems: "center", justifyContent: "center",
-                                opacity: 0.6, transition: "opacity 0.2s"
-                              }}
-                              onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
-                              onMouseLeave={(e) => (e.currentTarget.style.opacity = "0.6")}
-                            >
-                              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>delete</span>
-                            </button>
-                          </div>
-                          
-                          <span style={{ fontSize: 10, color: "#888", marginTop: 2 }}>{formatDate(m.sent_at).split(' ')[1]}</span>
-                        </div>
-                      ))
-                    )}
-                    <div ref={chatEndRef} />
-                  </div>
-                  
-                  {/* Input Chat Ahli Gizi */}
-                  <form onSubmit={handleSendChat} style={{
-                    display: "flex", gap: 8, padding: "8px 12px", background: "#fff", borderTop: "1px solid var(--ag-border)"
-                  }}>
-                    <input
-                      type="text"
-                      placeholder="Balas pesan pasien..."
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      disabled={chatSending}
-                      style={{
-                        flex: 1, padding: "8px 12px", fontSize: 13, border: "1px solid var(--ag-border)",
-                        borderRadius: 20, outline: "none", fontFamily: "inherit"
-                      }}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!chatInput.trim() || chatSending}
-                      style={{
-                        padding: "0 16px", borderRadius: 20, border: "none",
-                        background: chatInput.trim() ? "#2e7d32" : "#ccc",
-                        color: "#fff", cursor: chatInput.trim() ? "pointer" : "default",
-                        fontSize: 13, fontWeight: 600, transition: "background 0.2s"
-                      }}
-                    >
-                      Kirim
-                    </button>
-                  </form>
-                </div>
-              </div>
-            ) : selected.nutritionist_notes ? (
-              <div style={{ marginBottom: 20 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ag-outline)", letterSpacing: "0.05em", textTransform: "uppercase", marginBottom: 8 }}>
-                  Catatan Ahli Gizi
-                </div>
-                <div style={{ background: "var(--ag-surface-low)", borderRadius: 8, padding: 12, fontSize: 14, color: "var(--ag-on-surface)", lineHeight: 1.6 }}>
-                  {selected.nutritionist_notes}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Actions */}
-            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-              <button className={styles.btnSecondary} onClick={() => setSelected(null)} disabled={saving}>Tutup</button>
-              {selected.status === "pending" && (
-                <>
-                  <button className={styles.btnReject} onClick={() => handleUpdate("cancelled")} disabled={saving}>
-                    Batalkan
-                  </button>
-                  <button className={styles.btnPrimary} onClick={() => handleUpdate("completed")} disabled={saving}>
-                    {saving ? "Menyimpan..." : "✓ Tandai Selesai"}
-                  </button>
-                </>
-              )}
-            </div>
           </div>
         </div>
       )}

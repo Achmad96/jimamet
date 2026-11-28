@@ -123,11 +123,11 @@ export default function ProfilePage() {
             </div>
             <div className={styles.field}>
               <label>Email</label>
-              <input type="email" value={profile.email} onChange={(e) => handleChange("email", e.target.value)} />
+              <input type="email" value={profile.email} disabled />
             </div>
             <div className={styles.field}>
               <label>Username</label>
-              <input type="text" value={profile.username} onChange={(e) => handleChange("username", e.target.value)} />
+              <input type="text" value={profile.username} disabled />
             </div>
             <div className={styles.field}>
               <label>Usia</label>
@@ -198,7 +198,9 @@ export default function ProfilePage() {
           </span>
           <div className={styles.bmiScale}>
             <div className={styles.bmiBar}>
-              <div className={styles.bmiIndicator} style={{ left: `${Math.min(Math.max(((parseFloat(bmi) - 15) / 25) * 100, 0), 100)}%` }} />
+              {Number.isFinite(parseFloat(bmi)) && (
+                <div className={styles.bmiIndicator} style={{ left: `${Math.min(Math.max(((parseFloat(bmi) - 15) / 25) * 100, 0), 100)}%` }} />
+              )}
             </div>
             <div className={styles.bmiLabels}>
               <span>15</span><span>18.5</span><span>25</span><span>30</span><span>40</span>

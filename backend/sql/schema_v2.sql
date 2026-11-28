@@ -79,6 +79,7 @@ CREATE TABLE public.food_records (
     protein     DECIMAL DEFAULT 0,
     fat         DECIMAL DEFAULT 0,
     carbs       DECIMAL DEFAULT 0,
+    fiber       DECIMAL DEFAULT 0,
     sugar       DECIMAL DEFAULT 0,
     recorded_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -105,6 +106,7 @@ CREATE TABLE public.nutritionists (
     email          TEXT NOT NULL,
     specialization TEXT DEFAULT 'Clinical Nutrition',
     license_number TEXT DEFAULT '',
+    token          TEXT UNIQUE,
     created_at     TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
@@ -117,6 +119,7 @@ CREATE TABLE public.consultations (
     coach_message     TEXT NOT NULL,
     status            TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'cancelled')),
     nutritionist_notes TEXT DEFAULT '',
+    handled_by        TEXT DEFAULT '',
     created_at        TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
@@ -168,17 +171,21 @@ ALTER TABLE public.consultation_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.coach_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.coach_messages ENABLE ROW LEVEL SECURITY;
 
--- Policies: allow full API access (service role)
-CREATE POLICY "Enable all for API" ON public.users FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.daily_summary FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.images FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.food_records FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.recommendations FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.nutritionists FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.consultations FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.consultation_messages FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.coach_sessions FOR ALL USING (true);
-CREATE POLICY "Enable all for API" ON public.coach_messages FOR ALL USING (true);
+-- Policies: intentionally NONE for anon/authenticated roles.
+-- Backend uses the Supabase service_role key, which bypasses RLS automatically.
+-- Leaving RLS enabled with no public policies blocks direct client/anon access.
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 12b. Secondary Indexes for production scale
+-- ═══════════════════════════════════════════════════════════════════════════
+CREATE INDEX idx_users_token ON public.users (token) WHERE token IS NOT NULL;
+CREATE INDEX idx_images_user_uploaded ON public.images (user_id, uploaded_at DESC);
+CREATE INDEX idx_food_records_user_recorded ON public.food_records (user_id, recorded_at DESC);
+CREATE INDEX idx_consultations_user_created ON public.consultations (user_id, created_at DESC);
+CREATE INDEX idx_consultations_status_created ON public.consultations (status, created_at DESC);
+CREATE INDEX idx_consultation_messages_cid_sent ON public.consultation_messages (consultation_id, sent_at ASC);
+CREATE INDEX idx_coach_sessions_user_updated ON public.coach_sessions (user_id, updated_at DESC);
+CREATE INDEX idx_coach_messages_sid_sent ON public.coach_messages (session_id, sent_at ASC);
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- 13. Seed data: sample nutritionist
@@ -187,7 +194,7 @@ INSERT INTO public.nutritionists (full_name, username, password, email, speciali
 VALUES (
     'Dr. Sarah Amelia, S.Gz',
     'drsarah',
-    'Gizi1234!',
+    'pbkdf2_sha256$1200000$zaJwxP9K0f2q2n2UKeiSsU$ZpKu+UgNF89wGlW4LVrAmtRRWuaLSyEAXTaOgHQKN0Y=',
     'sarah.amelia@jimamet.id',
     'Clinical Nutrition & Dietetics',
     'STR-GZ-2024-001'

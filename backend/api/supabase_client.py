@@ -1,4 +1,5 @@
 import logging
+import threading
 import requests
 from django.conf import settings
 
@@ -6,22 +7,29 @@ logger = logging.getLogger(__name__)
 
 
 class SupabaseClient:
-    """REST client for Supabase with connection pooling."""
+    """REST client for Supabase with thread-local connection pooling."""
 
     def __init__(self):
+        self.base_url = settings.SUPABASE_URL.rstrip("/")
         self.rest_url = settings.SUPABASE_REST_URL.rstrip("/")
         self.api_key = settings.SUPABASE_KEY
+        self._local = threading.local()
 
-        # Persistent session — reuses TCP/TLS connections across requests
-        self._session = requests.Session()
-        self._session.headers.update(
-            {
-                "apikey": self.api_key,
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "Prefer": "return=representation",
-            }
-        )
+    @property
+    def _session(self) -> requests.Session:
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = requests.Session()
+            session.headers.update(
+                {
+                    "apikey": self.api_key,
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                    "Prefer": "return=representation",
+                }
+            )
+            self._local.session = session
+        return session
 
     def _url(self, table: str) -> str:
         return f"{self.rest_url}/{table}"
@@ -65,6 +73,19 @@ class SupabaseClient:
         result = resp.json()
         return result[0] if isinstance(result, list) and result else result
 
+    def insert_many(self, table: str, rows: list[dict]) -> list:
+        """INSERT multiple rows in a single PostgREST request."""
+        if not rows:
+            return []
+        resp = self._session.post(
+            self._url(table),
+            json=rows,
+            timeout=10,
+        )
+        self._handle_response(resp, "INSERT", table)
+        result = resp.json()
+        return result if isinstance(result, list) else [result]
+
     def update(self, table: str, match: dict, data: dict) -> dict:
         """UPDATE rows matching filters."""
         params = {k: f"eq.{v}" for k, v in match.items()}
@@ -97,6 +118,34 @@ class SupabaseClient:
         )
         self._handle_response(resp, "DELETE", table)
         return True
+
+    def upload_storage(
+        self,
+        bucket: str,
+        object_path: str,
+        data: bytes,
+        content_type: str = "image/jpeg",
+    ) -> str | None:
+        """Upload binary object to Supabase Storage and return its public URL, or None."""
+        if not self.base_url or not self.api_key:
+            return None
+        upload_url = f"{self.base_url}/storage/v1/object/{bucket}/{object_path.lstrip('/')}"
+        try:
+            resp = self._session.post(
+                upload_url,
+                data=data,
+                headers={
+                    "Content-Type": content_type,
+                    "x-upsert": "true",
+                },
+                timeout=10,
+            )
+            if resp.ok:
+                return f"{self.base_url}/storage/v1/object/public/{bucket}/{object_path.lstrip('/')}"
+            logger.warning("Supabase Storage upload to '%s/%s' failed (%d): %s", bucket, object_path, resp.status_code, resp.text[:200])
+        except Exception as e:
+            logger.warning("Supabase Storage upload error: %s", e)
+        return None
 
 
 # Singleton instance

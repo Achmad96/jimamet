@@ -9,9 +9,9 @@ class ImageModel:
     TABLE = "images"
 
     @classmethod
-    def find_by_user(cls, user_id) -> list:
-        """Find all images for a user."""
-        return supabase.select(cls.TABLE, {"user_id": f"eq.{user_id}"})
+    def find_by_user(cls, user_id, limit: int = 100) -> list:
+        """Find images for a user."""
+        return supabase.select(cls.TABLE, {"user_id": f"eq.{user_id}", "limit": str(limit)})
 
     @classmethod
     def find_by_id(cls, image_id) -> dict | None:

@@ -37,7 +37,7 @@ export async function POST() {
     response.cookies.set({
       name: "auth_role",
       value: "",
-      httpOnly: false,
+      httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",

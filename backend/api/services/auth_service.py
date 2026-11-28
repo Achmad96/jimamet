@@ -1,12 +1,32 @@
 """
 Business logic for authentication: register, login, logout, webhook.
+Supports simultaneous multi-device sessions via signed, individually revocable tokens.
 """
 
 import hmac
+import logging
+import re
+
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 
 from api.models import UserModel
 from api.supabase_client import supabase
-from api.supabase_auth import hash_password, verify_password, generate_token
+from api.supabase_auth import (
+    hash_password,
+    verify_password,
+    sign_user_token,
+    sign_nutritionist_token,
+    USER_TOKEN_MAX_AGE,
+    NUTRITIONIST_TOKEN_MAX_AGE,
+)
+from api.services.profile_service import ProfileService
+from api import cache as app_cache
+
+logger = logging.getLogger(__name__)
+
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+_VALID_ACTIVITY_LEVELS = {"sedentary", "light", "moderate", "active", "veryActive"}
 
 
 class AuthService:
@@ -15,56 +35,86 @@ class AuthService:
     @classmethod
     def register(cls, username: str, email: str, password: str, full_name: str = "", extra_data: dict = None) -> dict:
         """
-        Register a new user.
+        Register a new user with server-side credential, collision, and profile validation.
 
         Returns dict with keys: token, user_id, username, email, full_name.
         Raises ValueError on validation failure.
         """
-        username = username.strip()
-        email = email.strip()
+        username = (username or "").strip().lower()
+        email = (email or "").strip().lower()
+        password = password or ""
+        full_name = (full_name or "").strip()[:120]
 
         if not username or not email or not password:
             raise ValueError("Username, email, dan password wajib diisi.")
 
-        # Check duplicates
+        if not _USERNAME_RE.match(username):
+            raise ValueError("Username harus 3-32 karakter (huruf, angka, _, ., atau -).")
+
+        try:
+            validate_email(email)
+        except ValidationError:
+            raise ValueError("Format email tidak valid.")
+
+        if len(password) < 8 or len(password) > 128:
+            raise ValueError("Password harus terdiri dari 8 hingga 128 karakter.")
+        if password.isdigit():
+            raise ValueError("Password tidak boleh hanya berupa angka.")
+
+        # Check duplicates across BOTH users and nutritionists tables
         if UserModel.find_by_username(username):
             raise ValueError("Username sudah digunakan.")
+
+        try:
+            if supabase.select("nutritionists", {"username": f"eq.{username}"}):
+                raise ValueError("Username sudah digunakan.")
+        except ValueError:
+            raise
+        except Exception:
+            logger.warning("Failed to check nutritionist username collision for '%s'", username, exc_info=True)
 
         if UserModel.find_by_email(email):
             raise ValueError("Email sudah terdaftar.")
 
-        # Hash password & generate session token
         password_hash = hash_password(password)
-        token = generate_token()
 
         user_data = {
             "username": username,
             "full_name": full_name,
             "email": email,
             "password": password_hash,
-            "token": token,
         }
 
-        # Merge optional extra data
         if extra_data:
-            field_map = {
-                "age": "age",
-                "weight": "weight",
-                "height": "height",
-                "activity_level": "activity_level",
+            bounds = {
+                "age": (1, 150, int),
+                "weight": (10.0, 500.0, float),
+                "height": (40.0, 300.0, float),
             }
-            for api_key, db_key in field_map.items():
-                val = extra_data.get(api_key)
-                if val is not None:
-                    user_data[db_key] = val
+            for key, (lo, hi, caster) in bounds.items():
+                val = extra_data.get(key)
+                if val is not None and val != "":
+                    try:
+                        num = caster(val)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"Nilai {key} harus berupa angka.")
+                    if not (lo <= num <= hi):
+                        raise ValueError(f"Nilai {key} di luar batas wajar ({lo}-{hi}).")
+                    user_data[key] = num
 
-        # Calculate TDEE if enough data is available
-        tdee = cls._calculate_tdee(user_data)
+            act = extra_data.get("activity_level")
+            if act is not None and act != "":
+                if act not in _VALID_ACTIVITY_LEVELS:
+                    raise ValueError("activity_level tidak valid.")
+                user_data["activity_level"] = act
+
+        tdee = ProfileService.calculate_tdee(user_data)
         if tdee:
             user_data["daily_calorie_target"] = tdee
 
         result = UserModel.create(user_data)
         user_id = result.get("id") if isinstance(result, dict) else None
+        token = sign_user_token(str(user_id)) if user_id else ""
 
         return {
             "token": token,
@@ -78,24 +128,26 @@ class AuthService:
     def login(cls, username: str, password: str) -> dict:
         """
         Authenticate a user (nutritionist or regular user).
-
-        Returns dict with keys: message, token, role (optional), user.
-        Raises ValueError on failure.
+        Issues a per-device signed token so Web and Mobile stay logged in simultaneously.
         """
-        username = username.strip()
+        raw_username = (username or "").strip()
+        lower_username = raw_username.lower()
 
-        if not username or not password:
+        if not raw_username or not password:
             raise ValueError("Username dan password wajib diisi.")
 
-        # 1. Check nutritionists table first
+        # 1. Check nutritionists table first (PBKDF2 only — no plaintext fallback)
         try:
-            ahli_rows = supabase.select("nutritionists", {"username": f"eq.{username}"})
+            ahli_rows = supabase.select("nutritionists", {"username": f"eq.{raw_username}"})
+            if not ahli_rows and lower_username != raw_username:
+                ahli_rows = supabase.select("nutritionists", {"username": f"eq.{lower_username}"})
             if ahli_rows:
                 ag = ahli_rows[0]
-                if ag.get("password") == password:
+                stored_pass = ag.get("password", "")
+                if stored_pass and verify_password(password, stored_pass):
                     return {
                         "message": "Login berhasil.",
-                        "token": f'ahligizi_{ag["id"]}',
+                        "token": sign_nutritionist_token(ag["id"]),
                         "role": "ahli_gizi",
                         "user": {
                             "id": ag["id"],
@@ -107,19 +159,20 @@ class AuthService:
                         },
                     }
         except Exception:
-            pass
+            logger.warning("Nutritionist lookup failed during login for '%s'", raw_username, exc_info=True)
 
-        # 2. Check regular users table
-        user_row = UserModel.find_by_username(username)
+        # 2. Check regular users table (exact first for legacy mixed-case accounts, then lowercase)
+        user_row = UserModel.find_by_username(raw_username)
+        if not user_row and lower_username != raw_username:
+            user_row = UserModel.find_by_username(lower_username)
         if not user_row:
             raise ValueError("Username atau password salah.")
 
         if not verify_password(password, user_row.get("password", "")):
             raise ValueError("Username atau password salah.")
 
-        # Rotate token on each login
-        new_token = generate_token()
-        UserModel.update(user_row["id"], {"token": new_token})
+        # Issue a per-device signed token without clobbering sessions on other devices
+        new_token = sign_user_token(str(user_row["id"]))
 
         return {
             "message": "Login berhasil.",
@@ -133,14 +186,22 @@ class AuthService:
         }
 
     @classmethod
-    def logout(cls, user) -> None:
-        """Clear user session token. No-op for nutritionist."""
-        if getattr(user, "role", "") == "nutritionist":
+    def logout(cls, user, token: str = "") -> None:
+        """Revoke the active device token immediately without logging out other devices."""
+        if token:
+            app_cache.delete(app_cache.key_auth_token(token))
+        if getattr(user, "role", "") == "nutritionist" or token.startswith("ag_"):
+            if token:
+                app_cache.set(app_cache.key_revoked_token(token), True, NUTRITIONIST_TOKEN_MAX_AGE)
             return
+        if token.startswith("usr_"):
+            app_cache.set(app_cache.key_revoked_token(token), True, USER_TOKEN_MAX_AGE)
+            return
+        # Legacy single-token fallback
         try:
             UserModel.update(user.id, {"token": None})
         except Exception:
-            pass
+            logger.warning("Failed to clear token in Supabase during logout for user_id=%s", user.id, exc_info=True)
 
     @classmethod
     def get_current_user(cls, user) -> dict:
@@ -150,50 +211,22 @@ class AuthService:
             "username": user.username,
             "email": user.email,
             "full_name": user.get_full_name(),
+            "role": getattr(user, "role", "user"),
+            "specialization": getattr(user, "specialization", ""),
+            "spesialisasi": getattr(user, "specialization", ""),
         }
 
     @classmethod
     def handle_webhook(cls, payload: dict, webhook_secret: str = "", incoming_secret: str = "") -> dict:
         """
         Process Supabase webhook events.
-
-        Raises PermissionError if secret mismatch.
+        Fails closed when webhook_secret is not configured or mismatched.
         """
-        if webhook_secret:
-            if not hmac.compare_digest(incoming_secret, webhook_secret):
-                raise PermissionError("Unauthorized.")
+        if not webhook_secret or not hmac.compare_digest(incoming_secret, webhook_secret):
+            raise PermissionError("Unauthorized.")
 
         if payload.get("type") == "DELETE" and payload.get("table") == "users":
             id_user = payload.get("old_record", {}).get("id")
             return {"message": f"User {id_user} telah dihapus dari Supabase."}
 
         return {"message": "Event diabaikan."}
-
-    @staticmethod
-    def _calculate_tdee(profile: dict) -> int | None:
-        """Calculate TDEE from profile data. Returns None if data is incomplete."""
-        try:
-            w = float(profile.get("weight") or 0)
-            h = float(profile.get("height") or 0)
-            a = float(profile.get("age") or 0)
-            if not (w and h and a):
-                return None
-
-            gender = profile.get("gender", "male")
-            bmr = (10 * w + 6.25 * h - 5 * a + 5) if gender == "male" else (10 * w + 6.25 * h - 5 * a - 161)
-
-            factors = {
-                "sedentary": 1.2, "light": 1.375, "moderate": 1.55,
-                "active": 1.725, "veryActive": 1.9,
-            }
-            tdee = bmr * factors.get(profile.get("activity_level", "moderate"), 1.55)
-
-            goal = profile.get("goal", "maintain")
-            if goal == "lose":
-                tdee -= 400
-            elif goal == "gain":
-                tdee += 400
-
-            return round(tdee)
-        except (TypeError, ValueError):
-            return None

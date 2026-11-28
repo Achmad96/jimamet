@@ -3,54 +3,69 @@ Coach chat controller: chat consultation (live chat between user & nutritionist)
 Thin HTTP layer — delegates to CoachChatService.
 """
 
-from rest_framework.decorators import api_view, permission_classes, authentication_classes
-from rest_framework.permissions import AllowAny
+import logging
+
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
 from api.services import CoachChatService
 
+logger = logging.getLogger(__name__)
+_SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
+
 
 @api_view(["GET"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def list_chat(request, consultation_id):
-    """Get all chat messages for a consultation session."""
+    """Get chat messages for a consultation session."""
     try:
-        rows = CoachChatService.list_chat(consultation_id)
+        rows = CoachChatService.list_chat(str(consultation_id), request.user)
         return Response(rows)
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
+    except ValueError as e:
+        return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    except Exception:
+        logger.exception("list_chat failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def send_chat(request, consultation_id):
-    """Send a chat message. sender: 'user' or 'nutritionist'."""
+    """Send a chat message. Sender is derived from authenticated user role."""
     try:
         result = CoachChatService.send_chat(
-            consultation_id,
-            request.data.get("sender", "user"),
+            str(consultation_id),
+            request.user,
             request.data.get("message", ""),
         )
         return Response(result, status=status.HTTP_201_CREATED)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
     except ValueError as e:
         error_msg = str(e)
         if "not found" in error_msg:
             return Response({"error": error_msg}, status=status.HTTP_404_NOT_FOUND)
         return Response({"error": error_msg}, status=status.HTTP_400_BAD_REQUEST)
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except Exception:
+        logger.exception("send_chat failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["DELETE"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def delete_chat(request, chat_id):
     """Delete a chat message."""
     try:
-        CoachChatService.delete_chat(chat_id)
+        CoachChatService.delete_chat(str(chat_id), request.user)
         return Response({"message": "Chat deleted successfully."})
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
+    except ValueError as e:
+        return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    except Exception:
+        logger.exception("delete_chat failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

@@ -4,10 +4,12 @@ Re-exports semua controller views sehingga api/urls.py bisa pakai `from api impo
 """
 from api.controllers.auth_controller import (
     health_check,
+    readiness_check,
     register_user,
     login_user,
     logout_user,
     get_current_user,
+    get_ws_token,
     supabase_webhook,
 )
 from api.controllers.profile_controller import (
@@ -47,8 +49,8 @@ from api.controllers.detection_controller import (
 )
 
 __all__ = [
-    'health_check',
-    'register_user', 'login_user', 'logout_user', 'get_current_user', 'supabase_webhook',
+    'health_check', 'readiness_check',
+    'register_user', 'login_user', 'logout_user', 'get_current_user', 'get_ws_token', 'supabase_webhook',
     'get_profile', 'update_profile',
     'list_food_records', 'create_food_record', 'get_food_record', 'delete_food_record',
     'dashboard_summary',

@@ -13,6 +13,7 @@ from rest_framework import status
 from api.services import ProfileService
 
 logger = logging.getLogger(__name__)
+_SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
 
 
 @api_view(["GET"])
@@ -22,9 +23,9 @@ def get_profile(request):
     try:
         result = ProfileService.get_profile(request.user)
         return Response(result)
-    except Exception as e:
+    except Exception:
         logger.exception("get_profile error")
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["PUT", "PATCH"])
@@ -32,11 +33,10 @@ def get_profile(request):
 def update_profile(request):
     """Update the current user's profile in Supabase."""
     try:
-        logger.info("update_profile: user_id=%s, data=%s", request.user.id, request.data)
         result = ProfileService.update_profile(request.user, request.data)
         return Response(result)
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    except Exception as e:
+    except Exception:
         logger.exception("update_profile error")
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

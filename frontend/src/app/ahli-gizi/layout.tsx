@@ -13,8 +13,18 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
   const [user, setUser] = useState<{ full_name?: string; spesialisasi?: string } | null>(null);
 
   useEffect(() => {
+    // Load Material Symbols font only for the Nutritionist portal instead of globally
+    if (!document.getElementById("jimamet-material-symbols")) {
+      const link = document.createElement("link");
+      link.id = "jimamet-material-symbols";
+      link.rel = "stylesheet";
+      link.href =
+        "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400..700,0..1,0&display=swap";
+      document.head.appendChild(link);
+    }
+
     apiGetMe().then(({ ok, data }) => {
-      if (!ok || data?.role !== "nutritionist") {
+      if (!ok || (data?.role !== "nutritionist" && data?.role !== "ahli_gizi")) {
         router.replace("/login");
         return;
       }

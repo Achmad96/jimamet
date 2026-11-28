@@ -24,12 +24,12 @@ function useInView(threshold = 0.15) {
     return () => obs.disconnect();
   }, [threshold]);
 
-  return { nodeRef, isInView };
+  return [nodeRef, isInView] as const;
 }
 
 function Counter({ end, suffix = "", duration = 2000 }: { end: number; suffix?: string; duration?: number }) {
   const [count, setCount] = useState(0);
-  const { nodeRef: ref, isInView } = useInView();
+  const [ref, isInView] = useInView();
 
   useEffect(() => {
     if (!isInView) return;
@@ -143,10 +143,10 @@ export default function LandingPage() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const featuresSection = useInView(0.1);
-  const stepsSection = useInView(0.1);
-  const statsSection = useInView(0.1);
-  const ctaSection = useInView(0.1);
+  const [featuresRef, featuresInView] = useInView(0.1);
+  const [stepsRef, stepsInView] = useInView(0.1);
+  const [statsRef, statsInView] = useInView(0.1);
+  const [ctaRef, ctaInView] = useInView(0.1);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 50);
@@ -221,7 +221,7 @@ export default function LandingPage() {
           </div>
           <div className={`${styles.heroImage} animate-slide-right delay-300`}>
             <div className={styles.heroImageWrapper}>
-              <Image src="/hero-nutrition.png" alt="Healthy nutritious food for medical nutrition analysis" width={600} height={450} priority className={styles.heroImg} />
+              <Image src="/hero-nutrition.webp" alt="Healthy nutritious food for medical nutrition analysis" width={600} height={450} priority className={styles.heroImg} />
               <div className={styles.heroFloatingCard}>
                 <div className={styles.floatingCardIcon}>
                   <svg viewBox="0 0 24 24" fill="none" stroke="#2e7d32" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -256,7 +256,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── FEATURES ── */}
-      <section id="features" className={styles.features} ref={featuresSection.nodeRef}>
+      <section id="features" className={styles.features} ref={featuresRef}>
         <div className="container">
           <div className={styles.sectionHeader}>
             <span className={`label-md ${styles.sectionTag}`}>FITUR UNGGULAN</span>
@@ -270,7 +270,7 @@ export default function LandingPage() {
 
           <div className={styles.featuresGrid}>
             {features.map((f, i) => (
-              <div key={f.title} className={`${styles.featureCard} ${featuresSection.isInView ? "animate-fade-up" : ""}`} style={{ animationDelay: `${(i + 1) * 150}ms`, opacity: featuresSection.isInView ? undefined : 0 }}>
+              <div key={f.title} className={`${styles.featureCard} ${featuresInView ? "animate-fade-up" : ""}`} style={{ animationDelay: `${(i + 1) * 150}ms`, opacity: featuresInView ? undefined : 0 }}>
                 <div className={styles.featureIcon} style={{ background: `${f.color}14`, color: f.color }}>
                   {f.icon}
                 </div>
@@ -278,7 +278,7 @@ export default function LandingPage() {
                 <p className="body-md" style={{ color: "var(--on-surface-variant)" }}>
                   {f.desc}
                 </p>
-                <a href="#" className={styles.featureLink}>
+                <a href="#how-it-works" className={styles.featureLink}>
                   Pelajari lebih lanjut
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="5" y1="12" x2="19" y2="12" />
@@ -292,7 +292,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── HOW IT WORKS ── */}
-      <section id="how-it-works" className={styles.howItWorks} ref={stepsSection.nodeRef}>
+      <section id="how-it-works" className={styles.howItWorks} ref={stepsRef}>
         <div className="container">
           <div className={styles.sectionHeader}>
             <span className={`label-md ${styles.sectionTag}`}>CARA KERJA</span>
@@ -306,7 +306,7 @@ export default function LandingPage() {
 
           <div className={styles.stepsGrid}>
             {steps.map((s, i) => (
-              <div key={s.num} className={`${styles.stepCard} ${stepsSection.isInView ? "animate-fade-up" : ""}`} style={{ animationDelay: `${(i + 1) * 200}ms`, opacity: stepsSection.isInView ? undefined : 0 }}>
+              <div key={s.num} className={`${styles.stepCard} ${stepsInView ? "animate-fade-up" : ""}`} style={{ animationDelay: `${(i + 1) * 200}ms`, opacity: stepsInView ? undefined : 0 }}>
                 <div className={styles.stepNum}>{s.num}</div>
                 <div className={styles.stepIcon}>{s.icon}</div>
                 <h3 className="title-lg">{s.title}</h3>
@@ -321,11 +321,11 @@ export default function LandingPage() {
       </section>
 
       {/* ── STATS ── */}
-      <section id="stats" className={styles.stats} ref={statsSection.nodeRef}>
+      <section id="stats" className={styles.stats} ref={statsRef}>
         <div className="container">
           <div className={styles.statsGrid}>
             {stats.map((s, i) => (
-              <div key={s.label} className={`${styles.statCard} ${statsSection.isInView ? "animate-scale-in" : ""}`} style={{ animationDelay: `${(i + 1) * 100}ms`, opacity: statsSection.isInView ? undefined : 0 }}>
+              <div key={s.label} className={`${styles.statCard} ${statsInView ? "animate-scale-in" : ""}`} style={{ animationDelay: `${(i + 1) * 100}ms`, opacity: statsInView ? undefined : 0 }}>
                 <div className={styles.statValue}>
                   <Counter end={s.value} suffix={s.suffix} />
                 </div>
@@ -337,9 +337,9 @@ export default function LandingPage() {
       </section>
 
       {/* ── CTA ── */}
-      <section className={styles.cta} ref={ctaSection.nodeRef}>
+      <section className={styles.cta} ref={ctaRef}>
         <div className="container">
-          <div className={`${styles.ctaCard} ${ctaSection.isInView ? "animate-scale-in" : ""}`} style={{ opacity: ctaSection.isInView ? undefined : 0 }}>
+          <div className={`${styles.ctaCard} ${ctaInView ? "animate-scale-in" : ""}`} style={{ opacity: ctaInView ? undefined : 0 }}>
             <div className={styles.ctaOrb} />
             <h2 className="headline-lg" style={{ color: "white", position: "relative" }}>
               Mulai Perjalanan Sehat Anda Hari Ini

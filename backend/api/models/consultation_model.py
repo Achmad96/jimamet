@@ -9,9 +9,16 @@ class ConsultationModel:
     TABLE = "consultations"
 
     @classmethod
-    def find_all(cls, order: str = "created_at.desc") -> list:
-        """Find all consultations records."""
-        return supabase.select(cls.TABLE, {"order": order})
+    def find_all(cls, order: str = "created_at.desc", limit: int = 100) -> list:
+        """Find consultations with joined patient name/email in a single query."""
+        return supabase.select(
+            cls.TABLE,
+            {
+                "select": "*,users(full_name,email)",
+                "order": order,
+                "limit": str(limit),
+            },
+        )
 
     @classmethod
     def find_by_id(cls, consultation_id) -> dict | None:
@@ -20,9 +27,17 @@ class ConsultationModel:
         return rows[0] if rows else None
 
     @classmethod
-    def find_by_user(cls, user_id) -> list:
-        """Find all consultation records for a user."""
-        return supabase.select(cls.TABLE, {"user_id": f"eq.{user_id}"})
+    def find_by_user(cls, user_id, order: str = "created_at.desc", limit: int = 50) -> list:
+        """Find consultation records for a specific user with joined patient info."""
+        return supabase.select(
+            cls.TABLE,
+            {
+                "user_id": f"eq.{user_id}",
+                "select": "*,users(full_name,email)",
+                "order": order,
+                "limit": str(limit),
+            },
+        )
 
     @classmethod
     def create(cls, data: dict) -> dict:

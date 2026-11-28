@@ -136,8 +136,8 @@ export async function apiUpdateProfile(data: Record<string, unknown>) {
     body: JSON.stringify(data),
   });
   const json = await res.json();
-  // Invalidate profile cache on mutation
-  cacheInvalidate("profile");
+  // Invalidate profile + dashboard caches on mutation
+  cacheInvalidate("profile", "dashboard");
   return { ok: res.ok, data: json };
 }
 
@@ -355,72 +355,62 @@ export async function apiSendCoachMessage(sessionId: string, message: string) {
 //  FOOD DETECTION (Real-time Vision & Video)
 // ═══════════════════════════════════════════════════
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL ||
-  (typeof window !== "undefined"
-    ? "/backend-api"
-    : "http://127.0.0.1:8000/api");
-
-function getDirectHttpApiUrl(): string | null {
-  if (typeof window !== "undefined" && window.location.protocol === "http:") {
-    return `http://${window.location.hostname || "127.0.0.1"}:8000/api`;
+export async function apiGetWsToken(): Promise<string | null> {
+  // Tickets are single-use and short-lived; always fetch a fresh ticket per connection
+  try {
+    const res = await apiFetch("/auth/ws-token/");
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.ws_token || null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
-export function getWsConsultationUrl(consultationId: string): string {
+export function getWsConsultationUrl(consultationId: string, wsToken?: string | null): string {
+  const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : "";
   if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/consultation/${consultationId}/`;
+    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/consultation/${consultationId}/${query}`;
   }
   if (typeof window !== "undefined") {
     const isHttps = window.location.protocol === "https:";
     const host = window.location.hostname || "127.0.0.1";
     const proto = isHttps ? "wss:" : "ws:";
-    return `${proto}//${host}:8000/ws/consultation/${consultationId}/`;
+    return `${proto}//${host}:8000/ws/consultation/${consultationId}/${query}`;
   }
-  return `ws://127.0.0.1:8000/ws/consultation/${consultationId}/`;
+  return `ws://127.0.0.1:8000/ws/consultation/${consultationId}/${query}`;
 }
 
 export function isDetectWsSupported(): boolean {
   if (process.env.NEXT_PUBLIC_WS_URL) return true;
   if (typeof window !== "undefined") {
     // Local Daphne runs plain ws:// on port 8000; over HTTPS dev mode,
-    // use same-origin /backend-api/detect-frame rewrite to avoid Mixed Content / TLS errors.
+    // use same-origin /api/proxy/detect-frame to avoid Mixed Content / TLS errors.
     return window.location.protocol === "http:";
   }
   return true;
 }
 
-export function getWsDetectUrl(): string {
+export function getWsDetectUrl(wsToken?: string | null): string {
+  const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : "";
   if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/detect-stream/`;
+    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/detect-stream/${query}`;
   }
   if (typeof window !== "undefined") {
     const isHttps = window.location.protocol === "https:";
     const host = window.location.hostname || "127.0.0.1";
     const proto = isHttps ? "wss:" : "ws:";
-    return `${proto}//${host}:8000/ws/detect-stream/`;
+    return `${proto}//${host}:8000/ws/detect-stream/${query}`;
   }
-  return "ws://127.0.0.1:8000/ws/detect-stream/";
+  return `ws://127.0.0.1:8000/ws/detect-stream/${query}`;
 }
 
 export async function apiDetectFood(formData: FormData, fast = false) {
-  const isRewrite = API_BASE_URL === "/backend-api";
   const suffix = fast ? "?fast=1" : "";
-  const url = `${API_BASE_URL}/detect-food${isRewrite ? "" : "/"}${suffix}`;
-  let res = await fetch(url, {
+  const res = await fetch(`/api/proxy/detect-food${suffix}`, {
     method: "POST",
     body: formData,
   });
-  if (isRewrite && res.status === 404) {
-    const fallbackBase = getDirectHttpApiUrl();
-    if (fallbackBase) {
-      res = await fetch(`${fallbackBase}/detect-food/${suffix}`, {
-        method: "POST",
-        body: formData,
-      });
-    }
-  }
   const json = await res.json();
   return { ok: res.ok, data: json };
 }
@@ -431,44 +421,19 @@ export async function apiDetectFrame(payload: {
   imgsz?: number;
   fast?: boolean;
 }) {
-  const isRewrite = API_BASE_URL === "/backend-api";
-  const url = `${API_BASE_URL}/detect-frame${isRewrite ? "" : "/"}`;
-  const body = JSON.stringify(payload);
-  let res = await fetch(url, {
+  const res = await apiFetch("/detect-frame/", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
+    body: JSON.stringify(payload),
   });
-  if (isRewrite && res.status === 404) {
-    const fallbackBase = getDirectHttpApiUrl();
-    if (fallbackBase) {
-      res = await fetch(`${fallbackBase}/detect-frame/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-    }
-  }
   const json = await res.json();
   return { ok: res.ok, data: json };
 }
 
 export async function apiDetectVideo(formData: FormData) {
-  const isRewrite = API_BASE_URL === "/backend-api";
-  const url = `${API_BASE_URL}/detect-video${isRewrite ? "" : "/"}`;
-  let res = await fetch(url, {
+  const res = await fetch("/api/proxy/detect-video", {
     method: "POST",
     body: formData,
   });
-  if (isRewrite && res.status === 404) {
-    const fallbackBase = getDirectHttpApiUrl();
-    if (fallbackBase) {
-      res = await fetch(`${fallbackBase}/detect-video/`, {
-        method: "POST",
-        body: formData,
-      });
-    }
-  }
   const json = await res.json();
   return { ok: res.ok, data: json };
 }

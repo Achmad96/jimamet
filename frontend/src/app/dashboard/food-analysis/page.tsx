@@ -7,6 +7,7 @@ import {
   apiDetectFood,
   apiDetectFrame,
   apiDetectVideo,
+  apiGetWsToken,
   getWsDetectUrl,
   isDetectWsSupported,
 } from "@/lib/api";
@@ -274,7 +275,6 @@ export default function FoodAnalysisPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [uploadDetections, setUploadDetections] = useState<DetectionBox[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraCaptureInputRef = useRef<HTMLInputElement>(null);
@@ -481,6 +481,22 @@ export default function FoodAnalysisPage() {
   //  1. UNIFIED FILE INPUT (PHOTO & VIDEO)
   // ═══════════════════════════════════════════════════
 
+  const videoUrlRef = useRef<string | null>(null);
+  const cameraInFlightSinceRef = useRef<number>(0);
+
+  const revokeCurrentVideoUrl = useCallback(() => {
+    if (videoUrlRef.current) {
+      URL.revokeObjectURL(videoUrlRef.current);
+      videoUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeCurrentVideoUrl();
+    };
+  }, [revokeCurrentVideoUrl]);
+
   const handleVideoFile = useCallback((file: File) => {
     if (!file.type.startsWith("video/")) {
       alert("Pilih file video yang valid (.mp4, .webm, .mov).");
@@ -490,36 +506,59 @@ export default function FoodAnalysisPage() {
     setCameraError(null);
     setSelectedImage(null);
     setSelectedFile(null);
-    setUploadDetections([]);
     setVideoFile(file);
+    revokeCurrentVideoUrl();
     const url = URL.createObjectURL(file);
+    videoUrlRef.current = url;
     setVideoSrc(url);
     setVideoReport(null);
     setVideoDetections([]);
     setResult(null);
-  }, [stopCameraStream]);
+  }, [stopCameraStream, revokeCurrentVideoUrl]);
 
   const handleFile = useCallback((file: File) => {
     if (file.type.startsWith("image/")) {
       stopCameraStream();
       setCameraError(null);
+      revokeCurrentVideoUrl();
       setVideoSrc(null);
       setVideoFile(null);
       setVideoReport(null);
       setVideoDetections([]);
       setFileName(file.name);
       setSelectedFile(file);
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        setSelectedImage(e.target?.result as string);
-        setResult(null);
-        setUploadDetections([]);
+      // Compress large smartphone photos client-side (<=1080px JPEG) before saving to state/API
+      const objectUrl = URL.createObjectURL(file);
+      const img = new window.Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1080;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setSelectedImage(canvas.toDataURL("image/jpeg", 0.78));
+          setResult(null);
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
       };
-      reader.readAsDataURL(file);
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          setSelectedImage(e.target?.result as string);
+          setResult(null);
+        };
+        reader.readAsDataURL(file);
+      };
+      img.src = objectUrl;
     } else if (file.type.startsWith("video/")) {
       handleVideoFile(file);
     }
-  }, [stopCameraStream, handleVideoFile]);
+  }, [stopCameraStream, handleVideoFile, revokeCurrentVideoUrl]);
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
@@ -534,7 +573,6 @@ export default function FoodAnalysisPage() {
     if (!selectedFile) return;
     setIsAnalyzing(true);
     setResult(null);
-    setUploadDetections([]);
 
     try {
       const formData = new FormData();
@@ -544,7 +582,6 @@ export default function FoodAnalysisPage() {
 
       if (ok && data.status === "success" && data.data && data.data.length > 0) {
         const detections: DetectionBox[] = data.data;
-        setUploadDetections(detections);
 
         // Sort by confidence
         const top = [...detections].sort((a, b) => b.confidence - a.confidence)[0];
@@ -685,7 +722,8 @@ export default function FoodAnalysisPage() {
 
       if (!useFallback) {
         try {
-          const wsUrl = getWsDetectUrl();
+          const wsToken = await apiGetWsToken();
+          const wsUrl = getWsDetectUrl(wsToken);
           ws = new WebSocket(wsUrl);
           cameraWsRef.current = ws;
 
@@ -696,10 +734,12 @@ export default function FoodAnalysisPage() {
           ws.onerror = () => {
             console.warn("WebSocket unavailable, falling back to HTTP fast frames.");
             useFallback = true;
+            cameraInFlightRef.current = false;
           };
 
           ws.onclose = () => {
             useFallback = true;
+            cameraInFlightRef.current = false;
           };
 
           ws.onmessage = (event) => {
@@ -739,10 +779,16 @@ export default function FoodAnalysisPage() {
       const offscreen = document.createElement("canvas");
       const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
 
-      // Frame dispatch loop — only fires when previous frame returns (0 accumulation delay!)
+      // Frame dispatch loop — drops overlapping frames and auto-recovers if a frame stalls >5s
       cameraIntervalRef.current = setInterval(async () => {
         if (!cameraVideoRef.current || cameraVideoRef.current.readyState < 2) return;
-        if (cameraInFlightRef.current) return; // Drop frame if backend still processing
+        if (cameraInFlightRef.current) {
+          if (Date.now() - cameraInFlightSinceRef.current > 5000) {
+            cameraInFlightRef.current = false;
+          } else {
+            return;
+          }
+        }
 
         const video = cameraVideoRef.current;
         const targetW = resolutionPreset;
@@ -769,6 +815,7 @@ export default function FoodAnalysisPage() {
         }
 
         cameraInFlightRef.current = true;
+        cameraInFlightSinceRef.current = sendTs;
 
         if (ws && ws.readyState === WebSocket.OPEN && !useFallback) {
           ws.send(
@@ -1051,12 +1098,7 @@ export default function FoodAnalysisPage() {
       fat: result.nutrients.find((n) => n.name === "Lemak")?.value || 0,
       fiber: result.nutrients.find((n) => n.name === "Serat")?.value || 0,
       sugar: result.nutrients.find((n) => n.name === "Gula")?.value || 0,
-      portion: result.portion,
-      emoji: "🍽️",
-      confidence: result.confidence,
       image_url: selectedImage || undefined,
-      tags: result.tags,
-      recommendation: result.recommendation,
     });
     setSaveStatus(ok ? "saved" : "");
   };
@@ -1067,11 +1109,11 @@ export default function FoodAnalysisPage() {
     setSelectedImage(null);
     setSelectedFile(null);
     setFileName("");
+    revokeCurrentVideoUrl();
     setVideoSrc(null);
     setVideoFile(null);
     setResult(null);
     setSaveStatus("");
-    setUploadDetections([]);
     setVideoDetections([]);
     setVideoReport(null);
   };

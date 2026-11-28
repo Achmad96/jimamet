@@ -3,12 +3,17 @@ Consultation controller: consultation (referral) management.
 Thin HTTP layer — delegates to ConsultationService.
 """
 
-from rest_framework.decorators import api_view, permission_classes, authentication_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
+import logging
+
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
 from api.services import ConsultationService
+
+logger = logging.getLogger(__name__)
+_SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
 
 
 @api_view(["POST"])
@@ -23,60 +28,70 @@ def create_consultation(request):
         return Response(result, status=status.HTTP_201_CREATED)
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except Exception:
+        logger.exception("create_consultation failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def list_consultations(request):
-    """Nutritionist views all incoming consultations."""
+    """List consultations (all for nutritionists, own only for patients)."""
     try:
-        result = ConsultationService.list_consultations()
+        result = ConsultationService.list_consultations(request.user)
         return Response(result)
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except Exception:
+        logger.exception("list_consultations failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["PATCH"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def update_consultation(request, consultation_id):
     """Nutritionist updates consultation status & notes."""
     try:
         result = ConsultationService.update_consultation(
-            consultation_id,
+            str(consultation_id),
             request.data,
+            request.user,
         )
         return Response(result)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except Exception:
+        logger.exception("update_consultation failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["DELETE"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def delete_consultation(request, consultation_id):
-    """Nutritionist deletes a consultation session."""
+    """Nutritionist or patient owner deletes a consultation session."""
     try:
-        ConsultationService.delete_consultation(consultation_id)
+        ConsultationService.delete_consultation(str(consultation_id), request.user)
         return Response({"message": "Consultation deleted successfully."})
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
+    except ValueError as e:
+        return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    except Exception:
+        logger.exception("delete_consultation failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
-@authentication_classes([])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def get_patient_details(request, consultation_id):
-    """Nutritionist gets patient profile and food history for a consultation."""
+    """Nutritionist or patient owner gets patient profile and food history for a consultation."""
     try:
-        result = ConsultationService.get_patient_details(consultation_id)
+        result = ConsultationService.get_patient_details(str(consultation_id), request.user)
         return Response(result)
+    except PermissionError as e:
+        return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    except Exception as e:
-        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except Exception:
+        logger.exception("get_patient_details failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

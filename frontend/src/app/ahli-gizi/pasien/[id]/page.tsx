@@ -11,6 +11,7 @@ import {
   apiDeleteChat,
   apiUpdateConsultation,
   apiGetMe,
+  apiGetWsToken,
   getWsConsultationUrl,
 } from "@/lib/api";
 import { formatFoodLabel } from "@/lib/food-labels";
@@ -43,17 +44,6 @@ interface FoodRecord {
   fat?: number;
   recorded_at: string;
   emoji?: string;
-}
-
-function formatDate(iso: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 function formatDateShort(iso: string) {
@@ -135,55 +125,91 @@ export default function ConsultationChatPage() {
   }, [consultationId]);
 
   useEffect(() => {
-    loadChat();
-  }, [loadChat]);
-
-  // WebSocket
-  const connectWebSocket = useCallback(() => {
-    if (wsRef.current) wsRef.current.close();
-
-    const ws = new WebSocket(
-      getWsConsultationUrl(consultationId)
-    );
-
-    ws.onopen = () => {
-      console.log("[WS Chat Page] Connected");
-      setWsConnected(true);
-    };
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === "chat_message") {
-        setChatMsgs((prev) => {
-          if (prev.some((m) => m.id === data.id && data.id !== "")) return prev;
-          return [
-            ...prev,
-            {
-              id: data.id || `ws-${Date.now()}`,
-              sender: data.sender,
-              message: data.message,
-              sent_at: data.sent_at,
-            },
-          ];
-        });
+    let active = true;
+    apiListChat(consultationId).then(({ ok, data }) => {
+      if (active && ok && Array.isArray(data)) {
+        setChatMsgs(data);
       }
-    };
-
-    ws.onclose = () => {
-      console.log("[WS Chat Page] Disconnected");
-      setWsConnected(false);
-    };
-    ws.onerror = () => setWsConnected(false);
-
-    wsRef.current = ws;
+    });
+    return () => { active = false; };
   }, [consultationId]);
 
+  // WebSocket with exponential-backoff auto-reconnect
   useEffect(() => {
-    connectWebSocket();
-    return () => {
-      if (wsRef.current) wsRef.current.close();
+    let active = true;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const connect = async () => {
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+      }
+      const wsToken = await apiGetWsToken();
+      if (!active) return;
+      const ws = new WebSocket(getWsConsultationUrl(consultationId, wsToken));
+
+      ws.onopen = () => {
+        attempt = 0;
+        if (active) setWsConnected(true);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === "chat_message") {
+            setChatMsgs((prev) => {
+              if (prev.some((m) => m.id === data.id && data.id !== "")) return prev;
+              return [
+                ...prev,
+                {
+                  id: data.id || `ws-${Date.now()}`,
+                  sender: data.sender,
+                  message: data.message,
+                  sent_at: data.sent_at,
+                },
+              ];
+            });
+          }
+        } catch {}
+      };
+
+      ws.onclose = () => {
+        if (!active) return;
+        setWsConnected(false);
+        const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
+        attempt += 1;
+        reconnectTimer = setTimeout(connect, delay);
+      };
+
+      ws.onerror = () => {
+        if (active) setWsConnected(false);
+      };
+
+      wsRef.current = ws;
     };
-  }, [connectWebSocket]);
+
+    connect();
+
+    return () => {
+      active = false;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [consultationId]);
+
+  // Fallback polling 4 detik HANYA saat WebSocket terputus
+  useEffect(() => {
+    if (wsConnected) return;
+    const timer = setInterval(() => {
+      loadChat();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [wsConnected, loadChat]);
 
   // Scroll to bottom
   useEffect(() => {
@@ -199,30 +225,32 @@ export default function ConsultationChatPage() {
     const text = chatInput.trim();
     setChatInput("");
 
-    const { ok, data } = await apiSendChat(consultationId, text, "nutritionist");
-    if (ok) {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            id: data?.id || `sent-${Date.now()}`,
-            message: text,
-            sender: "nutritionist",
-            sent_at: new Date().toISOString(),
-          })
-        );
+    try {
+      const { ok, data } = await apiSendChat(consultationId, text, "nutritionist");
+      if (ok) {
+        setChatMsgs((prev) => {
+          const id = data?.id || `local-${Date.now()}`;
+          if (prev.some((m) => m.id === id)) return prev;
+          return [
+            ...prev,
+            {
+              id,
+              sender: "nutritionist",
+              message: data?.message || text,
+              sent_at: data?.sent_at || new Date().toISOString(),
+            },
+          ];
+        });
       } else {
-        setChatMsgs((prev) => [
-          ...prev,
-          {
-            id: data?.id || `local-${Date.now()}`,
-            sender: "nutritionist",
-            message: text,
-            sent_at: new Date().toISOString(),
-          },
-        ]);
+        setChatInput(text);
+        alert(data?.error || "Gagal mengirim balasan ke pasien.");
       }
+    } catch {
+      setChatInput(text);
+      alert("Gagal terhubung ke server.");
+    } finally {
+      setChatSending(false);
     }
-    setChatSending(false);
   };
 
   const handleDeleteMsg = async (chatId: string) => {
@@ -236,21 +264,9 @@ export default function ConsultationChatPage() {
   const handleSelesai = async () => {
     if (!confirm("Tandai konsultasi ini sebagai selesai?")) return;
     
-    // Kirim pesan penutup ke user
+    // Kirim pesan penutup ke user (server otomatis broadcast ke WebSocket)
     const closingText = "✅ Konsultasi ini telah diselesaikan oleh Ahli Gizi. Terima kasih telah menggunakan layanan NutriCoach! Jaga kesehatan selalu ya. 😊";
-    const { ok: chatOk, data } = await apiSendChat(consultationId, closingText, "nutritionist");
-    
-    // Broadcast pesan penutup ke websocket jika terhubung
-    if (chatOk && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          id: data?.id || `sent-${Date.now()}`,
-          message: closingText,
-          sender: "nutritionist",
-          sent_at: new Date().toISOString(),
-        })
-      );
-    }
+    await apiSendChat(consultationId, closingText, "nutritionist");
     
     // Update status menjadi completed
     await apiUpdateConsultation(consultationId, { status: "completed" });
@@ -278,35 +294,32 @@ export default function ConsultationChatPage() {
         nama = data.full_name || data.username || "Ahli Gizi";
       }
     } catch {}
-    await apiUpdateConsultation(consultationId, { handled_by: nama.trim() });
-    
+    const updateRes = await apiUpdateConsultation(consultationId, { handled_by: nama.trim() });
+    if (!updateRes.ok) {
+      alert(updateRes.data?.error || "Gagal mengambil alih konsultasi.");
+      return;
+    }
+
     setConsultationStatus("active");
-    
-    // Kirim pesan pembuka ke user
+
+    // Kirim pesan pembuka ke user (server otomatis broadcast ke WebSocket)
     const welcomeText = `Halo! Saya Ahli Gizi ${nama.trim()} yang akan membantu Anda hari ini. Ada keluhan atau pertanyaan apa yang bisa saya bantu?`;
     const { ok, data } = await apiSendChat(consultationId, welcomeText, "nutritionist");
-    
+
     if (ok) {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            id: data?.id || `sent-${Date.now()}`,
-            message: welcomeText,
-            sender: "nutritionist",
-            sent_at: new Date().toISOString(),
-          })
-        );
-      } else {
-        setChatMsgs((prev) => [
+      setChatMsgs((prev) => {
+        const id = data?.id || `local-${Date.now()}`;
+        if (prev.some((m) => m.id === id)) return prev;
+        return [
           ...prev,
           {
-            id: data?.id || `local-${Date.now()}`,
+            id,
             sender: "nutritionist",
-            message: welcomeText,
-            sent_at: new Date().toISOString(),
+            message: data?.message || welcomeText,
+            sent_at: data?.sent_at || new Date().toISOString(),
           },
-        ]);
-      }
+        ];
+      });
     }
   };
 
@@ -319,11 +332,15 @@ export default function ConsultationChatPage() {
         ).toFixed(1)
       : null;
 
-  // Today's food summary
-  const today = new Date().toISOString().split("T")[0];
-  const todayFoods = foodHistory.filter((f) =>
-    f.recorded_at?.startsWith(today)
-  );
+  // Today's food summary in WIB (Asia/Jakarta)
+  const toWibDate = (d: Date) =>
+    d.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+  const todayWib = toWibDate(new Date());
+  const todayFoods = foodHistory.filter((f) => {
+    if (!f.recorded_at) return false;
+    const parsed = new Date(f.recorded_at);
+    return !Number.isNaN(parsed.getTime()) && toWibDate(parsed) === todayWib;
+  });
   const todayCal = todayFoods.reduce((sum, f) => sum + (f.calories || 0), 0);
   const todayProtein = todayFoods.reduce(
     (sum, f) => sum + (f.protein || 0),

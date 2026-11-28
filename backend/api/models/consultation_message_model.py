@@ -9,13 +9,14 @@ class ConsultationMessageModel:
     TABLE = "consultation_messages"
 
     @classmethod
-    def find_by_consultation(cls, consultation_id, order: str = "sent_at.asc") -> list:
-        """Find all chat messages for a consultation session."""
+    def find_by_consultation(cls, consultation_id, order: str = "sent_at.asc", limit: int = 200) -> list:
+        """Find chat messages for a consultation session."""
         return supabase.select(
             cls.TABLE,
             {
                 "consultation_id": f"eq.{consultation_id}",
                 "order": order,
+                "limit": str(limit),
             },
         )
 
@@ -23,6 +24,12 @@ class ConsultationMessageModel:
     def create(cls, data: dict) -> dict:
         """Insert a new chat message."""
         return supabase.insert(cls.TABLE, data)
+
+    @classmethod
+    def find_by_id(cls, message_id) -> dict | None:
+        """Find a single chat message by id."""
+        rows = supabase.select(cls.TABLE, {"id": f"eq.{message_id}"})
+        return rows[0] if rows else None
 
     @classmethod
     def delete(cls, message_id) -> bool:

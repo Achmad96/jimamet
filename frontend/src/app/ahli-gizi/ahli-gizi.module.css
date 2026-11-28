@@ -6,28 +6,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
 
-/* ── Design tokens ── */
-:root {
-  --ag-primary:         #0d631b;
-  --ag-primary-dark:    #2e7d32;
-  --ag-secondary:       #4caf50;
-  --ag-tertiary:        #a5d6a7;
-  --ag-surface:         #f9f9f9;
-  --ag-surface-low:     #f3f3f3;
-  --ag-surface-card:    #ffffff;
-  --ag-border:          #e0e0e0;
-  --ag-on-surface:      #1a1c1c;
-  --ag-on-variant:      #40493d;
-  --ag-outline:         #707a6c;
-  --ag-error:           #ba1a1a;
-  --ag-shadow-low:      0 2px 4px rgba(0,0,0,0.04);
-  --ag-shadow-high:     0 8px 24px rgba(0,0,0,0.08);
-  --ag-radius-sm:       4px;
-  --ag-radius:          8px;
-  --ag-radius-lg:       16px;
-  --sidebar-w:          240px;
-}
-
 /* ── Shell ── */
 .shell {
   display: flex;

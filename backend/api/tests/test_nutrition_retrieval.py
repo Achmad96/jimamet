@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from api.services.nutrition_retrieval_service import NutritionRetrievalService
 from api.services.detection_service import DetectionService
 
@@ -48,8 +49,13 @@ class TestNutritionRetrievalService(unittest.TestCase):
         for i in range(len(candidates) - 1):
             self.assertGreaterEqual(candidates[i]["similarity_score"], candidates[i + 1]["similarity_score"])
 
-    def test_detection_service_integration(self):
-        """DetectionService._get_nutrition_data should successfully use TF-IDF retrieval."""
+    @patch.object(
+        DetectionService,
+        "_estimate_portion_and_extras",
+        return_value={"portion_grams": 100, "fiber_per_100g": 1.5, "sugar_per_100g": 2.0},
+    )
+    def test_detection_service_integration(self, _mock_portion):
+        """DetectionService._get_nutrition_data should use TF-IDF retrieval without live network calls."""
         data = DetectionService._get_nutrition_data("Ayam_Bakar")
         self.assertIsNotNone(data)
         self.assertEqual(data["source"], "csv")

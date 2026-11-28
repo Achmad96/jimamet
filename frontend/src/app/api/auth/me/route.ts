@@ -20,6 +20,7 @@ export async function GET() {
         "Content-Type": "application/json",
         Authorization: `Token ${token}`,
       },
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!djangoRes.ok) {
@@ -32,21 +33,30 @@ export async function GET() {
         name: "auth_token",
         value: "",
         httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
         path: "/",
         maxAge: 0,
       });
       response.cookies.set({
         name: "auth_role",
         value: "",
-        httpOnly: false,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
         path: "/",
         maxAge: 0,
       });
       return response;
     }
 
-    const data = await djangoRes.json();
-    return NextResponse.json(data);
+    const rawText = await djangoRes.text();
+    try {
+      const data = JSON.parse(rawText);
+      return NextResponse.json(data);
+    } catch {
+      return NextResponse.json({ error: "Respons server tidak valid." }, { status: 502 });
+    }
   } catch {
     return NextResponse.json(
       { error: "Gagal mengambil data user." },

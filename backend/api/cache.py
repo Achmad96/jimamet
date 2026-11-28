@@ -28,6 +28,17 @@ def key_auth_token(token: str) -> str:
     return _key("auth", h)
 
 
+def key_revoked_token(token: str) -> str:
+    """Cache key marking a signed token as revoked after logout."""
+    h = hashlib.sha256(token.encode()).hexdigest()[:16]
+    return _key("revoked", h)
+
+
+def key_used_ws_token(nonce: str) -> str:
+    """Cache key marking a one-time WebSocket ticket nonce as consumed."""
+    return _key("wsused", nonce)
+
+
 def key_profile(user_id) -> str:
     return _key("profile", user_id)
 
@@ -44,8 +55,16 @@ def key_coach_sessions(user_id) -> str:
     return _key("csess", user_id)
 
 
-def key_coach_session_detail(session_id) -> str:
-    return _key("csdet", session_id)
+def key_coach_session_detail(user_id, session_id) -> str:
+    return _key("csdet", user_id, session_id)
+
+
+def key_consultations_list() -> str:
+    return _key("consul", "list")
+
+
+def key_user_consultations(user_id) -> str:
+    return _key("consul", "user", user_id)
 
 
 # Cache Operations

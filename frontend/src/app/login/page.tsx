@@ -44,7 +44,7 @@ function LoginForm() {
     try {
       const { ok, data } = await apiLogin(loginData);
       if (ok) {
-        if (data.role === "ahli_gizi") {
+        if (data.role === "ahli_gizi" || data.role === "nutritionist") {
           setSuccess("Login berhasil! Mengalihkan ke Portal Ahli Gizi...");
           setTimeout(() => router.push("/ahli-gizi"), 1000);
         } else {
@@ -91,20 +91,8 @@ function LoginForm() {
       });
 
       if (ok) {
-        setSuccess("Registrasi berhasil! Silakan login.");
-        setActiveTab("login");
-        setLoginData({ username: registerData.username, password: "" });
-        setRegisterData({
-          full_name: "",
-          email: "",
-          username: "",
-          password: "",
-          confirmPassword: "",
-          age: "",
-          weight: "",
-          height: "",
-          activity_level: "moderate",
-        });
+        setSuccess("Registrasi berhasil! Mengalihkan ke dashboard...");
+        setTimeout(() => router.push("/dashboard"), 800);
       } else {
         setError(data.error || data.detail || (data && JSON.stringify(data)) || "Registrasi gagal.");
       }
@@ -128,9 +116,12 @@ function LoginForm() {
       {/* ── LEFT PANEL — Hero Image ── */}
       <div className={styles.leftPanel}>
         <div className={styles.leftOverlay} />
-        <img
-          src="/hero-nutrition.png"
+        <Image
+          src="/hero-nutrition.webp"
           alt="Healthy nutritious food"
+          fill
+          sizes="50vw"
+          priority
           className={styles.leftImage}
         />
         <div className={styles.leftContent}>
@@ -497,7 +488,7 @@ function LoginForm() {
                     <option value="light">Jarang Olahraga (1-3 hari/minggu)</option>
                     <option value="moderate">Normal Olahraga (3-5 hari/minggu)</option>
                     <option value="active">Sering Olahraga (6-7 hari/minggu)</option>
-                    <option value="very_active">Sangat Sering Olahraga</option>
+                    <option value="veryActive">Sangat Sering Olahraga</option>
                   </select>
                   <svg className={styles.inputIcon} style={{ right: 16, left: "auto", color: "var(--ag-outline)", pointerEvents: "none" }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <polyline points="6 9 12 15 18 9" />
@@ -524,12 +515,6 @@ function LoginForm() {
             </form>
           )}
 
-          {/* Footer Links */}
-          <div className={styles.formFooter}>
-            <a href="#">Lupa Password?</a>
-            <span className={styles.footerDot}>·</span>
-            <a href="#">Butuh bantuan?</a>
-          </div>
         </div>
       </div>
     </div>

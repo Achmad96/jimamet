@@ -1,34 +1,36 @@
+import path from "path";
 import type { NextConfig } from "next";
 
-const backendOrigin = (
-  process.env.DJANGO_BACKEND_URL ||
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/api\/?$/, "") ||
-  "http://127.0.0.1:8000"
-).replace(/\/$/, "");
+const extraDevOrigins = (process.env.ALLOWED_DEV_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const securityHeaders = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  // Allow same-origin camera for live food scanning; block microphone & geolocation
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
+  ...(process.env.NODE_ENV === "production"
+    ? [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" }]
+    : []),
+];
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: [
-    "192.168.68.113",
-    "192.168.68.113:3000",
-    "192.168.137.1",
-    "192.168.137.1:3000",
-    "192.168.20.144",
-    "192.168.20.144:3000",
-    "localhost:3000",
-  ],
-  async rewrites() {
+  turbopack: {
+    root: path.resolve(process.cwd()),
+  },
+  experimental: {
+    // Prevent Turbopack from spawning hundreds of orphaned postcss.js child processes on Windows
+    turbopackPluginRuntimeStrategy: "workerThreads",
+  },
+  allowedDevOrigins: Array.from(new Set(["localhost:3000", "127.0.0.1:3000", ...extraDevOrigins])),
+  async headers() {
     return [
       {
-        source: "/backend-api/detect-food",
-        destination: `${backendOrigin}/api/detect-food/`,
-      },
-      {
-        source: "/backend-api/detect-frame",
-        destination: `${backendOrigin}/api/detect-frame/`,
-      },
-      {
-        source: "/backend-api/detect-video",
-        destination: `${backendOrigin}/api/detect-video/`,
+        source: "/:path*",
+        headers: securityHeaders,
       },
     ];
   },

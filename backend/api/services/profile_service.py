@@ -4,10 +4,12 @@ Profile data is cached for 5 minutes per user.
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 from api.models import UserModel
 from api import cache as app_cache
 
 logger = logging.getLogger(__name__)
+WIB = timezone(timedelta(hours=7))
 
 
 class ProfileService:
@@ -34,6 +36,7 @@ class ProfileService:
                 "gender": row.get("gender"),
                 "activity_level": row.get("activity_level", "moderate"),
                 "goal": row.get("goal"),
+                "daily_calorie_target": row.get("daily_calorie_target") or cls.calculate_tdee(row) or 2000,
             }
         else:
             result = {
@@ -47,6 +50,7 @@ class ProfileService:
                 "gender": None,
                 "activity_level": "moderate",
                 "goal": None,
+                "daily_calorie_target": 2000,
             }
 
         app_cache.set(cache_key, result, app_cache.TTL_PROFILE)
@@ -63,11 +67,36 @@ class ProfileService:
             "full_name", "age", "weight", "height",
             "gender", "activity_level", "goal",
         ]
+        bounds = {
+            "age": (1, 150, int),
+            "weight": (10.0, 500.0, float),
+            "height": (40.0, 300.0, float),
+        }
+        enums = {
+            "gender": {"male", "female"},
+            "activity_level": {"sedentary", "light", "moderate", "active", "veryActive"},
+            "goal": {"lose", "maintain", "gain"},
+        }
 
         normalized = {}
         for k, v in data.items():
-            if k in allowed_fields and v is not None:
+            if k not in allowed_fields or v is None or v == "":
+                continue
+            if k in bounds:
+                lo, hi, caster = bounds[k]
+                try:
+                    num = caster(v)
+                except (TypeError, ValueError):
+                    raise ValueError(f"Nilai {k} harus berupa angka.")
+                if not (lo <= num <= hi):
+                    raise ValueError(f"Nilai {k} di luar batas wajar ({lo}-{hi}).")
+                normalized[k] = num
+            elif k in enums:
+                if v not in enums[k]:
+                    raise ValueError(f"Nilai {k} tidak valid.")
                 normalized[k] = v
+            else:
+                normalized[k] = str(v).strip()[:120]
 
         if not normalized:
             raise ValueError("No valid fields to update.")
@@ -79,7 +108,7 @@ class ProfileService:
         merged = {**(existing or {}), **normalized}
 
         # Recalculate daily_calorie_target (TDEE)
-        tdee = cls._calculate_tdee(merged)
+        tdee = cls.calculate_tdee(merged)
         if tdee:
             normalized["daily_calorie_target"] = tdee
 
@@ -92,15 +121,20 @@ class ProfileService:
                 normalized["full_name"] = user.get_full_name()
             result = UserModel.create(normalized)
 
-        # Invalidate caches that depend on profile data
+        # Never leak credential hashes or session tokens in profile responses
+        if isinstance(result, dict):
+            result = {k: v for k, v in result.items() if k not in ("password", "token")}
+
+        # Invalidate profile and today's dashboard summary caches
         app_cache.delete(app_cache.key_profile(user.id))
-        app_cache.delete(app_cache.key_auth_token(""))  # Can't target exact token, but TTL handles it
+        today_wib = datetime.now(WIB).strftime("%Y-%m-%d")
+        app_cache.delete(app_cache.key_dashboard(user.id, today_wib))
 
         return {"message": "Profil berhasil diperbarui.", "data": result}
 
     @staticmethod
-    def _calculate_tdee(profile: dict) -> int | None:
-        """Calculate TDEE (Total Daily Energy Expenditure) from profile data."""
+    def calculate_tdee(profile: dict) -> int | None:
+        """Single source of truth for TDEE (Mifflin-St Jeor) across the backend."""
         try:
             w = float(profile.get("weight") or 0)
             h = float(profile.get("height") or 0)

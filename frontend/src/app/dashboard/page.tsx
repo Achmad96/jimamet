@@ -6,6 +6,17 @@ import { apiDashboardSummary, apiGetMe } from "@/lib/api";
 import { SkeletonDashboard } from "@/components/Skeleton";
 import { formatFoodLabel } from "@/lib/food-labels";
 
+interface MealItem {
+  id?: string;
+  id_analysis?: string;
+  food_name?: string;
+  nama_makanan?: string;
+  calories?: number;
+  kalori?: number;
+  recorded_at?: string;
+  tanggal?: string;
+}
+
 export default function DashboardPage() {
   const [greeting, setGreeting] = useState("Selamat Pagi");
   const [loading, setLoading] = useState(true);
@@ -19,7 +30,8 @@ export default function DashboardPage() {
     total_protein: 0,
     total_carbs: 0,
     total_fat: 0,
-    meals: [] as any[],
+    total_fiber: 0,
+    meals: [] as MealItem[],
     weekly_data: [] as { date: string; calories: number }[],
   });
 
@@ -28,11 +40,13 @@ export default function DashboardPage() {
       if (ok) setUser(data);
     });
 
-    const h = new Date().getHours();
-    if (h >= 5 && h < 11) setGreeting("Selamat Pagi");
-    else if (h >= 11 && h < 15) setGreeting("Selamat Siang");
-    else if (h >= 15 && h < 18) setGreeting("Selamat Sore");
-    else setGreeting("Selamat Malam");
+    const rafId = requestAnimationFrame(() => {
+      const h = new Date().getHours();
+      if (h >= 5 && h < 11) setGreeting("Selamat Pagi");
+      else if (h >= 11 && h < 15) setGreeting("Selamat Siang");
+      else if (h >= 15 && h < 18) setGreeting("Selamat Sore");
+      else setGreeting("Selamat Malam");
+    });
 
     apiDashboardSummary().then((res) => {
       if (res.ok) {
@@ -40,6 +54,8 @@ export default function DashboardPage() {
       }
       setLoading(false);
     });
+
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
   // Format Time Helper
@@ -63,12 +79,13 @@ export default function DashboardPage() {
 
   const carbs = Number(summary.total_carbs) || 0;
   const fat = Number(summary.total_fat) || 0;
+  const fiber = Number(summary.total_fiber) || 0;
 
   const macroData = [
     { name: "Protein", value: prot, target: DEFAULT_PROTEIN_TARGET, color: "#2e7d32", unit: "g" },
     { name: "Karbo", value: carbs, target: DEFAULT_CARB_TARGET, color: "#4caf50", unit: "g" },
     { name: "Lemak", value: fat, target: DEFAULT_FAT_TARGET, color: "#a5d6a7", unit: "g" },
-    { name: "Serat", value: 0, target: DEFAULT_FIBER_TARGET, color: "#1b6d24", unit: "g" },
+    { name: "Serat", value: fiber, target: DEFAULT_FIBER_TARGET, color: "#1b6d24", unit: "g" },
   ];
 
   const totalMacros = prot + carbs + fat || 1;
@@ -294,8 +311,8 @@ export default function DashboardPage() {
                 <div key={i} className={styles.mealItem}>
                   <span className={styles.mealEmoji}>🍽️</span>
                   <div className={styles.mealInfo}>
-                    <span className={styles.mealName}>{formatFoodLabel(meal.food_name || meal.nama_makanan)}</span>
-                    <span className={styles.mealTime}>{formatTime(meal.recorded_at || meal.tanggal)}</span>
+                    <span className={styles.mealName}>{formatFoodLabel(meal.food_name || meal.nama_makanan || "Makanan")}</span>
+                    <span className={styles.mealTime}>{formatTime(meal.recorded_at || meal.tanggal || "")}</span>
                   </div>
                   <span className={styles.mealCal}>{meal.calories || meal.kalori} kkal</span>
                 </div>

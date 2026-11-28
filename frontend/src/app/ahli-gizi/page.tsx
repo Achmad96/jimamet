@@ -14,9 +14,12 @@ export default function AhliGiziDashboard() {
     apiGetMe().then(({ ok, data }) => {
       if (ok) setUser(data);
     });
-    setToday(new Date().toLocaleDateString("id-ID", {
-      weekday: "long", day: "numeric", month: "long", year: "numeric"
-    }));
+    const rafId = requestAnimationFrame(() => {
+      setToday(new Date().toLocaleDateString("id-ID", {
+        weekday: "long", day: "numeric", month: "long", year: "numeric"
+      }));
+    });
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
   let firstName = "Ahli Gizi";

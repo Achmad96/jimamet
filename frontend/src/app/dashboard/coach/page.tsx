@@ -1,9 +1,8 @@
 "use client";
 
 import { useState, useRef, useEffect, FormEvent } from "react";
-import ReactMarkdown from "react-markdown";
 import styles from "./coach.module.css";
-import { apiListCoachSessions, apiGetCoachSession, apiCreateCoachSession, apiDeleteCoachSession, apiSendCoachMessage, apiCreateConsultation, apiSendChat, apiListConsultations, apiListChat, getWsConsultationUrl } from "@/lib/api";
+import { apiListCoachSessions, apiGetCoachSession, apiCreateCoachSession, apiDeleteCoachSession, apiSendCoachMessage, apiCreateConsultation, apiSendChat, apiListConsultations, apiListChat, apiGetWsToken, getWsConsultationUrl } from "@/lib/api";
 
 interface CoachSession {
   id: string;
@@ -94,43 +93,22 @@ export default function NutriCoachPage() {
   const [viewMode, setViewMode] = useState<ViewMode>("coach");
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [konsultasiStatus, setKonsultasiStatus] = useState<Record<string, "idle" | "loading" | "sent" | "error">>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
-
-  useEffect(() => {
-    loadSessions();
-    return () => {
-      // Cleanup WebSocket on unmount
-      if (wsRef.current) wsRef.current.close();
-    };
-  }, []);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isTyping, consultationChats]);
-
-  // ── Coach Sessions ──
-  const loadSessions = async () => {
-    setIsLoading(true);
-    try {
-      const { ok, data } = await apiListCoachSessions();
-      if (ok && Array.isArray(data)) {
-        setSessions(data);
-        if (data.length > 0 && !activeSession) {
-          selectSession(data[0].id);
-        }
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setIsLoading(false);
-    }
+  const wsReconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wsAttemptRef = useRef(0);
+  const closingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const tempIdRef = useRef(0);
+  const nextTempId = (prefix: string) => {
+    tempIdRef.current += 1;
+    return `${prefix}-${tempIdRef.current}`;
   };
 
+  // ── Coach Sessions ──
   const selectSession = async (sessionId: string) => {
     setViewMode("coach");
     setActiveSession(sessionId);
@@ -151,6 +129,40 @@ export default function NutriCoachPage() {
       console.error(e);
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    apiListCoachSessions()
+      .then(async ({ ok, data }) => {
+        if (!active || !ok || !Array.isArray(data)) return;
+        setSessions(data);
+        if (data.length > 0) {
+          const firstId = data[0].id;
+          setViewMode("coach");
+          setActiveSession(firstId);
+          const detail = await apiGetCoachSession(firstId);
+          if (active && detail.ok) {
+            setMessages(detail.data.messages || []);
+          }
+        }
+      })
+      .catch((e) => console.error(e));
+
+    return () => {
+      active = false;
+      mountedRef.current = false;
+      if (wsReconnectRef.current) clearTimeout(wsReconnectRef.current);
+      if (closingTimerRef.current) clearTimeout(closingTimerRef.current);
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isTyping, consultationChats]);
 
   const handleNewSession = async () => {
     try {
@@ -198,7 +210,7 @@ export default function NutriCoachPage() {
     if (!text.trim() || !activeSession) return;
 
     const userMsg: ChatMessage = {
-      id: `temp-${Date.now()}`,
+      id: nextTempId("temp"),
       session_id: activeSession,
       sender: "user",
       message: text,
@@ -214,7 +226,7 @@ export default function NutriCoachPage() {
       const res = await apiSendCoachMessage(activeSession, text);
       if (res.ok) {
         const aiMsg: ChatMessage = {
-          id: `temp-ai-${Date.now()}`,
+          id: nextTempId("temp-ai"),
           session_id: activeSession,
           sender: "ai",
           message: res.data.reply,
@@ -230,7 +242,7 @@ export default function NutriCoachPage() {
         setMessages((prev) => [
           ...prev,
           {
-            id: `temp-err-${Date.now()}`,
+            id: nextTempId("temp-err"),
             session_id: activeSession,
             sender: "ai",
             message: "Maaf, sistem AI sedang mengalami kendala. Silakan coba beberapa saat lagi.",
@@ -265,7 +277,7 @@ export default function NutriCoachPage() {
 
         // Tampilkan pesan penutup dari CoachBot
         const closingMsg: ChatMessage = {
-          id: `closing-${Date.now()}`,
+          id: nextTempId("closing"),
           session_id: activeSession || "",
           sender: "ai",
           message: '✅ Permintaan konsultasimu sudah saya teruskan ke Ahli Gizi! 🩺\n\nSilakan cek menu **"Konsultasi Ahli Gizi"** di sidebar untuk melanjutkan percakapan dengan ahli gizi kami. Semoga lekas mendapat solusi terbaik! 💪',
@@ -277,19 +289,19 @@ export default function NutriCoachPage() {
         await loadConsultations();
 
         // Tutup sesi ini setelah 3 detik agar user sempat membaca
-        setTimeout(async () => {
-          if (activeSession) {
-            const sessionId = activeSession;
-            setActiveSession(null);
-            setMessages([]);
-            setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-            await apiDeleteCoachSession(sessionId);
-          }
+        const sessionToClose = activeSession;
+        if (closingTimerRef.current) clearTimeout(closingTimerRef.current);
+        closingTimerRef.current = setTimeout(async () => {
+          if (!mountedRef.current || !sessionToClose) return;
+          setActiveSession((curr) => (curr === sessionToClose ? null : curr));
+          setMessages([]);
+          setSessions((prev) => prev.filter((s) => s.id !== sessionToClose));
+          await apiDeleteCoachSession(sessionToClose);
         }, 3000);
       } else {
         throw new Error("Failed to create consultation");
       }
-    } catch (e) {
+    } catch {
       setKonsultasiStatus((prev) => ({ ...prev, [msgId]: "error" }));
       alert("Gagal mengirim permintaan konsultasi.");
     }
@@ -314,52 +326,56 @@ export default function NutriCoachPage() {
     }
   };
 
-  const connectWebSocket = (consultationId: string) => {
-    // Close existing connection
+  const connectWebSocket = async (consultationId: string) => {
+    if (wsReconnectRef.current) {
+      clearTimeout(wsReconnectRef.current);
+      wsReconnectRef.current = null;
+    }
     if (wsRef.current) {
+      wsRef.current.onclose = null;
       wsRef.current.close();
     }
 
-    const wsUrl = getWsConsultationUrl(consultationId);
+    const wsToken = await apiGetWsToken();
+    if (!mountedRef.current) return;
+    const wsUrl = getWsConsultationUrl(consultationId, wsToken);
     const ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
-      console.log("[WS] Connected to", consultationId);
+      wsAttemptRef.current = 0;
       setWsConnected(true);
     };
 
     ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === "chat_message") {
-        const newMsg: ConsultationChat = {
-          id: data.id || `ws-${Date.now()}`,
-          consultation_id: consultationId,
-          sender: data.sender,
-          message: data.message,
-          sent_at: data.sent_at
-        };
-        setConsultationChats((prev) => {
-          // Prevent duplicates
-          if (prev.some((m) => m.id === newMsg.id && newMsg.id !== "")) return prev;
-          return [...prev, newMsg];
-        });
-
-        // Refresh the consultations list to get updated status (e.g., active:Nama)
-        apiListConsultations().then(({ ok, data }) => {
-          if (ok && Array.isArray(data)) {
-            setConsultations(data);
-          }
-        });
-      }
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === "chat_message") {
+          const newMsg: ConsultationChat = {
+            id: data.id || nextTempId("ws"),
+            consultation_id: consultationId,
+            sender: data.sender,
+            message: data.message,
+            sent_at: data.sent_at
+          };
+          setConsultationChats((prev) => {
+            if (prev.some((m) => m.id === newMsg.id && newMsg.id !== "")) return prev;
+            return [...prev, newMsg];
+          });
+        }
+      } catch {}
     };
 
     ws.onclose = () => {
-      console.log("[WS] Disconnected from", consultationId);
+      if (!mountedRef.current) return;
       setWsConnected(false);
+      const delay = Math.min(2000 * Math.pow(2, wsAttemptRef.current), 30000);
+      wsAttemptRef.current += 1;
+      wsReconnectRef.current = setTimeout(() => {
+        if (mountedRef.current) connectWebSocket(consultationId);
+      }, delay);
     };
 
-    ws.onerror = (err) => {
-      console.warn("[WS] Error/Disconnected:", err);
+    ws.onerror = () => {
       setWsConnected(false);
     };
 
@@ -397,32 +413,28 @@ export default function NutriCoachPage() {
     try {
       const { ok, data } = await apiSendChat(activeConsultation, text, "user");
       if (ok) {
-        // Broadcast via WebSocket so both sides see it instantly
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              id: data?.id || `sent-${Date.now()}`,
-              message: text,
-              sender: "user",
-              sent_at: new Date().toISOString()
-            })
-          );
-        } else {
-          // Fallback: add locally if WS is not connected
-          setConsultationChats((prev) => [
+        setConsultationChats((prev) => {
+          const id = data?.id || nextTempId("local");
+          if (prev.some((m) => m.id === id)) return prev;
+          return [
             ...prev,
             {
-              id: data?.id || `local-${Date.now()}`,
+              id,
               consultation_id: activeConsultation,
               sender: "user",
-              message: text,
-              sent_at: new Date().toISOString()
-            }
-          ]);
-        }
+              message: data?.message || text,
+              sent_at: data?.sent_at || new Date().toISOString(),
+            },
+          ];
+        });
+      } else {
+        setConsultationInput(text);
+        alert(data?.error || "Gagal mengirim pesan ke ahli gizi.");
       }
     } catch (e) {
       console.error(e);
+      setConsultationInput(text);
+      alert("Gagal terhubung ke server.");
     } finally {
       setConsultationSending(false);
     }
@@ -451,7 +463,7 @@ export default function NutriCoachPage() {
             sessions.map((s) => (
               <div key={s.id} className={`${styles.sessionItem} ${viewMode === "coach" && activeSession === s.id ? styles.activeSession : ""}`} onClick={() => selectSession(s.id)}>
                 <div className={styles.sessionItemContent}>
-                  <div className={styles.sessionTitle}>🤖 {s.title}</div>
+                  <div className={styles.sessionTitle}>{s.title}</div>
                   <div className={styles.sessionTime}>{formatRelativeTime(s.updated_at)}</div>
                 </div>
                 <button className={styles.deleteSessionBtn} onClick={(e) => handleDeleteSession(e, s.id)} title="Hapus sesi">
@@ -475,7 +487,7 @@ export default function NutriCoachPage() {
               <div className={styles.emptySidebar}>Belum ada konsultasi</div>
             ) : (
               consultations.map((c) => {
-                let rawStatus = c.status || "pending";
+                const rawStatus = c.status || "pending";
                 let st = statusLabels[rawStatus] || statusLabels.pending;
 
                 if (c.handled_by && rawStatus === "pending") {
@@ -521,9 +533,7 @@ export default function NutriCoachPage() {
               </div>
               <div className={styles.headerInfo}>
                 <h2>NutriCoach AI</h2>
-                <span className={styles.onlineStatus}>
-                  <span className={styles.onlineDot}></span> Online
-                </span>
+                <span className={styles.onlineStatus}>Asisten nutrisi klinis</span>
               </div>
             </>
           ) : (
@@ -557,7 +567,11 @@ export default function NutriCoachPage() {
             <>
               {!activeSession ? (
                 <div className={styles.emptyState}>
-                  <div className={styles.emptyIcon}>🤖</div>
+                  <div className={styles.emptyIcon} aria-hidden="true">
+                    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#2e7d32" strokeWidth="1.75">
+                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                    </svg>
+                  </div>
                   <h3>Selamat Datang di NutriCoach AI</h3>
                   <p>Mulai sesi baru untuk berkonsultasi tentang gizi dan kesehatan Anda.</p>
                   <button className={styles.startBtn} onClick={handleNewSession}>
@@ -568,7 +582,7 @@ export default function NutriCoachPage() {
                 <>
                   {messages.length === 0 && (
                     <div className={styles.welcomeState}>
-                      <p>Halo! 👋 Saya NutriCoach AI. Ada yang bisa saya bantu?</p>
+                      <p>Halo! Saya NutriCoach AI. Ada yang bisa saya bantu?</p>
                       <div className={styles.quickReplies}>
                         {quickReplies.map((q) => (
                           <button key={q} className={styles.quickBtn} onClick={() => sendMessage(q)}>
@@ -596,12 +610,15 @@ export default function NutriCoachPage() {
                   ))}
 
                   {isTyping && (
-                    <div className={`${styles.msgRow} ${styles.msgRowAi}`}>
+                    <div className={`${styles.msgRow} ${styles.msgRowAi}`} role="status" aria-live="polite">
                       <div className={`${styles.bubble} ${styles.bubbleAi}`}>
-                        <div className={styles.typingDots}>
-                          <span />
-                          <span />
-                          <span />
+                        <div className={styles.typingIndicator}>
+                          <div className={styles.typingDots} aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </div>
+                          <span className={styles.typingText}>Menyusun jawaban...</span>
                         </div>
                       </div>
                     </div>

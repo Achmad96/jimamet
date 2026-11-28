@@ -1,0 +1,13 @@
+{
+  "name": "jimamet-9router",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local 9Router AI gateway setup for Jimamet 2.0",
+  "scripts": {
+    "start": "9router -H 127.0.0.1 -p 20128 --tray --skip-update",
+    "start:tui": "9router -H 127.0.0.1 -p 20128 --skip-update"
+  },
+  "dependencies": {
+    "9router": "^0.5.123"
+  }
+}
