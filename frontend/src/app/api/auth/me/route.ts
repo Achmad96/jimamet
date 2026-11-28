@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+import { getDjangoApiBase, parseJsonSafely } from "@/lib/backend-proxy";
 
 export async function GET() {
   try {
@@ -15,7 +14,8 @@ export async function GET() {
       );
     }
 
-    const djangoRes = await fetch(`${DJANGO_API}/auth/me/`, {
+    const djangoApi = getDjangoApiBase();
+    const djangoRes = await fetch(`${djangoApi}/auth/me/`, {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Token ${token}`,
@@ -45,7 +45,7 @@ export async function GET() {
       return response;
     }
 
-    const data = await djangoRes.json();
+    const data = await parseJsonSafely(djangoRes);
     return NextResponse.json(data);
   } catch {
     return NextResponse.json(

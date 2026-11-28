@@ -412,44 +412,44 @@ function getDirectHttpApiUrl(): string | null {
   return null;
 }
 
-export function getWsConsultationUrl(
-  consultationId: string,
-  role?: "user" | "nutritionist"
-): string {
-  const query = role ? `?role=${role}` : "";
+function buildWsUrl(path: string): string {
   if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/consultation/${consultationId}/${query}`;
+    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}${path}`;
   }
   if (typeof window !== "undefined") {
     const isHttps = window.location.protocol === "https:";
     const host = window.location.hostname || "127.0.0.1";
     const proto = isHttps ? "wss:" : "ws:";
-    return `${proto}//${host}:8000/ws/consultation/${consultationId}/${query}`;
+    const isLocalHost =
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+    const portSuffix = isLocalHost ? ":8000" : "";
+    return `${proto}//${host}${portSuffix}${path}`;
   }
-  return `ws://127.0.0.1:8000/ws/consultation/${consultationId}/${query}`;
+  return `ws://127.0.0.1:8000${path}`;
+}
+
+export function getWsConsultationUrl(
+  consultationId: string,
+  role?: "user" | "nutritionist"
+): string {
+  const query = role ? `?role=${role}` : "";
+  return buildWsUrl(`/ws/consultation/${consultationId}/${query}`);
 }
 
 export function isDetectWsSupported(): boolean {
   if (process.env.NEXT_PUBLIC_WS_URL) return true;
   if (typeof window !== "undefined") {
-    // Local Daphne runs plain ws:// on port 8000; over HTTPS dev mode,
-    // use same-origin /backend-api/detect-frame rewrite to avoid Mixed Content / TLS errors.
+    // Local Daphne runs plain ws:// on port 8000; over HTTPS / ngrok dev mode,
+    // use same-origin /backend-api/detect-frame rewrite to avoid Mixed Content / port errors.
     return window.location.protocol === "http:";
   }
   return true;
 }
 
 export function getWsDetectUrl(): string {
-  if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/detect-stream/`;
-  }
-  if (typeof window !== "undefined") {
-    const isHttps = window.location.protocol === "https:";
-    const host = window.location.hostname || "127.0.0.1";
-    const proto = isHttps ? "wss:" : "ws:";
-    return `${proto}//${host}:8000/ws/detect-stream/`;
-  }
-  return "ws://127.0.0.1:8000/ws/detect-stream/";
+  return buildWsUrl("/ws/detect-stream/");
 }
 
 export async function apiDetectFood(formData: FormData, fast = false) {

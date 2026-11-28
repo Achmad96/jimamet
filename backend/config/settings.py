@@ -123,6 +123,8 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^https?://localhost(:\d+)?$",
     r"^https?://127\.0\.0\.1(:\d+)?$",
     r"^https?://(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$",
+    r"^https?://([a-zA-Z0-9-]+\.)+ngrok(-free)?\.(app|dev|io|pro)$",
+    r"^https?://([a-zA-Z0-9-]+\.)+(trycloudflare\.com|devtunnels\.ms|loca\.lt)$",
 ]
 CORS_ALLOW_CREDENTIALS = True
 
@@ -136,6 +138,15 @@ CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS + [
     "https://192.168.137.1:3000",
     "http://192.168.20.144:3000",
     "https://192.168.20.144:3000",
+    "https://*.ngrok-free.app",
+    "https://*.ngrok-free.dev",
+    "https://*.ngrok.io",
+    "https://*.ngrok.app",
+    "https://*.ngrok.dev",
+    "https://*.ngrok.pro",
+    "https://*.trycloudflare.com",
+    "https://*.devtunnels.ms",
+    "https://*.loca.lt",
 ]
 
 # REST Framework — pakai custom Supabase token auth (tidak ada Django Token model)

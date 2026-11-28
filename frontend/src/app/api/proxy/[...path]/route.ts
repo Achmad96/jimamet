@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+import { getDjangoApiBase, parseJsonSafely } from "@/lib/backend-proxy";
 
 /**
  * Catch-all proxy route.
@@ -21,7 +20,8 @@ async function handler(
     const url = new URL(request.url);
     const queryString = url.search; // includes the "?"
 
-    const targetUrl = `${DJANGO_API}/${djangoPath}/${queryString}`;
+    const djangoApi = getDjangoApiBase();
+    const targetUrl = `${djangoApi}/${djangoPath}/${queryString}`;
 
     // Build headers — forward Content-Type and add auth
     const headers: Record<string, string> = {};
@@ -73,7 +73,7 @@ async function handler(
       return new NextResponse(null, { status: 204 });
     }
 
-    const data = await djangoRes.json();
+    const data = await parseJsonSafely(djangoRes);
     return NextResponse.json(data, { status: djangoRes.status });
   } catch {
     return NextResponse.json(

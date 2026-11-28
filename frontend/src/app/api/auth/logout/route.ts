@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+import { getDjangoApiBase } from "@/lib/backend-proxy";
 
 export async function POST() {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get("auth_token")?.value;
+    const djangoApi = getDjangoApiBase();
 
     // Call Django logout if we have a token
     if (token) {
-      await fetch(`${DJANGO_API}/auth/logout/`, {
+      await fetch(`${djangoApi}/auth/logout/`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

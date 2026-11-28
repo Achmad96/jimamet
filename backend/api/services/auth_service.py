@@ -65,6 +65,10 @@ class AuthService:
 
         result = UserModel.create(user_data)
         user_id = result.get("id") if isinstance(result, dict) else None
+        if not user_id:
+            created_row = UserModel.find_by_username(username)
+            if isinstance(created_row, dict):
+                user_id = created_row.get("id")
 
         return {
             "token": token,

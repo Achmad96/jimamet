@@ -1,22 +1,27 @@
 import { NextResponse } from "next/server";
-
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+import { getDjangoApiBase, parseJsonSafely } from "@/lib/backend-proxy";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    const djangoApi = getDjangoApiBase();
 
-    const djangoRes = await fetch(`${DJANGO_API}/auth/login/`, {
+    const djangoRes = await fetch(`${djangoApi}/auth/login/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 
-    const data = await djangoRes.json();
+    const data = await parseJsonSafely(djangoRes);
 
     if (!djangoRes.ok) {
       return NextResponse.json(
-        { error: data.error || data.detail || "Login gagal." },
+        {
+          error:
+            (typeof data.error === "string" && data.error) ||
+            (typeof data.detail === "string" && data.detail) ||
+            "Login gagal.",
+        },
         { status: djangoRes.status }
       );
     }
@@ -31,7 +36,7 @@ export async function POST(request: Request) {
     // Store token in HttpOnly cookie (browser JS cannot read this)
     response.cookies.set({
       name: "auth_token",
-      value: data.token,
+      value: String(data.token || ""),
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
@@ -42,7 +47,7 @@ export async function POST(request: Request) {
     // Store role in a separate readable cookie for middleware routing
     response.cookies.set({
       name: "auth_role",
-      value: data.role || "user",
+      value: (typeof data.role === "string" && data.role) || "user",
       httpOnly: false, // Middleware needs to read this
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
@@ -51,7 +56,8 @@ export async function POST(request: Request) {
     });
 
     return response;
-  } catch {
+  } catch (err) {
+    console.error("[api/auth/login] Failed:", err);
     return NextResponse.json(
       { error: "Tidak dapat terhubung ke server." },
       { status: 500 }
