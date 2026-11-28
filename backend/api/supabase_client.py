@@ -63,7 +63,19 @@ class SupabaseClient:
         )
         self._handle_response(resp, "INSERT", table)
         result = resp.json()
-        return result[0] if isinstance(result, list) and result else result
+        return result
+
+    def update_many(self, table: str, params: dict, data: dict) -> list:
+        """UPDATE rows matching raw PostgREST query params."""
+        resp = self._session.patch(
+            self._url(table),
+            params=params,
+            json=data,
+            timeout=10,
+        )
+        self._handle_response(resp, "UPDATE", table)
+        result = resp.json()
+        return result if isinstance(result, list) else [][0] if isinstance(result, list) and result else result
 
     def update(self, table: str, match: dict, data: dict) -> dict:
         """UPDATE rows matching filters."""
@@ -84,8 +96,32 @@ class SupabaseClient:
                     match,
                 )
                 return {}
-            return result[0]
+            return result
+
+    def update_many(self, table: str, params: dict, data: dict) -> list:
+        """UPDATE rows matching raw PostgREST query params."""
+        resp = self._session.patch(
+            self._url(table),
+            params=params,
+            json=data,
+            timeout=10,
+        )
+        self._handle_response(resp, "UPDATE", table)
+        result = resp.json()
+        return result if isinstance(result, list) else [][0]
         return result
+
+    def update_many(self, table: str, params: dict, data: dict) -> list:
+        """UPDATE rows matching raw PostgREST query params."""
+        resp = self._session.patch(
+            self._url(table),
+            params=params,
+            json=data,
+            timeout=10,
+        )
+        self._handle_response(resp, "UPDATE", table)
+        result = resp.json()
+        return result if isinstance(result, list) else []
 
     def delete(self, table: str, match: dict) -> bool:
         """DELETE rows matching filters."""

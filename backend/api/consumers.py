@@ -6,6 +6,7 @@ Uses Django Channels with in-memory channel layer.
 import asyncio
 import json
 import logging
+from urllib.parse import parse_qs
 from channels.generic.websocket import AsyncWebsocketConsumer
 from api.services.detection_service import DetectionService
 
@@ -15,31 +16,48 @@ logger = logging.getLogger(__name__)
 class ConsultationChatConsumer(AsyncWebsocketConsumer):
     """
     WebSocket consumer for consultation chat rooms.
-    URL: ws://localhost:8000/ws/consultation/<consultation_id>/
+    URL: ws://localhost:8000/ws/consultation/<consultation_id>/?role=user|nutritionist
 
-    Messages sent/received format:
-    {
-        "type": "chat_message",
-        "message": "...",
-        "sender": "user" | "nutritionist",
-        "sent_at": "ISO timestamp"
-    }
+    Supports:
+    - chat_message (with status: sent | delivered | read and client_temp_id)
+    - message_status / messages_read / messages_delivered
+    - consultation_update
     """
+
+    # Tracks active connected roles per room: { room_group_name: { channel_name: role } }
+    _room_roles: dict[str, dict[str, str]] = {}
+
+    def _parse_role(self) -> str | None:
+        raw_qs = self.scope.get("query_string", b"")
+        if isinstance(raw_qs, bytes):
+            raw_qs = raw_qs.decode("utf-8", errors="ignore")
+        params = parse_qs(raw_qs)
+        role = (params.get("role") or [None])[0]
+        return role if role in ("user", "nutritionist") else None
 
     async def connect(self):
         self.consultation_id = self.scope["url_route"]["kwargs"]["consultation_id"]
         self.room_group_name = f"consultation_{self.consultation_id}"
+        self.role = self._parse_role()
 
         # Join room group
         await self.channel_layer.group_add(
             self.room_group_name,
             self.channel_name,
         )
+        if self.role:
+            self._room_roles.setdefault(self.room_group_name, {})[self.channel_name] = self.role
         await self.accept()
-        logger.info("WebSocket connected: %s", self.room_group_name)
+        logger.info("WebSocket connected: %s (role=%s)", self.room_group_name, self.role)
 
     async def disconnect(self, close_code):
-        # Leave room group
+        # Remove presence and leave room group
+        room_map = self._room_roles.get(self.room_group_name)
+        if room_map and self.channel_name in room_map:
+            del room_map[self.channel_name]
+            if not room_map:
+                self._room_roles.pop(self.room_group_name, None)
+
         await self.channel_layer.group_discard(
             self.room_group_name,
             self.channel_name,
@@ -47,7 +65,7 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
         logger.info("WebSocket disconnected: %s", self.room_group_name)
 
     async def receive(self, text_data):
-        """Receive message or consultation status update from WebSocket client and broadcast to room."""
+        """Receive message, status update, or consultation update and broadcast to room."""
         data = json.loads(text_data)
         msg_type = data.get("type", "chat_message")
 
@@ -63,15 +81,51 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
             )
             return
 
+        if msg_type in ("messages_read", "messages_delivered", "message_status"):
+            actor = data.get("reader") or data.get("receiver") or data.get("actor") or self.role
+            if actor not in ("user", "nutritionist"):
+                return
+            if msg_type == "messages_read":
+                new_status = "read"
+            elif msg_type == "messages_delivered":
+                new_status = "delivered"
+            else:
+                new_status = data.get("status", "read")
+            if new_status not in ("delivered", "read"):
+                return
+
+            target_sender = "nutritionist" if actor == "user" else "user"
+            await self.channel_layer.group_send(
+                self.room_group_name,
+                {
+                    "type": "message_status",
+                    "status": new_status,
+                    "actor": actor,
+                    "target_sender": target_sender,
+                    "message_ids": data.get("message_ids") or [],
+                },
+            )
+            return
+
+        sender = data.get("sender", "user")
+        other_role = "nutritionist" if sender == "user" else "user"
+        room_roles = self._room_roles.get(self.room_group_name, {})
+        other_online = other_role in room_roles.values()
+        initial_status = data.get("status", "sent")
+        if initial_status in ("pending", "sent") and other_online:
+            initial_status = "delivered"
+
         # Broadcast chat message to room group
         await self.channel_layer.group_send(
             self.room_group_name,
             {
                 "type": "chat_message",
                 "message": data.get("message", ""),
-                "sender": data.get("sender", "user"),
+                "sender": sender,
                 "sent_at": data.get("sent_at", ""),
                 "id": data.get("id", ""),
+                "client_temp_id": data.get("client_temp_id", ""),
+                "status": initial_status,
             },
         )
 
@@ -82,9 +136,25 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
                 {
                     "type": "chat_message",
                     "id": event.get("id", ""),
+                    "client_temp_id": event.get("client_temp_id", ""),
                     "message": event["message"],
                     "sender": event["sender"],
                     "sent_at": event["sent_at"],
+                    "status": event.get("status", "sent"),
+                }
+            )
+        )
+
+    async def message_status(self, event):
+        """Broadcast message delivery/read receipt updates to WebSocket clients."""
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "type": "message_status",
+                    "status": event.get("status", "read"),
+                    "actor": event.get("actor", ""),
+                    "target_sender": event.get("target_sender", ""),
+                    "message_ids": event.get("message_ids", []),
                 }
             )
         )

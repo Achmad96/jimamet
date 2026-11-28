@@ -39,6 +39,7 @@ urlpatterns = [
     # Consultation Chat (User ↔ Nutritionist)
     path('consultations/<str:consultation_id>/chat/', views.list_chat, name='list_chat'),
     path('consultations/<str:consultation_id>/chat/send/', views.send_chat, name='send_chat'),
+    path('consultations/<str:consultation_id>/chat/status/', views.mark_chat_status, name='mark_chat_status'),
     path('chat/<str:chat_id>/delete/', views.delete_chat, name='delete_chat'),
 
     # NutriCoach AI Chat (Session-based)

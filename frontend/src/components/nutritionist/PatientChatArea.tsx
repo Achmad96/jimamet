@@ -1,5 +1,6 @@
 import { FormEvent, RefObject } from "react";
 import { ChatMsg } from "./PatientDetailClient";
+import { MessageStatusIcon } from "@/components/chat/MessageStatusIcon";
 
 interface PatientChatAreaProps {
   patientName: string;
@@ -72,8 +73,9 @@ export function PatientChatArea({
           <div key={msg.id} className={`flex ${msg.sender === "nutritionist" ? "justify-end" : "justify-start"}`}>
             <div className={`max-w-[65%] px-4 py-3 text-[13px] leading-[1.55] ${msg.sender === "nutritionist" ? "rounded-[12px_12px_2px_12px] bg-primary text-on-primary" : "rounded-[12px_12px_12px_2px] border border-surface-high bg-surface-lowest text-on-surface"}`}>
               <p className="whitespace-pre-wrap">{msg.message}</p>
-              <div className="mt-1.5 flex items-center justify-end gap-2">
+              <div className="mt-1.5 flex items-center justify-end gap-1.5">
                 <span className="font-mono text-[10px] opacity-65">{formatDateShort(msg.sent_at)}</span>
+                {msg.sender === "nutritionist" && <MessageStatusIcon status={msg.status || "sent"} />}
                 {msg.sender === "nutritionist" && !isClosed && (
                   <button className="flex cursor-pointer items-center p-0.5 text-inherit opacity-55 transition-opacity hover:opacity-100" onClick={() => onDeleteMsg(msg.id)} title="Hapus pesan">
                     <span className="material-symbols-outlined text-[14px]">delete</span>

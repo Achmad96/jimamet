@@ -574,6 +574,19 @@ class TestWhiteBoxCoachChatService(unittest.TestCase):
         del_result = CoachChatService.delete_chat("msg_1")
         self.assertTrue(del_result)
 
+    @patch("api.models.ConsultationMessageModel.mark_status")
+    def test_tc_wb_034b_mark_chat_status(self, mock_mark_status):
+        # Menguji validasi dan pembaruan status pesan (delivered / read)
+        with self.assertRaises(ValueError):
+            CoachChatService.mark_chat_status("123", "invalid_role", "read")
+        with self.assertRaises(ValueError):
+            CoachChatService.mark_chat_status("123", "user", "invalid_status")
+
+        mock_mark_status.return_value = [{"id": "msg_1", "status": "read"}]
+        res = CoachChatService.mark_chat_status("123", "user", "read", message_ids=["msg_1"])
+        self.assertEqual(res, {"updated": 1, "status": "read"})
+        mock_mark_status.assert_called_once_with("123", "nutritionist", "read", message_ids=["msg_1"])
+
 
 class TestWhiteBoxAnalysisService(unittest.TestCase):
     """White box test suite for AnalysisService (Statement Coverage)."""

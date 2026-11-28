@@ -1,4 +1,5 @@
 import { Consultation, ConsultationChat, formatTime, getEffectiveConsultationStatus } from "@/lib/coach-utils";
+import { MessageStatusIcon } from "@/components/chat/MessageStatusIcon";
 
 interface ConsultationChatViewProps {
   activeConsultationId: string | null;
@@ -93,7 +94,10 @@ export function ConsultationChatView({
           <div className={`max-w-[75%] sm:max-w-[72%] py-3.5 px-4.5 rounded-lg text-sm leading-relaxed ${msg.sender === "user" ? "bg-primary text-on-primary rounded-br-sm" : "bg-surface-lowest text-on-surface rounded-bl-sm border border-surface-high border-l-3 border-l-macro-fat"}`}>
             {msg.sender === "nutritionist" && <div className="font-mono text-[10px] font-semibold tracking-wider text-macro-fat mb-1.5">AHLI GIZI KLINIS</div>}
             <p className="m-0 whitespace-pre-wrap">{msg.message}</p>
-            <span className="block font-mono text-[10px] mt-2 opacity-65 text-right">{formatTime(msg.sent_at)}</span>
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <span className="font-mono text-[10px] opacity-65">{formatTime(msg.sent_at)}</span>
+              {msg.sender === "user" && <MessageStatusIcon status={msg.status || "sent"} />}
+            </div>
           </div>
         </div>
       ))}

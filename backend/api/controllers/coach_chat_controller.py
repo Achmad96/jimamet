@@ -45,6 +45,30 @@ def send_chat(request, consultation_id):
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def mark_chat_status(request, consultation_id):
+    """Mark counterparty messages as delivered or read."""
+    try:
+        user_role = getattr(request.user, "role", "user")
+        reader_role = "nutritionist" if user_role == "nutritionist" else "user"
+        new_status = str(request.data.get("status", "read")).strip()
+        message_ids = request.data.get("message_ids")
+        if message_ids is not None and not isinstance(message_ids, list):
+            message_ids = None
+        result = CoachChatService.mark_chat_status(
+            consultation_id,
+            reader_role,
+            new_status,
+            message_ids=message_ids,
+        )
+        return Response(result)
+    except ValueError as e:
+        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
 def delete_chat(request, chat_id):

@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import { ChatMessage, formatTime, quickReplies } from "@/lib/coach-utils";
+import { MessageStatusIcon } from "@/components/chat/MessageStatusIcon";
 
 interface CoachAiChatViewProps {
   activeSessionId: string | null;
@@ -70,7 +71,10 @@ export function CoachAiChatView({ activeSessionId, messages, isTyping, konsultas
             ) : (
               <p className="m-0 whitespace-pre-wrap">{msg.message}</p>
             )}
-            <span className="block font-mono text-[10px] mt-2 opacity-65 text-right">{formatTime(msg.sent_at)}</span>
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <span className="font-mono text-[10px] opacity-65">{formatTime(msg.sent_at)}</span>
+              {msg.sender === "user" && <MessageStatusIcon status={msg.status || "read"} />}
+            </div>
 
             {msg.needs_consultation && konsultasiStatus[msg.id] !== "sent" && (
               <button

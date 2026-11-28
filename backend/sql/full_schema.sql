@@ -129,6 +129,8 @@ CREATE TABLE public.consultation_messages (
     consultation_id UUID NOT NULL REFERENCES public.consultations(id) ON DELETE CASCADE,
     sender          TEXT NOT NULL CHECK (sender IN ('user', 'nutritionist')),
     message         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('pending', 'sent', 'delivered', 'read')),
+    read_at         TIMESTAMP WITH TIME ZONE,
     sent_at         TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 

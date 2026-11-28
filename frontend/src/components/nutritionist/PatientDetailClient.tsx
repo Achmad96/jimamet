@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { apiListChat, apiSendChat, apiDeleteChat, apiUpdateConsultation, apiGetMe, getWsConsultationUrl } from "@/lib/api";
+import { apiListChat, apiSendChat, apiMarkChatStatus, apiDeleteChat, apiUpdateConsultation, apiGetMe, getWsConsultationUrl } from "@/lib/api";
+import { MessageStatus, generateTempId, mergeMessageStatus } from "@/lib/coach-utils";
 import { PatientDetailHeader } from "./PatientDetailHeader";
 import { PatientProfileSidebar } from "./PatientProfileSidebar";
 import { PatientFoodLogSidebar } from "./PatientFoodLogSidebar";
@@ -13,6 +14,7 @@ export interface ChatMsg {
   sender: "user" | "nutritionist";
   message: string;
   sent_at: string;
+  status?: MessageStatus;
 }
 
 export interface PatientProfile {
@@ -110,32 +112,111 @@ export function PatientDetailClient({
     }
   }, [consultationId]);
 
+  const notifyReceipt = useCallback(
+    (status: "delivered" | "read", messageIds?: string[]) => {
+      apiMarkChatStatus(consultationId, status, messageIds).catch(() => {});
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: status === "read" ? "messages_read" : "messages_delivered",
+            reader: "nutritionist",
+            receiver: "nutritionist",
+            message_ids: messageIds || [],
+          })
+        );
+      }
+    },
+    [consultationId]
+  );
+
   // WebSocket Live Updates
   const connectWebSocket = useCallback(() => {
-    if (wsRef.current) wsRef.current.close();
+    if (wsRef.current) {
+      wsRef.current.onopen = null;
+      wsRef.current.onmessage = null;
+      wsRef.current.onclose = null;
+      wsRef.current.onerror = null;
+      wsRef.current.close();
+    }
 
-    const ws = new WebSocket(getWsConsultationUrl(consultationId));
+    const ws = new WebSocket(getWsConsultationUrl(consultationId, "nutritionist"));
 
     ws.onopen = () => {
+      if (wsRef.current !== ws) return;
       setWsConnected(true);
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        ws.send(
+          JSON.stringify({
+            type: "messages_read",
+            reader: "nutritionist",
+            message_ids: [],
+          })
+        );
+      }
     };
 
     ws.onmessage = (event) => {
+      if (wsRef.current !== ws) return;
       try {
         const data = JSON.parse(event.data);
         if (data.type === "chat_message") {
+          const isVisible =
+            typeof document === "undefined" || document.visibilityState === "visible";
+
           setChatMsgs((prev) => {
-            if (prev.some((m) => m.id === data.id && data.id !== "")) return prev;
+            const matchIdx = prev.findIndex(
+              (m) =>
+                (data.id && m.id === data.id) ||
+                (data.client_temp_id && m.id === data.client_temp_id)
+            );
+            const incomingStatus: MessageStatus =
+              data.sender === "nutritionist"
+                ? data.status || "sent"
+                : isVisible
+                  ? "read"
+                  : "delivered";
+
+            if (matchIdx !== -1) {
+              return prev.map((m, i) =>
+                i === matchIdx
+                  ? {
+                      ...m,
+                      id: data.id || m.id,
+                      sent_at: data.sent_at || m.sent_at,
+                      status: mergeMessageStatus(m.status, incomingStatus),
+                    }
+                  : m
+              );
+            }
+
             return [
               ...prev,
               {
                 id: data.id || `ws-${Date.now()}`,
                 sender: data.sender,
                 message: data.message,
-                sent_at: data.sent_at || new Date().toISOString()
-              }
+                sent_at: data.sent_at || new Date().toISOString(),
+                status: incomingStatus,
+              },
             ];
           });
+
+          if (data.sender === "user") {
+            const msgIds = data.id ? [data.id] : undefined;
+            notifyReceipt(isVisible ? "read" : "delivered", msgIds);
+          }
+        } else if (data.type === "message_status") {
+          const idSet =
+            Array.isArray(data.message_ids) && data.message_ids.length > 0
+              ? new Set<string>(data.message_ids)
+              : null;
+          setChatMsgs((prev) =>
+            prev.map((m) => {
+              if (m.sender !== data.target_sender) return m;
+              if (idSet && !idSet.has(m.id)) return m;
+              return { ...m, status: mergeMessageStatus(m.status, data.status) };
+            })
+          );
         }
       } catch (e) {
         console.error("WS Parse error", e);
@@ -143,22 +224,61 @@ export function PatientDetailClient({
     };
 
     ws.onclose = () => {
+      if (wsRef.current !== ws) return;
       setWsConnected(false);
     };
 
     ws.onerror = () => {
+      if (wsRef.current !== ws) return;
       setWsConnected(false);
     };
 
     wsRef.current = ws;
-  }, [consultationId]);
+  }, [consultationId, notifyReceipt]);
 
   useEffect(() => {
     connectWebSocket();
+    const hasUnread = initialChat.some((m) => m.sender === "user" && m.status !== "read");
+    if (hasUnread) {
+      apiMarkChatStatus(consultationId, "read")
+        .then(({ ok }) => {
+          if (ok) {
+            setChatMsgs((prev) =>
+              prev.map((m) => (m.sender === "user" ? { ...m, status: "read" } : m))
+            );
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
-      if (wsRef.current) wsRef.current.close();
+      if (wsRef.current) {
+        wsRef.current.onopen = null;
+        wsRef.current.onmessage = null;
+        wsRef.current.onclose = null;
+        wsRef.current.onerror = null;
+        wsRef.current.close();
+        wsRef.current = null;
+      }
     };
-  }, [connectWebSocket]);
+  }, [connectWebSocket, consultationId, initialChat]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        const hasUnread = chatMsgs.some(
+          (m) => m.sender === "user" && m.status !== "read"
+        );
+        if (hasUnread) {
+          setChatMsgs((prev) =>
+            prev.map((m) => (m.sender === "user" ? { ...m, status: "read" } : m))
+          );
+          notifyReceipt("read");
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [chatMsgs, notifyReceipt]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -170,37 +290,62 @@ export function PatientDetailClient({
       if (!chatInput.trim() || chatSending) return;
 
       const text = chatInput.trim();
+      const tempId = generateTempId("pending");
+      const nowIso = new Date().toISOString();
+
       setChatSending(true);
       setChatInput("");
+      setChatMsgs((prev) => [
+        ...prev,
+        {
+          id: tempId,
+          sender: "nutritionist",
+          message: text,
+          sent_at: nowIso,
+          status: "pending",
+        },
+      ]);
 
       try {
         const { ok, data } = await apiSendChat(consultationId, text, "nutritionist");
         if (ok) {
+          const realId = data?.id || generateTempId("sent");
+          const sentAt = data?.sent_at || nowIso;
+          setChatMsgs((prev) =>
+            prev.map((m) =>
+              m.id === tempId
+                ? {
+                    ...m,
+                    id: realId,
+                    sent_at: sentAt,
+                    status: mergeMessageStatus(m.status, "sent"),
+                  }
+                : m
+            )
+          );
           if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
             wsRef.current.send(
               JSON.stringify({
-                id: data?.id,
+                id: realId,
+                client_temp_id: tempId,
                 message: text,
                 sender: "nutritionist",
-                sent_at: new Date().toISOString()
+                sent_at: sentAt,
+                status: "sent",
               })
             );
-          } else {
-            setChatMsgs((prev) => [
-              ...prev,
-              {
-                id: data?.id || `local-${Date.now()}`,
-                sender: "nutritionist",
-                message: text,
-                sent_at: new Date().toISOString()
-              }
-            ]);
           }
         } else {
+          setChatMsgs((prev) =>
+            prev.map((m) => (m.id === tempId ? { ...m, status: "failed" } : m))
+          );
           alert("Gagal mengirim pesan chat.");
         }
       } catch (e) {
         console.error(e);
+        setChatMsgs((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, status: "failed" } : m))
+        );
       } finally {
         setChatSending(false);
       }

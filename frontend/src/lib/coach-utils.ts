@@ -14,6 +14,25 @@ export interface RagSource {
   retrieval_mode?: string;
 }
 
+export type MessageStatus = "pending" | "sent" | "delivered" | "read" | "failed";
+
+const STATUS_RANK: Record<MessageStatus, number> = {
+  failed: 0,
+  pending: 1,
+  sent: 2,
+  delivered: 3,
+  read: 4,
+};
+
+export function mergeMessageStatus(
+  current?: MessageStatus,
+  incoming?: MessageStatus
+): MessageStatus {
+  if (!incoming) return current || "sent";
+  if (!current) return incoming;
+  return STATUS_RANK[incoming] >= STATUS_RANK[current] ? incoming : current;
+}
+
 export interface ChatMessage {
   id: string;
   session_id: string;
@@ -21,6 +40,7 @@ export interface ChatMessage {
   message: string;
   needs_consultation: boolean;
   sent_at: string;
+  status?: MessageStatus;
   rag_sources?: RagSource[];
 }
 
@@ -49,6 +69,7 @@ export interface ConsultationChat {
   sender: "user" | "nutritionist";
   message: string;
   sent_at: string;
+  status?: MessageStatus;
 }
 
 export type ViewMode = "coach" | "consultation";

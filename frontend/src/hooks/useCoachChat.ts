@@ -4,8 +4,10 @@ import {
   ChatMessage,
   Consultation,
   ConsultationChat,
+  MessageStatus,
   ViewMode,
   generateTempId,
+  mergeMessageStatus,
 } from "@/lib/coach-utils";
 import {
   apiListCoachSessions,
@@ -15,6 +17,7 @@ import {
   apiSendCoachMessage,
   apiCreateConsultation,
   apiSendChat,
+  apiMarkChatStatus,
   apiListConsultations,
   apiListChat,
   getWsConsultationUrl,
@@ -54,6 +57,7 @@ type CoachChatAction =
   | { type: "SET_CHAT_LOADING"; loading: boolean }
   | { type: "SET_MESSAGES"; messages: ChatMessage[] }
   | { type: "ADD_MESSAGE"; message: ChatMessage }
+  | { type: "UPDATE_MESSAGE_STATUS"; messageId: string; status: MessageStatus }
   | { type: "UPDATE_SESSION"; session: CoachSession }
   | { type: "REMOVE_SESSION"; sessionId: string }
   | { type: "SET_IS_TYPING"; isTyping: boolean }
@@ -73,6 +77,22 @@ type CoachChatAction =
     }
   | { type: "SET_CONSULTATION_CHATS"; chats: ConsultationChat[] }
   | { type: "ADD_CONSULTATION_CHAT"; chat: ConsultationChat }
+  | {
+      type: "RECONCILE_CONSULTATION_CHAT";
+      tempId?: string;
+      chat: ConsultationChat;
+    }
+  | {
+      type: "UPDATE_CONSULTATION_CHAT";
+      targetId: string;
+      patch: Partial<ConsultationChat>;
+    }
+  | {
+      type: "APPLY_CONSULTATION_STATUS_UPDATE";
+      targetSender: "user" | "nutritionist";
+      status: MessageStatus;
+      messageIds?: string[];
+    }
   | { type: "SET_CONSULTATION_SENDING"; sending: boolean }
   | { type: "SET_WS_CONNECTED"; connected: boolean }
   | { type: "SET_VIEW_MODE"; mode: ViewMode }
@@ -140,6 +160,15 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
       return { ...state, messages: action.messages };
     case "ADD_MESSAGE":
       return { ...state, messages: [...state.messages, action.message] };
+    case "UPDATE_MESSAGE_STATUS":
+      return {
+        ...state,
+        messages: state.messages.map((m) =>
+          m.id === action.messageId
+            ? { ...m, status: action.status }
+            : m
+        ),
+      };
     case "UPDATE_SESSION":
       return {
         ...state,
@@ -203,6 +232,51 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         return state;
       }
       return { ...state, consultationChats: [...state.consultationChats, action.chat] };
+    case "RECONCILE_CONSULTATION_CHAT": {
+      const idx = state.consultationChats.findIndex(
+        (m) =>
+          (action.chat.id && m.id === action.chat.id) ||
+          (action.tempId && m.id === action.tempId)
+      );
+      if (idx === -1) {
+        return { ...state, consultationChats: [...state.consultationChats, action.chat] };
+      }
+      return {
+        ...state,
+        consultationChats: state.consultationChats.map((m, i) =>
+          i === idx
+            ? {
+                ...m,
+                ...action.chat,
+                id: action.chat.id || m.id,
+                sent_at: action.chat.sent_at || m.sent_at,
+                status: mergeMessageStatus(m.status, action.chat.status),
+              }
+            : m
+        ),
+      };
+    }
+    case "UPDATE_CONSULTATION_CHAT":
+      return {
+        ...state,
+        consultationChats: state.consultationChats.map((m) =>
+          m.id === action.targetId ? { ...m, ...action.patch } : m
+        ),
+      };
+    case "APPLY_CONSULTATION_STATUS_UPDATE": {
+      const idSet =
+        action.messageIds && action.messageIds.length > 0
+          ? new Set(action.messageIds)
+          : null;
+      return {
+        ...state,
+        consultationChats: state.consultationChats.map((m) => {
+          if (m.sender !== action.targetSender) return m;
+          if (idSet && !idSet.has(m.id)) return m;
+          return { ...m, status: mergeMessageStatus(m.status, action.status) };
+        }),
+      };
+    }
     case "SET_CONSULTATION_SENDING":
       return { ...state, consultationSending: action.sending };
     case "SET_WS_CONNECTED":
@@ -444,6 +518,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         message: trimmed,
         needs_consultation: false,
         sent_at: new Date().toISOString(),
+        status: "pending",
       };
 
       dispatch({ type: "ADD_MESSAGE", message: userMsg });
@@ -453,6 +528,11 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
       try {
         const res = await apiSendCoachMessage(targetSessionId, trimmed);
         if (res.ok) {
+          dispatch({
+            type: "UPDATE_MESSAGE_STATUS",
+            messageId: userMsg.id,
+            status: "read",
+          });
           const aiMsg: ChatMessage = {
             id: generateTempId("temp-ai"),
             session_id: targetSessionId,
@@ -469,6 +549,11 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
           }
         } else {
           dispatch({
+            type: "UPDATE_MESSAGE_STATUS",
+            messageId: userMsg.id,
+            status: "failed",
+          });
+          dispatch({
             type: "ADD_MESSAGE",
             message: {
               id: generateTempId("temp-err"),
@@ -482,6 +567,11 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         }
       } catch (e) {
         console.error(e);
+        dispatch({
+          type: "UPDATE_MESSAGE_STATUS",
+          messageId: userMsg.id,
+          status: "failed",
+        });
       } finally {
         dispatch({ type: "SET_IS_TYPING", isTyping: false });
       }
@@ -506,6 +596,23 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
     }
   }, [state.consultationsLoaded, loadConsultations]);
 
+  const notifyReceipt = useCallback(
+    (consultationId: string, status: "delivered" | "read", messageIds?: string[]) => {
+      apiMarkChatStatus(consultationId, status, messageIds).catch(() => {});
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: status === "read" ? "messages_read" : "messages_delivered",
+            reader: "user",
+            receiver: "user",
+            message_ids: messageIds || [],
+          })
+        );
+      }
+    },
+    []
+  );
+
   const connectWebSocket = useCallback(
     (consultationId: string): Promise<boolean> => {
       closeWs();
@@ -525,7 +632,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
         let ws: WebSocket;
         try {
-          ws = new WebSocket(getWsConsultationUrl(consultationId));
+          ws = new WebSocket(getWsConsultationUrl(consultationId, "user"));
         } catch (err) {
           console.error("WS init error:", err);
           settle(false);
@@ -540,6 +647,15 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
             return;
           }
           dispatch({ type: "SET_WS_CONNECTED", connected: true });
+          if (typeof document === "undefined" || document.visibilityState === "visible") {
+            ws.send(
+              JSON.stringify({
+                type: "messages_read",
+                reader: "user",
+                message_ids: [],
+              })
+            );
+          }
           settle(true);
         };
 
@@ -548,20 +664,49 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
           try {
             const data = JSON.parse(event.data);
             if (data.type === "chat_message") {
-              const newMsg: ConsultationChat = {
+              const incomingMsg: ConsultationChat = {
                 id: data.id || generateTempId("ws"),
                 consultation_id: consultationId,
                 sender: data.sender,
                 message: data.message,
                 sent_at: data.sent_at,
+                status: data.status || "sent",
               };
-              dispatch({ type: "ADD_CONSULTATION_CHAT", chat: newMsg });
+
+              if (data.sender === "user") {
+                dispatch({
+                  type: "RECONCILE_CONSULTATION_CHAT",
+                  tempId: data.client_temp_id,
+                  chat: incomingMsg,
+                });
+              } else {
+                const isVisible =
+                  typeof document === "undefined" || document.visibilityState === "visible";
+                const msgIds = data.id ? [data.id] : undefined;
+                dispatch({
+                  type: "ADD_CONSULTATION_CHAT",
+                  chat: {
+                    ...incomingMsg,
+                    status: isVisible ? "read" : "delivered",
+                  },
+                });
+                notifyReceipt(consultationId, isVisible ? "read" : "delivered", msgIds);
+              }
 
               apiListConsultations().then(({ ok, data }) => {
                 if (wsRef.current === ws && ok && Array.isArray(data)) {
                   dispatch({ type: "SET_CONSULTATIONS", consultations: data });
                 }
               });
+            } else if (data.type === "message_status") {
+              if (data.target_sender === "user" || data.target_sender === "nutritionist") {
+                dispatch({
+                  type: "APPLY_CONSULTATION_STATUS_UPDATE",
+                  targetSender: data.target_sender,
+                  status: data.status,
+                  messageIds: Array.isArray(data.message_ids) ? data.message_ids : undefined,
+                });
+              }
             } else if (data.type === "consultation_update") {
               const patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">> = {};
               if (data.status) patch.status = data.status;
@@ -593,8 +738,31 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         };
       });
     },
-    [closeWs]
+    [closeWs, notifyReceipt]
   );
+
+  // Mark incoming nutritionist messages as read when returning to visible tab
+  useEffect(() => {
+    if (state.viewMode !== "consultation" || !state.activeConsultationId) return;
+    const consultationId = state.activeConsultationId;
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        const hasUnread = state.consultationChats.some(
+          (m) => m.sender === "nutritionist" && m.status !== "read"
+        );
+        if (hasUnread) {
+          dispatch({
+            type: "APPLY_CONSULTATION_STATUS_UPDATE",
+            targetSender: "nutritionist",
+            status: "read",
+          });
+          notifyReceipt(consultationId, "read");
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [state.viewMode, state.activeConsultationId, state.consultationChats, notifyReceipt]);
 
   const selectConsultation = useCallback(
     async (consultationId: string) => {
@@ -617,12 +785,26 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
       if (reqId !== loadRequestIdRef.current) return;
 
-      const chats =
+      const rawChats: ConsultationChat[] =
         chatResult.status === "fulfilled" &&
         chatResult.value.ok &&
         Array.isArray(chatResult.value.data)
           ? chatResult.value.data
           : [];
+
+      const hasUnreadFromNutritionist = rawChats.some(
+        (m) => m.sender === "nutritionist" && m.status !== "read"
+      );
+
+      const chats = hasUnreadFromNutritionist
+        ? rawChats.map((m) =>
+            m.sender === "nutritionist" ? { ...m, status: "read" as const } : m
+          )
+        : rawChats;
+
+      if (hasUnreadFromNutritionist) {
+        notifyReceipt(consultationId, "read");
+      }
 
       const consultations =
         listResult.status === "fulfilled" &&
@@ -642,7 +824,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         wsConnected,
       });
     },
-    [connectWebSocket, state.viewMode, state.activeConsultationId, state.isChatLoading]
+    [connectWebSocket, notifyReceipt, state.viewMode, state.activeConsultationId, state.isChatLoading]
   );
 
   const handleSendConsultationChat = useCallback(
@@ -650,37 +832,66 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
       e.preventDefault();
       if (!state.consultationInput.trim() || !state.activeConsultationId || state.consultationSending) return;
 
-      dispatch({ type: "SET_CONSULTATION_SENDING", sending: true });
+      const consultationId = state.activeConsultationId;
       const text = state.consultationInput.trim();
+      const tempId = generateTempId("pending");
+      const nowIso = new Date().toISOString();
+
+      dispatch({ type: "SET_CONSULTATION_SENDING", sending: true });
       dispatch({ type: "SET_CONSULTATION_INPUT", input: "" });
+      dispatch({
+        type: "ADD_CONSULTATION_CHAT",
+        chat: {
+          id: tempId,
+          consultation_id: consultationId,
+          sender: "user",
+          message: text,
+          sent_at: nowIso,
+          status: "pending",
+        },
+      });
 
       try {
-        const { ok, data } = await apiSendChat(state.activeConsultationId, text, "user");
+        const { ok, data } = await apiSendChat(consultationId, text, "user");
         if (ok) {
+          const realId = data?.id || generateTempId("sent");
+          const sentAt = data?.sent_at || nowIso;
+          dispatch({
+            type: "UPDATE_CONSULTATION_CHAT",
+            targetId: tempId,
+            patch: {
+              id: realId,
+              sent_at: sentAt,
+              status: "sent",
+            },
+          });
+
           if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
             wsRef.current.send(
               JSON.stringify({
-                id: data?.id || generateTempId("sent"),
+                id: realId,
+                client_temp_id: tempId,
                 message: text,
                 sender: "user",
-                sent_at: new Date().toISOString(),
+                sent_at: sentAt,
+                status: "sent",
               })
             );
-          } else {
-            dispatch({
-              type: "ADD_CONSULTATION_CHAT",
-              chat: {
-                id: data?.id || generateTempId("local"),
-                consultation_id: state.activeConsultationId,
-                sender: "user",
-                message: text,
-                sent_at: new Date().toISOString(),
-              },
-            });
           }
+        } else {
+          dispatch({
+            type: "UPDATE_CONSULTATION_CHAT",
+            targetId: tempId,
+            patch: { status: "failed" },
+          });
         }
       } catch (e) {
         console.error(e);
+        dispatch({
+          type: "UPDATE_CONSULTATION_CHAT",
+          targetId: tempId,
+          patch: { status: "failed" },
+        });
       } finally {
         dispatch({ type: "SET_CONSULTATION_SENDING", sending: false });
       }

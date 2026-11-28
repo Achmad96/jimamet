@@ -290,6 +290,23 @@ export async function apiSendChat(
   return { ok: res.ok, data: json };
 }
 
+export async function apiMarkChatStatus(
+  consultationId: string,
+  status: "delivered" | "read",
+  messageIds?: string[]
+) {
+  const res = await apiFetch(`/consultations/${consultationId}/chat/status/`, {
+    method: "POST",
+    body: JSON.stringify(
+      messageIds && messageIds.length > 0
+        ? { status, message_ids: messageIds }
+        : { status }
+    ),
+  });
+  const json = await res.json();
+  return { ok: res.ok, data: json };
+}
+
 export async function apiDeleteChat(chatId: string) {
   const res = await apiFetch(`/chat/${chatId}/delete/`, {
     method: "DELETE",
@@ -386,17 +403,21 @@ function getDirectHttpApiUrl(): string | null {
   return null;
 }
 
-export function getWsConsultationUrl(consultationId: string): string {
+export function getWsConsultationUrl(
+  consultationId: string,
+  role?: "user" | "nutritionist"
+): string {
+  const query = role ? `?role=${role}` : "";
   if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/consultation/${consultationId}/`;
+    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/consultation/${consultationId}/${query}`;
   }
   if (typeof window !== "undefined") {
     const isHttps = window.location.protocol === "https:";
     const host = window.location.hostname || "127.0.0.1";
     const proto = isHttps ? "wss:" : "ws:";
-    return `${proto}//${host}:8000/ws/consultation/${consultationId}/`;
+    return `${proto}//${host}:8000/ws/consultation/${consultationId}/${query}`;
   }
-  return `ws://127.0.0.1:8000/ws/consultation/${consultationId}/`;
+  return `ws://127.0.0.1:8000/ws/consultation/${consultationId}/${query}`;
 }
 
 export function isDetectWsSupported(): boolean {
