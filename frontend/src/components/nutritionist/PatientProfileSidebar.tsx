@@ -78,10 +78,10 @@ export function PatientProfileSidebar({
       </div>
 
       {/* Catatan Intervensi Gizi */}
-      <div className="mt-4 pt-4 border-t border-surface-container flex flex-col gap-2">
+      <div className="mt-2 pt-3 border-t border-surface-container flex flex-col gap-2">
         <label className="font-mono text-[11px] font-bold uppercase tracking-wider text-outline">Catatan Klinis Ahli Gizi</label>
         <textarea
-          rows={4}
+          rows={3}
           value={catatan}
           onChange={(e) => onCatatanChange(e.target.value)}
           placeholder="Instruksi pola makan khusus pasien (akan tampil di sisi pasien)..."

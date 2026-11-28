@@ -176,7 +176,11 @@ export function ConsultationListView({
             onClick={handleRefresh}
             disabled={loading}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-surface-high bg-surface-lowest px-3.5 py-2 font-mono text-xs font-medium text-on-surface-variant transition-colors hover:border-outline-variant hover:text-on-surface disabled:opacity-50">
-            <span className={`material-symbols-outlined text-[17px] ${loading ? "animate-spin" : ""}`}>refresh</span>
+            <svg className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="23 4 23 10 17 10" />
+              <polyline points="1 20 1 14 7 14" />
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+            </svg>
             Sinkronkan
           </button>
         </div>
@@ -201,7 +205,10 @@ export function ConsultationListView({
       {/* ── Consultation Table / List ── */}
       {displayed.length === 0 ? (
         <div className="rounded-xl border border-dashed border-surface-high bg-surface-lowest p-12 text-center">
-          <span className="material-symbols-outlined mb-2.5 block text-[40px] text-outline-variant">inbox</span>
+          <svg className="mx-auto mb-2.5 h-10 w-10 text-outline-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+            <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+          </svg>
           <div className="font-headline text-[15px] font-bold text-on-surface">Tidak ada antrean konsultasi</div>
           <p className="mt-1 text-xs text-on-surface-variant">
             {filter === "semua"
@@ -250,7 +257,10 @@ export function ConsultationListView({
                         </span>
                         {item.nutritionist_notes?.trim() && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-surface-low px-2 py-0.5 font-mono text-[10px] font-medium text-on-surface-variant border border-surface-high">
-                            <span className="material-symbols-outlined text-[13px] text-primary">description</span>
+                            <svg className="w-3 h-3 text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                              <polyline points="14 2 14 8 20 8" />
+                            </svg>
                             Ada Catatan Klinis
                           </span>
                         )}
@@ -318,9 +328,14 @@ export function ConsultationListView({
                       disabled={isBusy}
                       title="Hapus Konsultasi"
                       className="flex cursor-pointer items-center justify-center rounded-md p-1.5 text-outline transition-colors hover:bg-error-container hover:text-error disabled:opacity-50">
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                      </svg>
                     </button>
-                    <span className="material-symbols-outlined text-[18px] text-outline">chevron_right</span>
+                    <svg className="w-4 h-4 text-outline shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
                   </div>
                 </div>
               );

@@ -1,7 +1,14 @@
-import { useState, useEffect } from "react";
-import { Consultation, ConsultationChat, canEditMessage, formatTime, getEffectiveConsultationStatus } from "@/lib/coach-utils";
+import { useState, useEffect, useMemo } from "react";
+import {
+  Consultation,
+  ConsultationChat,
+  canEditMessage,
+  formatTime,
+  getEffectiveConsultationStatus,
+  groupMessagesByDate,
+} from "@/lib/coach-utils";
 import { MessageStatusIcon } from "@/components/chat/MessageStatusIcon";
-import { ChatBubbleActions, ChatInlineEditor } from "@/components/chat/MessageBubbleControls";
+import { ChatBubbleMenu, ChatInlineEditor } from "@/components/chat/MessageBubbleControls";
 
 interface ConsultationChatViewProps {
   activeConsultationId: string | null;
@@ -25,6 +32,11 @@ export function ConsultationChatView({
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
+
+  const dateGroups = useMemo(
+    () => groupMessagesByDate(consultationChats, nowMs),
+    [consultationChats, nowMs]
+  );
 
   if (!activeConsultationId) {
     return (
@@ -104,45 +116,68 @@ export function ConsultationChatView({
         </div>
       )}
 
-      {consultationChats.map((msg, i) => {
-        const isOutgoing = msg.sender === "user";
-        const isReady = msg.status !== "pending" && msg.status !== "failed";
-        const canModify = isOutgoing && !isClosed && isReady;
-        const canEdit = canModify && canEditMessage(msg.sent_at, nowMs);
-        const isEditing = editingId === msg.id;
-
-        return (
-          <div key={msg.id || i} className={`flex w-full ${isOutgoing ? "justify-end" : "justify-start"}`}>
-            <div className={`group max-w-[75%] sm:max-w-[72%] py-3.5 px-4.5 rounded-lg text-sm leading-relaxed ${isOutgoing ? "bg-primary text-on-primary rounded-br-sm" : "bg-surface-lowest text-on-surface rounded-bl-sm border border-surface-high border-l-3 border-l-macro-fat"}`}>
-              {msg.sender === "nutritionist" && <div className="font-mono text-[10px] font-semibold tracking-wider text-macro-fat mb-1.5">AHLI GIZI KLINIS</div>}
-              {isEditing ? (
-                <ChatInlineEditor
-                  initialText={msg.message}
-                  onSave={(newText) => onEditChat(msg.id, newText)}
-                  onCancel={() => setEditingId(null)}
-                />
-              ) : (
-                <p className="m-0 whitespace-pre-wrap">{msg.message}</p>
-              )}
-              <div className="mt-2 flex items-center justify-end gap-1.5">
-                {canModify && !isEditing && (
-                  <ChatBubbleActions
-                    canEdit={canEdit}
-                    canDelete={canModify}
-                    onStartEdit={() => setEditingId(msg.id)}
-                    onDelete={() => onDeleteChat(msg.id)}
-                  />
-                )}
-                {msg.edited_at && (
-                  <span className="font-mono text-[10px] opacity-60 italic">Diedit</span>
-                )}
-                <span className="font-mono text-[10px] opacity-65">{formatTime(msg.sent_at)}</span>
-                {isOutgoing && <MessageStatusIcon status={msg.status || "sent"} />}
-              </div>
-            </div>
+      {dateGroups.map((group) => (
+        <div key={group.key} className="flex flex-col gap-3">
+          <div className="my-1 flex justify-center">
+            <span className="rounded-full border border-surface-high bg-surface-lowest px-3.5 py-1 font-mono text-[11px] font-medium text-on-surface-variant shadow-2xs">
+              {group.label}
+            </span>
           </div>
-        );
-      })}
+
+          {group.items.map((msg, i) => {
+            const isOutgoing = msg.sender === "user";
+            const isReady = msg.status !== "pending" && msg.status !== "failed";
+            const canModify = isOutgoing && !isClosed && isReady;
+            const canEdit = canModify && canEditMessage(msg.sent_at, nowMs);
+            const isEditing = editingId === msg.id;
+
+            return (
+              <div key={msg.id || i} className={`flex w-full ${isOutgoing ? "justify-end" : "justify-start"}`}>
+                <div
+                  className={`group relative max-w-[75%] sm:max-w-[72%] py-3.5 px-4.5 rounded-lg text-sm leading-relaxed ${
+                    isOutgoing
+                      ? "bg-primary text-on-primary rounded-br-sm"
+                      : "bg-surface-lowest text-on-surface rounded-bl-sm border border-surface-high border-l-3 border-l-macro-fat"
+                  }`}
+                >
+                  {canModify && !isEditing && (
+                    <ChatBubbleMenu
+                      canEdit={canEdit}
+                      canDelete={canModify}
+                      onStartEdit={() => setEditingId(msg.id)}
+                      onDelete={() => onDeleteChat(msg.id)}
+                    />
+                  )}
+
+                  {msg.sender === "nutritionist" && (
+                    <div className="font-mono text-[10px] font-semibold tracking-wider text-macro-fat mb-1.5">
+                      AHLI GIZI KLINIS
+                    </div>
+                  )}
+
+                  {isEditing ? (
+                    <ChatInlineEditor
+                      initialText={msg.message}
+                      onSave={(newText) => onEditChat(msg.id, newText)}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  ) : (
+                    <p className={`m-0 whitespace-pre-wrap ${canModify ? "pr-6" : ""}`}>{msg.message}</p>
+                  )}
+
+                  <div className="mt-2 flex items-center justify-end gap-1.5">
+                    {msg.edited_at && (
+                      <span className="font-mono text-[10px] opacity-60 italic">Diedit</span>
+                    )}
+                    <span className="font-mono text-[10px] opacity-65">{formatTime(msg.sent_at)}</span>
+                    {isOutgoing && <MessageStatusIcon status={msg.status || "sent"} />}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ))}
     </>
   );
 }

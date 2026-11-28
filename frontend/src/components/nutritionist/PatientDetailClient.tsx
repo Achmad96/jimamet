@@ -533,9 +533,9 @@ export function PatientDetailClient({
   }, [profile?.weight, profile?.height]);
 
   return (
-    <div className="flex h-[calc(100vh-64px)] overflow-hidden">
+    <div className="flex h-[calc(100vh-48px)] min-h-130 overflow-hidden rounded-xl border border-surface-high bg-surface-lowest max-[1100px]:h-auto max-[1100px]:flex-col">
       {/* ── Left Sidebar: Patient Profile & History ── */}
-      <aside className="flex w-96 flex-col border-r border-surface-high bg-surface-lowest">
+      <aside className="flex w-84 xl:w-96 shrink-0 flex-col border-r border-surface-high bg-surface-lowest max-[1100px]:w-full max-[1100px]:border-r-0 max-[1100px]:border-b">
         <PatientDetailHeader
           consultationStatus={consultationStatus}
           onTangani={handleTangani}
@@ -583,7 +583,6 @@ export function PatientDetailClient({
         chatSending={chatSending}
         consultationStatus={consultationStatus}
         chatEndRef={chatEndRef}
-        formatDateShort={formatDateShort}
         onChatInputChange={setChatInput}
         onEditMsg={handleEditMsg}
         onDeleteMsg={handleDeleteMsg}

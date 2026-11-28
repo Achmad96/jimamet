@@ -24,8 +24,11 @@ export function PatientDetailHeader({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-high p-4">
-      <Link href="/ahli-gizi/pasien" className="flex items-center gap-1.5 text-xs font-semibold text-on-surface-variant hover:text-on-surface">
-        <span className="material-symbols-outlined text-[18px]">arrow_back</span>
+      <Link href="/ahli-gizi/pasien" className="flex items-center gap-1.5 text-xs font-semibold text-on-surface-variant hover:text-on-surface no-underline">
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="19" y1="12" x2="5" y2="12" />
+          <polyline points="12 19 5 12 12 5" />
+        </svg>
         Daftar Pasien
       </Link>
       <div className="flex items-center gap-1.5">

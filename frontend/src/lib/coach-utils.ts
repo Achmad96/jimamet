@@ -93,6 +93,73 @@ export function formatTime(iso: string): string {
   }
 }
 
+const INDONESIAN_WEEKDAYS = [
+  "Minggu",
+  "Senin",
+  "Selasa",
+  "Rabu",
+  "Kamis",
+  "Jumat",
+  "Sabtu",
+];
+
+export function formatChatDateLabel(iso: string, nowMs: number = Date.now()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+
+  const now = new Date(nowMs);
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msgDayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((todayStart - msgDayStart) / 86_400_000);
+
+  if (diffDays === 0) return "Hari Ini";
+  if (diffDays === 1) return "Kemarin";
+  if (diffDays >= 2 && diffDays <= 6) {
+    return INDONESIAN_WEEKDAYS[d.getDay()];
+  }
+  return d.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+export interface MessageDateGroup<T> {
+  key: string;
+  label: string;
+  items: T[];
+}
+
+export function groupMessagesByDate<T extends { sent_at: string }>(
+  messages: T[],
+  nowMs: number = Date.now()
+): MessageDateGroup<T>[] {
+  const groups: MessageDateGroup<T>[] = [];
+  const byKey = new Map<string, MessageDateGroup<T>>();
+
+  for (const msg of messages) {
+    const d = new Date(msg.sent_at);
+    const isValid = !Number.isNaN(d.getTime());
+    const key = isValid
+      ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+      : "unknown";
+
+    let group = byKey.get(key);
+    if (!group) {
+      group = {
+        key,
+        label: isValid ? formatChatDateLabel(msg.sent_at, nowMs) : "Lainnya",
+        items: [],
+      };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    group.items.push(msg);
+  }
+
+  return groups;
+}
+
 export function formatRelativeTime(iso: string): string {
   try {
     const d = new Date(iso);
