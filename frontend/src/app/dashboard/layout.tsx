@@ -73,26 +73,63 @@ export default function DashboardLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userInitial, setUserInitial] = useState("U");
   const [ready, setReady] = useState(false);
+  const [authError, setAuthError] = useState(false);
+
+  const checkSession = () => {
+    setAuthError(false);
+    apiGetMe()
+      .then(({ ok, data }) => {
+        if (!ok) {
+          router.replace("/login");
+          return;
+        }
+        if (data?.role === "nutritionist") {
+          router.replace("/ahli-gizi");
+          return;
+        }
+        if (data?.full_name) {
+          setUserInitial(data.full_name.charAt(0).toUpperCase());
+        } else if (data?.username) {
+          setUserInitial(data.username.charAt(0).toUpperCase());
+        }
+        setReady(true);
+      })
+      .catch(() => {
+        setAuthError(true);
+      });
+  };
 
   useEffect(() => {
-    apiGetMe().then(({ ok, data }) => {
-      if (!ok) {
-        router.replace("/login");
-        return;
-      }
-      if (data?.full_name) {
-        setUserInitial(data.full_name.charAt(0).toUpperCase());
-      } else if (data?.username) {
-        setUserInitial(data.username.charAt(0).toUpperCase());
-      }
-      setReady(true);
-    });
+    checkSession();
   }, [router]);
+
+  useEffect(() => {
+    const onProfileUpdated = (e: Event) => {
+      const name = (e as CustomEvent<{ fullName?: string }>).detail?.fullName?.trim();
+      if (name) setUserInitial(name.charAt(0).toUpperCase());
+    };
+    window.addEventListener("profile:updated", onProfileUpdated);
+    return () => window.removeEventListener("profile:updated", onProfileUpdated);
+  }, []);
 
   const handleLogout = async () => {
     await apiLogout();
     router.replace("/login");
   };
+
+  if (authError) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, padding: 24, textAlign: "center" }}>
+        <p style={{ color: "var(--on-surface)", fontWeight: 600 }}>Gagal terhubung ke server.</p>
+        <button
+          onClick={checkSession}
+          style={{ padding: "8px 16px", borderRadius: 8, background: "var(--primary-container)", color: "#fff", border: "none", cursor: "pointer", fontWeight: 600 }}
+        >
+          Coba Lagi
+        </button>
+      </div>
+    );
+  }
 
   if (!ready) return <SkeletonLayout />;
 
@@ -134,13 +171,13 @@ export default function DashboardLayout({
           </nav>
 
           <div className={styles.topNavRight}>
-            <button className={styles.logoutBtn} onClick={handleLogout} title="Logout" style={{ background: "none", border: "none", color: "var(--error)", cursor: "pointer", display: "flex", alignItems: "center", gap: "4px", fontSize: "13px", fontWeight: "600", padding: "6px 10px", borderRadius: "8px", marginLeft: "8px" }}>
+            <button onClick={handleLogout} title="Logout" style={{ background: "none", border: "none", color: "var(--error)", cursor: "pointer", display: "flex", alignItems: "center", gap: "4px", fontSize: "13px", fontWeight: "600", padding: "6px 10px", borderRadius: "8px", marginLeft: "8px" }}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
               Logout
             </button>
-            <div className={styles.avatar} onClick={() => router.push('/dashboard/profile')} title="Profil" style={{ cursor: "pointer", marginLeft: "12px" }}>
+            <Link href="/dashboard/profile" className={styles.avatar} aria-label="Kelola Profil" title="Profil" style={{ cursor: "pointer", marginLeft: "12px", textDecoration: "none" }}>
               <span>{userInitial}</span>
-            </div>
+            </Link>
           </div>
         </div>
       </header>

@@ -198,6 +198,11 @@
   50% { top: 90%; }
 }
 
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
 .scanText {
   background: rgba(46, 125, 50, 0.9);
   color: white;
@@ -676,48 +681,6 @@
 
 
 /* ═══════════════════════════════════════════════════
-   MODE TABS BAR (Foto / Kamera Real-Time / Video)
-   ═══════════════════════════════════════════════════ */
-
-.modeTabs {
-  display: flex;
-  gap: 8px;
-  background: var(--surface-container);
-  padding: 6px;
-  border-radius: var(--radius-lg);
-  margin-bottom: 20px;
-}
-
-.modeTab {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-family: var(--font-body);
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.25s ease;
-}
-
-.modeTab:hover {
-  color: var(--on-surface);
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.modeTabActive {
-  background: var(--surface-container-lowest);
-  color: var(--primary-container);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-}
-
-/* ═══════════════════════════════════════════════════
    STREAM & REAL-TIME CAMERA (FULL-SCREEN MOBILE & SLEEK DESKTOP)
    ═══════════════════════════════════════════════════ */
 
@@ -1151,8 +1114,8 @@
     right: 0 !important;
     bottom: 0 !important;
     width: 100vw !important;
-    height: 100dvh !important;
     height: 100vh !important;
+    height: 100dvh !important;
     z-index: 999999 !important;
     border-radius: 0 !important;
     margin: 0 !important;

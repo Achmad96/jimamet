@@ -81,12 +81,3 @@ def set(key: str, value, ttl: int):
 def delete(key: str):
     """Delete a single cache key."""
     cache.delete(key)
-
-
-def invalidate_user(user_id):
-    """Invalidate all cached data for a user (profile, dashboard, food, sessions)."""
-    cache.delete(key_profile(user_id))
-    cache.delete(key_food_records(user_id))
-    cache.delete(key_coach_sessions(user_id))
-    # Dashboard keys include date, so we can't easily clear all of them.
-    # But TTL is only 60s, so they expire quickly.

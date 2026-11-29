@@ -41,7 +41,9 @@ class CoachChatService:
         if len(message) > MAX_CHAT_LENGTH:
             raise ValueError(f"Pesan terlalu panjang (maks {MAX_CHAT_LENGTH} karakter).")
 
-        cls._assert_consultation_access(consultation_id, user)
+        k = cls._assert_consultation_access(consultation_id, user)
+        if k.get("status") in ("completed", "cancelled"):
+            raise ValueError("Konsultasi ini sudah selesai atau dibatalkan.")
         sender = "nutritionist" if getattr(user, "role", "") == "nutritionist" else "user"
 
         result = ConsultationMessageModel.create(

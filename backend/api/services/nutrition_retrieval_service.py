@@ -107,7 +107,6 @@ class NutritionRetrievalService:
     _exact_index: Dict[str, int] = {}
     _word_index: Optional[_SparseTfidfIndex] = None
     _char_index: Optional[_SparseTfidfIndex] = None
-    _active_csv_path: Optional[str] = None
 
     @classmethod
     def _find_csv_path(cls) -> Optional[str]:
@@ -117,16 +116,15 @@ class NutritionRetrievalService:
         return None
 
     @classmethod
-    def _clean_text(cls, text: str, remove_descriptors: bool = True) -> str:
+    def _clean_text(cls, text: str) -> str:
         if not text:
             return ""
         text = text.lower().replace("_", " ").replace("-", " ")
         text = re.sub(r"[^\w\s]", " ", text)
         tokens = text.split()
-        if remove_descriptors:
-            filtered = [t for t in tokens if t not in cls._STOP_DESCRIPTORS]
-            if filtered:
-                tokens = filtered
+        filtered = [t for t in tokens if t not in cls._STOP_DESCRIPTORS]
+        if filtered:
+            tokens = filtered
         return " ".join(tokens).strip()
 
     @classmethod
@@ -169,7 +167,6 @@ class NutritionRetrievalService:
                             "fat_100g": cls._parse_val(row.get("total_fat")),
                             "carbs_100g": cls._parse_val(row.get("total_carbohydrates")),
                             "protein_100g": cls._parse_val(row.get("protein")),
-                            "raw_row": row,
                         })
                         cleaned_corpus.append(cleaned)
                         exact_index.setdefault(cleaned, idx)
@@ -188,7 +185,6 @@ class NutritionRetrievalService:
                 cls._exact_index = exact_index
                 cls._word_index = word_index
                 cls._char_index = char_index
-                cls._active_csv_path = path
                 cls._is_initialized = True
 
                 logger.info("[NutritionRetrieval] Indexed %d food records from '%s' (pure-Python TF-IDF).", len(records), path)
@@ -198,13 +194,7 @@ class NutritionRetrievalService:
                 return False
 
     @classmethod
-    def retrieve(
-        cls,
-        food_query: str,
-        threshold: float = 0.40,
-        word_weight: float = 0.55,
-        char_weight: float = 0.45,
-    ) -> Optional[Dict[str, Any]]:
+    def retrieve(cls, food_query: str, threshold: float = 0.40) -> Optional[Dict[str, Any]]:
         if not cls._is_initialized and not cls.initialize():
             return None
 
@@ -232,7 +222,7 @@ class NutritionRetrievalService:
             best_idx = 0
             best_score = -1.0
             for idx, corpus_text in enumerate(cls._cleaned_corpus):
-                score = (word_weight * sim_word[idx]) + (char_weight * sim_char[idx])
+                score = (0.55 * sim_word[idx]) + (0.45 * sim_char[idx])
                 if corpus_text.startswith(clean_query):
                     score += 0.15
                 elif corpus_text.startswith(query_first_token):
@@ -254,38 +244,3 @@ class NutritionRetrievalService:
         except Exception as e:
             logger.error("[NutritionRetrieval] Retrieval error for '%s': %s", food_query, e)
             return None
-
-    @classmethod
-    def retrieve_top_k(
-        cls,
-        food_query: str,
-        k: int = 3,
-        threshold: float = 0.20,
-    ) -> List[Dict[str, Any]]:
-        if not cls._is_initialized and not cls.initialize():
-            return []
-
-        clean_query = cls._clean_text(food_query)
-        if not clean_query:
-            return []
-
-        try:
-            sim_word = cls._word_index.cosine_scores(clean_query)
-            sim_char = cls._char_index.cosine_scores(clean_query)
-            scored = [
-                ((0.55 * sim_word[i]) + (0.45 * sim_char[i]), i)
-                for i in range(len(cls._records))
-            ]
-            scored.sort(key=lambda item: item[0], reverse=True)
-            results = []
-            for score, idx in scored[:k]:
-                if score >= threshold:
-                    results.append({
-                        **cls._records[idx],
-                        "similarity_score": round(score, 4),
-                        "query": food_query,
-                    })
-            return results
-        except Exception as e:
-            logger.error("[NutritionRetrieval] top-k retrieval error: %s", e)
-            return []

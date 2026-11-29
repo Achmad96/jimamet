@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -14,22 +14,124 @@ import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Feather } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
 import { apiDetectFrame, apiCreateFoodRecord } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 
-interface DetectionItem {
-  food_name: string;
-  calories: number;
+interface RawDetection {
+  food_name?: string;
+  name?: string;
+  raw_label?: string;
+  confidence?: number;
+  portion_grams?: number;
+  portion?: number;
+  calories?: number;
   protein?: number;
   carbs?: number;
   fat?: number;
   fiber?: number;
   sugar?: number;
-  portion?: number;
-  confidence?: number;
-  tags?: string[];
   recommendation?: string;
+  nutrition?: {
+    calories?: number;
+    protein?: number;
+    carbs?: number;
+    fat?: number;
+    fiber?: number;
+    sugar?: number;
+    serving_size?: number;
+    source?: string;
+  };
+}
+
+interface DetectionItem {
+  food_name: string;
+  basePortionGrams: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+  sugar: number;
+  confidence: number;
+  nutritionUnavailable: boolean;
+  tags: string[];
+  recommendation: string;
+}
+
+const MIN_PORTION_GRAMS = 10;
+const MAX_PORTION_GRAMS = 2000;
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function normalizeDetection(raw: RawDetection): DetectionItem {
+  const nutrition = raw.nutrition || {};
+  const foodName =
+    raw.food_name ||
+    raw.name ||
+    formatFoodLabel(raw.raw_label || 'Makanan Terdeteksi');
+
+  const rawGrams = Number(nutrition.serving_size ?? raw.portion_grams ?? raw.portion ?? 100);
+  const basePortionGrams =
+    Number.isFinite(rawGrams) && rawGrams > 0
+      ? Math.min(MAX_PORTION_GRAMS, Math.max(MIN_PORTION_GRAMS, Math.round(rawGrams)))
+      : 100;
+
+  const isUnavailable =
+    nutrition.source === 'unavailable' ||
+    nutrition.source === 'unmatched' ||
+    (nutrition.calories == null && raw.calories == null);
+
+  const safeNum = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+
+  const cal = isUnavailable ? 0 : Math.round(safeNum(nutrition.calories ?? raw.calories));
+  const prot = isUnavailable ? 0 : round1(safeNum(nutrition.protein ?? raw.protein));
+  const carb = isUnavailable ? 0 : round1(safeNum(nutrition.carbs ?? raw.carbs));
+  const fatVal = isUnavailable ? 0 : round1(safeNum(nutrition.fat ?? raw.fat));
+  const fib = isUnavailable ? 0 : round1(safeNum(nutrition.fiber ?? raw.fiber));
+  const sug = isUnavailable ? 0 : round1(safeNum(nutrition.sugar ?? raw.sugar));
+
+  const confVal =
+    typeof raw.confidence === 'number'
+      ? raw.confidence > 1
+        ? Math.round(raw.confidence)
+        : Math.round(raw.confidence * 100)
+      : 0;
+
+  const tags: string[] = [];
+  if (isUnavailable) {
+    tags.push('Data Tidak Tersedia');
+  } else {
+    if (nutrition.source === 'csv') tags.push('Dataset Gizi');
+    else tags.push('Estimasi AI');
+    if (prot > 10) tags.push('Tinggi Protein');
+    if (fatVal < 5) tags.push('Rendah Lemak');
+    if (fib > 3) tags.push('Kaya Serat');
+  }
+
+  const recommendation = isUnavailable
+    ? 'Data gizi untuk hidangan ini belum tersedia. Coba ambil foto ulang dengan pencahayaan lebih jelas.'
+    : raw.recommendation ||
+      `Porsi standar ${basePortionGrams}g terdeteksi sekitar ${cal} kkal. Sesuaikan gram porsi di bawah bila berbeda.`;
+
+  return {
+    food_name: foodName,
+    basePortionGrams,
+    calories: cal,
+    protein: prot,
+    carbs: carb,
+    fat: fatVal,
+    fiber: fib,
+    sugar: sug,
+    confidence: confVal,
+    nutritionUnavailable: isUnavailable,
+    tags,
+    recommendation,
+  };
 }
 
 export default function ScanScreen() {
@@ -39,6 +141,7 @@ export default function ScanScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
   const imageBase64Ref = useRef<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -54,30 +157,36 @@ export default function ScanScreen() {
       };
     }, [])
   );
+
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [detection, setDetection] = useState<DetectionItem | null>(null);
+  const [detections, setDetections] = useState<DetectionItem[]>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [portionGrams, setPortionGrams] = useState(100);
 
-  // Compress image to JPEG and generate base64 payload
+  const detection = detections[activeIndex] ?? null;
+
   const compressImage = async (uri: string) => {
-    const manipResult = await ImageManipulator.manipulateAsync(
+    return ImageManipulator.manipulateAsync(
       uri,
       [{ resize: { width: 1080 } }],
       { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true }
     );
-    return manipResult;
   };
 
   const processImageUpload = async (uri: string) => {
+    const reqId = ++requestIdRef.current;
     try {
       setAnalyzing(true);
-      setDetection(null);
+      setDetections([]);
+      setActiveIndex(0);
       setSaved(false);
 
       const manipResult = await compressImage(uri);
+      if (requestIdRef.current !== reqId) return;
+
       setImageUri(manipResult.uri);
       imageBase64Ref.current = manipResult.base64 || null;
 
@@ -86,15 +195,16 @@ export default function ScanScreen() {
         return;
       }
 
-      // Send via JSON base64 frame endpoint (robust across iOS/Android, avoids RN 0.88 FormDataPart bug)
+      // Use full mode (fast: false) so AI portion & non-CSV nutrition estimation run on static captures
       const { ok, data } = await apiDetectFrame({
         frame: manipResult.base64,
-        fast: true,
+        fast: false,
         conf: 0.30,
       });
+      if (requestIdRef.current !== reqId) return;
 
       if (ok && data) {
-        const items = Array.isArray(data.detections)
+        const items: RawDetection[] = Array.isArray(data.detections)
           ? data.detections
           : Array.isArray(data.data)
           ? data.data
@@ -102,82 +212,72 @@ export default function ScanScreen() {
 
         if (items.length === 0) {
           Alert.alert(
-            'Tidak Ada Makanan Terdeteksi',
-            'AI tidak menemukan makanan pada foto ini. Pastikan hidangan tampak jelas dan pencahayaan cukup.'
+            data.person_detected ? 'Bukan Makanan' : 'Tidak Ada Makanan Terdeteksi',
+            data.person_detected
+              ? 'Terdeteksi wajah atau tubuh manusia. Arahkan kamera ke hidangan makanan.'
+              : 'AI tidak menemukan makanan pada foto ini. Pastikan hidangan tampak jelas dan pencahayaan cukup.'
           );
           return;
         }
 
-        const top = items[0];
-        const nutrition = top.nutrition || {};
-        const foodName = top.food_name || top.name || formatFoodLabel(top.raw_label || 'Makanan Terdeteksi');
-        const grams = Math.round(nutrition.serving_size || top.portion_grams || top.portion || 100);
-        setPortionGrams(grams);
-
-        const cal = Math.round(nutrition.calories ?? top.calories ?? 165);
-        const prot = Math.round(nutrition.protein ?? top.protein ?? 8);
-        const carb = Math.round(nutrition.carbs ?? top.carbs ?? 15);
-        const fatVal = Math.round(nutrition.fat ?? top.fat ?? 5);
-        const fib = Math.round(nutrition.fiber ?? top.fiber ?? 2);
-        const confVal = typeof top.confidence === 'number'
-          ? (top.confidence > 1 ? Math.round(top.confidence) : Math.round(top.confidence * 100))
-          : 90;
-
-        const tags: string[] = [];
-        if (prot > 10) tags.push('Tinggi Protein');
-        if (fatVal < 5) tags.push('Rendah Lemak');
-        if (fib > 3) tags.push('Kaya Serat');
-        if (tags.length === 0) tags.push('Nutrisi Seimbang');
-
-        setDetection({
-          food_name: foodName,
-          calories: cal,
-          protein: prot,
-          carbs: carb,
-          fat: fatVal,
-          fiber: fib,
-          confidence: confVal,
-          tags,
-          recommendation:
-            top.recommendation ||
-            `Porsi ${grams}g ini terdeteksi dengan estimasi ${cal} kkal. Anda dapat menyesuaikan porsi di bawah jika diperlukan.`,
-        });
+        const sorted = [...items].sort(
+          (a, b) => (Number(b.confidence) || 0) - (Number(a.confidence) || 0)
+        );
+        const normalized = sorted.map(normalizeDetection);
+        setDetections(normalized);
+        setActiveIndex(0);
+        setPortionGrams(normalized[0].basePortionGrams);
       } else {
-        Alert.alert('Gagal Mendeteksi', data?.message || data?.error || 'Tidak ada makanan terdeteksi pada gambar ini.');
+        Alert.alert(
+          'Gagal Mendeteksi',
+          data?.message || data?.error || 'Tidak ada makanan terdeteksi pada gambar ini.'
+        );
       }
     } catch {
-      Alert.alert('Error', 'Gagal memproses gambar ke server.');
+      if (requestIdRef.current === reqId) {
+        Alert.alert('Error', 'Gagal memproses gambar ke server.');
+      }
     } finally {
-      setAnalyzing(false);
+      if (requestIdRef.current === reqId) {
+        setAnalyzing(false);
+      }
     }
   };
 
   const pickImage = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      quality: 0.9,
-    });
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        quality: 0.9,
+      });
 
-    if (!result.canceled && result.assets[0]?.uri) {
-      await processImageUpload(result.assets[0].uri);
+      if (!result.canceled && result.assets[0]?.uri) {
+        await processImageUpload(result.assets[0].uri);
+      }
+    } catch {
+      Alert.alert('Error', 'Gagal membuka galeri perangkat.');
     }
   };
 
   const takePhoto = async () => {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Izin Dibutuhkan', 'Aplikasi memerlukan izin kamera untuk mengambil foto makanan.');
-      return;
-    }
+    try {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Izin Dibutuhkan', 'Aplikasi memerlukan izin kamera untuk mengambil foto makanan.');
+        return;
+      }
 
-    const result = await ImagePicker.launchCameraAsync({
-      allowsEditing: true,
-      quality: 0.9,
-    });
+      const result = await ImagePicker.launchCameraAsync({
+        allowsEditing: true,
+        quality: 0.9,
+      });
 
-    if (!result.canceled && result.assets[0]?.uri) {
-      await processImageUpload(result.assets[0].uri);
+      if (!result.canceled && result.assets[0]?.uri) {
+        await processImageUpload(result.assets[0].uri);
+      }
+    } catch {
+      Alert.alert('Error', 'Gagal membuka kamera perangkat.');
     }
   };
 
@@ -200,22 +300,40 @@ export default function ScanScreen() {
   };
 
   const adjustPortion = (delta: number) => {
-    setPortionGrams((prev) => Math.max(10, prev + delta));
+    setPortionGrams((prev) =>
+      Math.min(MAX_PORTION_GRAMS, Math.max(MIN_PORTION_GRAMS, prev + delta))
+    );
   };
 
+  const selectDetection = (idx: number) => {
+    const target = detections[idx];
+    if (!target) return;
+    setActiveIndex(idx);
+    setPortionGrams(target.basePortionGrams);
+    setSaved(false);
+  };
+
+  const ratio = detection ? portionGrams / Math.max(1, detection.basePortionGrams) : 1;
+  const currentCals = detection ? Math.round(detection.calories * ratio) : 0;
+  const currentProt = detection ? round1(detection.protein * ratio) : 0;
+  const currentCarbs = detection ? round1(detection.carbs * ratio) : 0;
+  const currentFat = detection ? round1(detection.fat * ratio) : 0;
+  const currentFiber = detection ? round1(detection.fiber * ratio) : 0;
+  const currentSugar = detection ? round1(detection.sugar * ratio) : 0;
+
   const handleSaveToJournal = async () => {
-    if (!detection) return;
+    if (!detection || saving || saved || detection.nutritionUnavailable) return;
     setSaving(true);
 
     try {
-      const ratio = portionGrams / 100;
-      const { ok } = await apiCreateFoodRecord({
-        food_name: detection.food_name,
-        calories: Math.round(detection.calories * ratio),
-        protein: Math.round((detection.protein || 0) * ratio),
-        carbs: Math.round((detection.carbs || 0) * ratio),
-        fat: Math.round((detection.fat || 0) * ratio),
-        fiber: Math.round((detection.fiber || 0) * ratio),
+      const { ok, data } = await apiCreateFoodRecord({
+        food_name: formatFoodLabel(detection.food_name),
+        calories: currentCals,
+        protein: currentProt,
+        carbs: currentCarbs,
+        fat: currentFat,
+        fiber: currentFiber,
+        sugar: currentSugar,
         consumed_at: new Date().toISOString(),
         image_url: imageBase64Ref.current
           ? `data:image/jpeg;base64,${imageBase64Ref.current}`
@@ -232,7 +350,7 @@ export default function ScanScreen() {
           { text: 'OK' },
         ]);
       } else {
-        Alert.alert('Error', 'Gagal menyimpan makanan ke jurnal.');
+        Alert.alert('Error', data?.error || 'Gagal menyimpan makanan ke jurnal.');
       }
     } catch {
       Alert.alert('Error', 'Terjadi kesalahan jaringan.');
@@ -242,28 +360,25 @@ export default function ScanScreen() {
   };
 
   const resetAll = () => {
+    requestIdRef.current += 1;
     imageBase64Ref.current = null;
     setImageUri(null);
-    setDetection(null);
+    setDetections([]);
+    setActiveIndex(0);
+    setPortionGrams(100);
+    setAnalyzing(false);
     setSaved(false);
   };
 
-  const ratio = portionGrams / 100;
-  const currentCals = detection ? Math.round(detection.calories * ratio) : 0;
-  const currentProt = detection ? Math.round((detection.protein || 0) * ratio) : 0;
-  const currentCarbs = detection ? Math.round((detection.carbs || 0) * ratio) : 0;
-  const currentFat = detection ? Math.round((detection.fat || 0) * ratio) : 0;
-  const currentFiber = detection ? Math.round((detection.fiber || 0) * ratio) : 0;
-
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      {/* ── Header 1:1 with Web ── */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Input Makanan</Text>
-        <Text style={styles.headerSubtitle}>Pindai atau unggah foto makanan untuk deteksi YOLOv8 & estimasi nutrisi instan.</Text>
+        <Text style={styles.headerSubtitle}>
+          Pindai atau unggah foto makanan untuk deteksi YOLOv8 dan estimasi nutrisi instan.
+        </Text>
       </View>
 
-      {/* ── Mode Switcher Tab (1:1 Web) ── */}
       <View style={styles.tabContainer}>
         <TouchableOpacity
           style={[styles.tabButton, activeTab === 'upload' && styles.tabButtonActive]}
@@ -272,9 +387,11 @@ export default function ScanScreen() {
             setCameraReady(false);
             setActiveTab('upload');
           }}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'upload' }}
           activeOpacity={0.8}
         >
-          <Feather name="image" size={16} color={activeTab === 'upload' ? '#0d631b' : '#707a6c'} />
+          <Feather name="image" size={16} color={activeTab === 'upload' ? '#0d631b' : '#525b50'} />
           <Text style={[styles.tabText, activeTab === 'upload' && styles.tabTextActive]}>Unggah Foto</Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -284,14 +401,15 @@ export default function ScanScreen() {
             setCameraReady(false);
             setActiveTab('realtime');
           }}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'realtime' }}
           activeOpacity={0.8}
         >
-          <Feather name="camera" size={16} color={activeTab === 'realtime' ? '#0d631b' : '#707a6c'} />
+          <Feather name="camera" size={16} color={activeTab === 'realtime' ? '#0d631b' : '#525b50'} />
           <Text style={[styles.tabText, activeTab === 'realtime' && styles.tabTextActive]}>Kamera Langsung</Text>
         </TouchableOpacity>
       </View>
 
-      {/* ── Tab 1: Upload / Snapshot ── */}
       {activeTab === 'upload' ? (
         <View>
           {imageUri ? (
@@ -327,7 +445,6 @@ export default function ScanScreen() {
             </View>
           )}
 
-          {/* Buttons if image selected */}
           {imageUri && !analyzing && (
             <View style={styles.buttonRow}>
               <TouchableOpacity style={styles.outlineBtn} onPress={takePhoto} activeOpacity={0.85}>
@@ -342,14 +459,15 @@ export default function ScanScreen() {
           )}
         </View>
       ) : (
-        /* ── Tab 2: Live Camera Viewfinder (CameraView must have no children in expo-camera v15+) ── */
         <View style={styles.cameraSection}>
           <View style={styles.cameraContainer}>
             {!permission?.granted ? (
               <View style={styles.permissionCard}>
-                <Feather name="camera-off" size={36} color="#707a6c" />
+                <Feather name="camera-off" size={36} color="#525b50" />
                 <Text style={styles.permissionTitle}>Izin Kamera Diperlukan</Text>
-                <Text style={styles.permissionSubtitle}>Izinkan akses kamera untuk memotret dan mendeteksi makanan.</Text>
+                <Text style={styles.permissionSubtitle}>
+                  Izinkan akses kamera untuk memotret dan mendeteksi makanan.
+                </Text>
                 <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission} activeOpacity={0.85}>
                   <Text style={styles.primaryBtnText}>Izinkan Kamera</Text>
                 </TouchableOpacity>
@@ -409,14 +527,36 @@ export default function ScanScreen() {
         </View>
       )}
 
-      {/* ── Result Card 1:1 with Web ── */}
       {detection && !analyzing && (
         <View style={styles.resultCard}>
-          {/* Result Header */}
+          {detections.length > 1 && (
+            <View style={styles.dishChipsRow}>
+              {detections.map((item, idx) => {
+                const isSelected = idx === activeIndex;
+                return (
+                  <TouchableOpacity
+                    key={`${item.food_name}-${idx}`}
+                    style={[styles.dishChip, isSelected && styles.dishChipActive]}
+                    onPress={() => selectDetection(idx)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.dishChipText, isSelected && styles.dishChipTextActive]}>
+                      {formatFoodLabel(item.food_name)} ({item.confidence}%)
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+
           <View style={styles.resultHeader}>
             <View style={styles.foodTitleContainer}>
               <Text style={styles.foodTitle}>{formatFoodLabel(detection.food_name)}</Text>
-              <Text style={styles.portionLabel}>{portionGrams} gram</Text>
+              <Text style={styles.portionLabel}>
+                {portionGrams} gram (standar {detection.basePortionGrams}g)
+              </Text>
             </View>
             <View style={styles.confidenceBadge}>
               <Feather name="check" size={13} color="#2e7d32" />
@@ -424,43 +564,73 @@ export default function ScanScreen() {
             </View>
           </View>
 
-          {/* Calorie Section & Tags */}
           <View style={styles.calorieSection}>
             <View style={styles.calorieBadge}>
               <Text style={styles.calorieVal}>{currentCals}</Text>
               <Text style={styles.calorieUnit}>kkal</Text>
             </View>
             <View style={styles.tagsContainer}>
-              {detection.tags?.map((tag, i) => (
-                <View key={i} style={styles.tagBadge}>
-                  <Text style={styles.tagText}>{tag}</Text>
+              {detection.tags.map((tag, i) => (
+                <View
+                  key={`${tag}-${i}`}
+                  style={[styles.tagBadge, detection.nutritionUnavailable && styles.tagBadgeWarn]}
+                >
+                  <Text
+                    style={[styles.tagText, detection.nutritionUnavailable && styles.tagTextWarn]}
+                  >
+                    {tag}
+                  </Text>
                 </View>
               ))}
             </View>
           </View>
 
-          {/* Portion Adjuster */}
-          <View style={styles.portionAdjusterCard}>
-            <Text style={styles.portionAdjusterTitle}>Penyesuaian Porsi Makanan</Text>
-            <View style={styles.portionControlRow}>
-              <TouchableOpacity style={styles.portionStepBtn} onPress={() => adjustPortion(-10)} activeOpacity={0.8}>
-                <Feather name="minus" size={16} color="#1a1c1c" />
-              </TouchableOpacity>
-              <Text style={styles.portionValueText}>{portionGrams} g</Text>
-              <TouchableOpacity style={styles.portionStepBtn} onPress={() => adjustPortion(10)} activeOpacity={0.8}>
-                <Feather name="plus" size={16} color="#1a1c1c" />
-              </TouchableOpacity>
+          {detection.nutritionUnavailable && (
+            <View style={styles.warningCard}>
+              <Feather name="alert-triangle" size={18} color="#c2410c" />
+              <View style={styles.warningContent}>
+                <Text style={styles.warningTitle}>Data Nutrisi Tidak Tersedia</Text>
+                <Text style={styles.warningText}>
+                  Estimasi gizi tidak dapat diambil saat ini. Ambil foto ulang untuk mencoba kembali.
+                </Text>
+              </View>
             </View>
-          </View>
+          )}
 
-          {/* Nutrients List (1:1 Web) */}
+          {!detection.nutritionUnavailable && (
+            <View style={styles.portionAdjusterCard}>
+              <Text style={styles.portionAdjusterTitle}>Penyesuaian Porsi Makanan</Text>
+              <View style={styles.portionControlRow}>
+                <TouchableOpacity
+                  style={styles.portionStepBtn}
+                  onPress={() => adjustPortion(-10)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Kurangi porsi 10 gram"
+                  activeOpacity={0.8}
+                >
+                  <Feather name="minus" size={18} color="#1a1c1c" />
+                </TouchableOpacity>
+                <Text style={styles.portionValueText}>{portionGrams} g</Text>
+                <TouchableOpacity
+                  style={styles.portionStepBtn}
+                  onPress={() => adjustPortion(10)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tambah porsi 10 gram"
+                  activeOpacity={0.8}
+                >
+                  <Feather name="plus" size={18} color="#1a1c1c" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           <View style={styles.nutrientsList}>
             <Text style={styles.nutrientsTitle}>Detail Nutrisi</Text>
 
             <View style={styles.nutrientRow}>
               <Text style={styles.nutrientName}>Protein</Text>
               <View style={styles.nutrientTrack}>
-                <View style={[styles.nutrientFill, { width: `${Math.min((currentProt / 40) * 100, 100)}%`, backgroundColor: '#2e7d32' }]} />
+                <View style={[styles.nutrientFill, { width: `${Math.min((currentProt / 50) * 100, 100)}%`, backgroundColor: '#2e7d32' }]} />
               </View>
               <Text style={styles.nutrientVal}>{currentProt} g</Text>
             </View>
@@ -468,7 +638,7 @@ export default function ScanScreen() {
             <View style={styles.nutrientRow}>
               <Text style={styles.nutrientName}>Karbohidrat</Text>
               <View style={styles.nutrientTrack}>
-                <View style={[styles.nutrientFill, { width: `${Math.min((currentCarbs / 100) * 100, 100)}%`, backgroundColor: '#4caf50' }]} />
+                <View style={[styles.nutrientFill, { width: `${Math.min((currentCarbs / 300) * 100, 100)}%`, backgroundColor: '#ef6c00' }]} />
               </View>
               <Text style={styles.nutrientVal}>{currentCarbs} g</Text>
             </View>
@@ -476,7 +646,7 @@ export default function ScanScreen() {
             <View style={styles.nutrientRow}>
               <Text style={styles.nutrientName}>Lemak</Text>
               <View style={styles.nutrientTrack}>
-                <View style={[styles.nutrientFill, { width: `${Math.min((currentFat / 40) * 100, 100)}%`, backgroundColor: '#a5d6a7' }]} />
+                <View style={[styles.nutrientFill, { width: `${Math.min((currentFat / 65) * 100, 100)}%`, backgroundColor: '#c62828' }]} />
               </View>
               <Text style={styles.nutrientVal}>{currentFat} g</Text>
             </View>
@@ -484,27 +654,37 @@ export default function ScanScreen() {
             <View style={styles.nutrientRow}>
               <Text style={styles.nutrientName}>Serat</Text>
               <View style={styles.nutrientTrack}>
-                <View style={[styles.nutrientFill, { width: `${Math.min((currentFiber / 15) * 100, 100)}%`, backgroundColor: '#1b6d24' }]} />
+                <View style={[styles.nutrientFill, { width: `${Math.min((currentFiber / 25) * 100, 100)}%`, backgroundColor: '#6a1b9a' }]} />
               </View>
               <Text style={styles.nutrientVal}>{currentFiber} g</Text>
             </View>
+
+            <View style={styles.nutrientRow}>
+              <Text style={styles.nutrientName}>Gula</Text>
+              <View style={styles.nutrientTrack}>
+                <View style={[styles.nutrientFill, { width: `${Math.min((currentSugar / 50) * 100, 100)}%`, backgroundColor: '#ad1457' }]} />
+              </View>
+              <Text style={styles.nutrientVal}>{currentSugar} g</Text>
+            </View>
           </View>
 
-          {/* NutriCoach Recommendation */}
           <View style={styles.recoCard}>
-            <Text style={styles.recoEmoji}>💡</Text>
+            <Feather name="info" size={18} color="#2e7d32" style={styles.recoIcon} />
             <View style={styles.recoContent}>
               <Text style={styles.recoTitle}>Rekomendasi NutriCoach</Text>
               <Text style={styles.recoText}>{detection.recommendation}</Text>
             </View>
           </View>
 
-          {/* Action Buttons */}
           <View style={styles.resultActions}>
             <TouchableOpacity
-              style={[styles.saveBtn, saving && styles.btnDisabled]}
+              style={[
+                styles.saveBtn,
+                (saving || saved || detection.nutritionUnavailable) && styles.btnDisabled,
+              ]}
               onPress={handleSaveToJournal}
-              disabled={saving}
+              disabled={saving || saved || detection.nutritionUnavailable}
+              accessibilityRole="button"
               activeOpacity={0.85}
             >
               {saving ? (
@@ -512,13 +692,20 @@ export default function ScanScreen() {
               ) : (
                 <>
                   <Feather name="check" size={16} color="#fff" />
-                  <Text style={styles.saveBtnText}>{saved ? 'Tersimpan ✓' : 'Simpan ke Riwayat'}</Text>
+                  <Text style={styles.saveBtnText}>
+                    {saved ? 'Tersimpan' : 'Simpan ke Riwayat'}
+                  </Text>
                 </>
               )}
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.resetBtn} onPress={resetAll} activeOpacity={0.85}>
-              <Feather name="rotate-ccw" size={15} color="#707a6c" />
+            <TouchableOpacity
+              style={styles.resetBtn}
+              onPress={resetAll}
+              accessibilityRole="button"
+              activeOpacity={0.85}
+            >
+              <Feather name="rotate-ccw" size={15} color="#525b50" />
               <Text style={styles.resetBtnText}>Foto Ulang</Text>
             </TouchableOpacity>
           </View>
@@ -554,7 +741,6 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
 
-  /* Tabs */
   tabContainer: {
     flexDirection: 'row',
     backgroundColor: '#eeeeee',
@@ -566,7 +752,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 8,
     gap: 6,
   },
@@ -581,13 +767,12 @@ const styles = StyleSheet.create({
   tabText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#707a6c',
+    color: '#525b50',
   },
   tabTextActive: {
     color: '#0d631b',
   },
 
-  /* Upload Card */
   uploadCard: {
     backgroundColor: '#ffffff',
     borderWidth: 1,
@@ -660,7 +845,6 @@ const styles = StyleSheet.create({
     color: '#0d631b',
   },
 
-  /* Preview */
   previewCard: {
     borderRadius: 16,
     overflow: 'hidden',
@@ -690,7 +874,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  /* Camera */
   cameraSection: {
     gap: 10,
   },
@@ -715,7 +898,7 @@ const styles = StyleSheet.create({
   },
   permissionSubtitle: {
     fontSize: 13,
-    color: '#707a6c',
+    color: '#525b50',
     textAlign: 'center',
   },
   viewfinderWrapper: {
@@ -789,11 +972,10 @@ const styles = StyleSheet.create({
   },
   cameraFooterHint: {
     fontSize: 12,
-    color: '#707a6c',
+    color: '#525b50',
     textAlign: 'center',
   },
 
-  /* Result Card (1:1 Web) */
   resultCard: {
     backgroundColor: '#ffffff',
     borderWidth: 1,
@@ -807,10 +989,36 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
   },
+  dishChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  dishChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#d9ddd8',
+    backgroundColor: '#f6f8f5',
+  },
+  dishChipActive: {
+    borderColor: '#0d631b',
+    backgroundColor: '#e8f5e9',
+  },
+  dishChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#40493d',
+  },
+  dishChipTextActive: {
+    color: '#0d631b',
+  },
   resultHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
   },
   foodTitleContainer: {
     gap: 2,
@@ -823,7 +1031,7 @@ const styles = StyleSheet.create({
   },
   portionLabel: {
     fontSize: 13,
-    color: '#707a6c',
+    color: '#525b50',
   },
   confidenceBadge: {
     flexDirection: 'row',
@@ -840,7 +1048,6 @@ const styles = StyleSheet.create({
     color: '#2e7d32',
   },
 
-  /* Calorie & Tags */
   calorieSection: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -861,7 +1068,7 @@ const styles = StyleSheet.create({
   },
   calorieUnit: {
     fontSize: 14,
-    color: '#707a6c',
+    color: '#525b50',
   },
   tagsContainer: {
     flexDirection: 'row',
@@ -875,13 +1082,44 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 6,
   },
+  tagBadgeWarn: {
+    backgroundColor: '#fff7ed',
+  },
   tagText: {
     fontSize: 11,
     fontWeight: '500',
     color: '#40493d',
   },
+  tagTextWarn: {
+    color: '#c2410c',
+    fontWeight: '600',
+  },
 
-  /* Portion Adjuster */
+  warningCard: {
+    flexDirection: 'row',
+    gap: 10,
+    backgroundColor: '#fff7ed',
+    borderWidth: 1,
+    borderColor: '#fed7aa',
+    borderRadius: 12,
+    padding: 12,
+    alignItems: 'flex-start',
+  },
+  warningContent: {
+    flex: 1,
+    gap: 2,
+  },
+  warningTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#c2410c',
+  },
+  warningText: {
+    fontSize: 12,
+    color: '#7c2d12',
+    lineHeight: 17,
+  },
+
   portionAdjusterCard: {
     backgroundColor: '#f9f9f9',
     borderRadius: 12,
@@ -899,12 +1137,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   portionStepBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+    width: 44,
+    height: 44,
+    borderRadius: 10,
     backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e8e8e8',
+    borderColor: '#d9ddd8',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -914,7 +1152,6 @@ const styles = StyleSheet.create({
     color: '#1a1c1c',
   },
 
-  /* Nutrients List */
   nutrientsList: {
     gap: 10,
   },
@@ -945,14 +1182,13 @@ const styles = StyleSheet.create({
     borderRadius: 9999,
   },
   nutrientVal: {
-    width: 50,
+    width: 54,
     textAlign: 'right',
     fontSize: 13,
     fontWeight: '600',
     color: '#1a1c1c',
   },
 
-  /* Recommendation */
   recoCard: {
     flexDirection: 'row',
     gap: 12,
@@ -961,8 +1197,8 @@ const styles = StyleSheet.create({
     padding: 14,
     alignItems: 'flex-start',
   },
-  recoEmoji: {
-    fontSize: 20,
+  recoIcon: {
+    marginTop: 2,
   },
   recoContent: {
     flex: 1,
@@ -979,7 +1215,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  /* Action Buttons */
   resultActions: {
     gap: 10,
     marginTop: 4,
@@ -994,7 +1229,7 @@ const styles = StyleSheet.create({
     height: 48,
   },
   btnDisabled: {
-    opacity: 0.7,
+    opacity: 0.55,
   },
   saveBtnText: {
     color: '#fff',
@@ -1008,12 +1243,12 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e8e8e8',
+    borderColor: '#d9ddd8',
     borderRadius: 12,
-    height: 42,
+    height: 44,
   },
   resetBtnText: {
-    color: '#707a6c',
+    color: '#525b50',
     fontSize: 14,
     fontWeight: '600',
   },

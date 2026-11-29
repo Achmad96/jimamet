@@ -27,12 +27,6 @@ class UserModel:
         return rows[0] if rows else None
 
     @classmethod
-    def find_by_token(cls, token: str) -> dict | None:
-        """Find a user by session token."""
-        rows = supabase.select(cls.TABLE, {"token": f"eq.{token}"})
-        return rows[0] if rows else None
-
-    @classmethod
     def create(cls, data: dict) -> dict:
         """Insert a new user row."""
         return supabase.insert(cls.TABLE, data)
@@ -41,8 +35,3 @@ class UserModel:
     def update(cls, user_id, data: dict) -> dict:
         """Update a user row by id."""
         return supabase.update(cls.TABLE, {"id": user_id}, data)
-
-    @classmethod
-    def delete(cls, user_id) -> bool:
-        """Delete a user row by id."""
-        return supabase.delete(cls.TABLE, {"id": user_id})

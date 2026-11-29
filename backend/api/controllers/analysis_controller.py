@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from api.services import AnalysisService
+from api.supabase_auth import IsPatientUser
 
 logger = logging.getLogger(__name__)
 WIB = timezone(timedelta(hours=7))
@@ -28,7 +29,7 @@ def _parse_pagination(request, default_limit: int = 100, max_limit: int = 200) -
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def list_food_records(request):
     """List food consumption records for the current user (paginated)."""
     try:
@@ -51,7 +52,7 @@ def list_food_records(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def create_food_record(request):
     """Create a new food consumption record."""
     try:
@@ -67,34 +68,22 @@ def create_food_record(request):
         return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def get_food_record(request, record_id):
-    """Get a single food record."""
-    try:
-        result = AnalysisService.get_food_record(request.user.id, str(record_id))
-        return Response(result)
-    except ValueError as e:
-        return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    except Exception:
-        logger.exception("get_food_record failed")
-        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def delete_food_record(request, record_id):
     """Delete a food record."""
     try:
         AnalysisService.delete_food_record(request.user.id, str(record_id))
-        return Response({"message": "Record deleted."}, status=status.HTTP_204_NO_CONTENT)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    except ValueError as e:
+        return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     except Exception:
         logger.exception("delete_food_record failed")
         return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def dashboard_summary(request):
     """Get daily nutrition summary for dashboard."""
     try:

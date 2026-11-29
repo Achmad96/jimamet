@@ -4,10 +4,13 @@ Business logic for consultations (referral) management.
 
 import logging
 
-from api.models import ConsultationModel, UserModel
+from api.models import ConsultationModel
+from api.services.profile_service import ProfileService
 from api import cache as app_cache
 
 logger = logging.getLogger(__name__)
+MAX_COACH_MESSAGE_LENGTH = 2000
+MAX_NOTES_LENGTH = 5000
 
 
 def _is_nutritionist(user) -> bool:
@@ -37,15 +40,15 @@ class ConsultationService:
         """
         Create a new consultation request.
 
-        Raises ValueError if coach_message is empty.
+        Raises ValueError if coach_message is empty or exceeds MAX_COACH_MESSAGE_LENGTH.
         """
+        coach_message = (coach_message or "").strip()
         if not coach_message:
             raise ValueError("coach_message is required.")
+        if len(coach_message) > MAX_COACH_MESSAGE_LENGTH:
+            raise ValueError(f"Pesan rujukan terlalu panjang (maks {MAX_COACH_MESSAGE_LENGTH} karakter).")
 
-        app_cache.delete(app_cache.key_consultations_list())
-        app_cache.delete(app_cache.key_user_consultations(user_id))
-
-        return ConsultationModel.create(
+        created = ConsultationModel.create(
             {
                 "user_id": user_id,
                 "coach_message": coach_message,
@@ -53,6 +56,9 @@ class ConsultationService:
                 "nutritionist_notes": "",
             }
         )
+        app_cache.delete(app_cache.key_consultations_list())
+        app_cache.delete(app_cache.key_user_consultations(user_id))
+        return created
 
     @classmethod
     def list_consultations(cls, user) -> list:
@@ -94,17 +100,22 @@ class ConsultationService:
                 raise ValueError("Invalid consultation status.")
             update_data["status"] = data["status"]
         if "nutritionist_notes" in data:
-            update_data["nutritionist_notes"] = data["nutritionist_notes"]
+            notes = data["nutritionist_notes"]
+            if not isinstance(notes, str):
+                raise ValueError("nutritionist_notes harus berupa teks.")
+            if len(notes) > MAX_NOTES_LENGTH:
+                raise ValueError(f"Catatan ahli gizi terlalu panjang (maks {MAX_NOTES_LENGTH} karakter).")
+            update_data["nutritionist_notes"] = notes
         if "handled_by" in data:
             # Always derive handler identity from the authenticated nutritionist rather than client text
             update_data["handled_by"] = user.get_full_name() or user.username or ""
         if not update_data:
             raise ValueError("No fields to update.")
 
+        updated = ConsultationModel.update(consultation_id, update_data)
         app_cache.delete(app_cache.key_consultations_list())
         app_cache.delete(app_cache.key_user_consultations(consultation["user_id"]))
-
-        return ConsultationModel.update(consultation_id, update_data)
+        return updated
 
     @classmethod
     def delete_consultation(cls, consultation_id, user) -> bool:
@@ -115,9 +126,10 @@ class ConsultationService:
         if not _is_nutritionist(user) and str(consultation.get("user_id")) != str(user.id):
             raise PermissionError("Anda tidak memiliki akses untuk menghapus konsultasi ini.")
 
+        deleted = ConsultationModel.delete(consultation_id)
         app_cache.delete(app_cache.key_consultations_list())
         app_cache.delete(app_cache.key_user_consultations(consultation["user_id"]))
-        return ConsultationModel.delete(consultation_id)
+        return deleted
 
     @classmethod
     def get_patient_details(cls, consultation_id: str, user) -> dict:
@@ -132,10 +144,8 @@ class ConsultationService:
         if not _is_nutritionist(user) and str(user_id) != str(user.id):
             raise PermissionError("Anda tidak memiliki akses ke data pasien ini.")
 
-        # Get user profile — strip credentials/secrets before returning
-        user_row = UserModel.find_by_id(user_id) or {}
-        user_row.pop("password", None)
-        user_row.pop("token", None)
+        # Get normalized, cached user profile (never exposes password/token)
+        user_row = ProfileService.get_profile_by_id(user_id) or {}
 
         # Get recent food records (last 50, newest first)
         try:

@@ -5,12 +5,13 @@ Thin HTTP layer — delegates to CoachChatService.
 
 import logging
 
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
 from api.services import CoachChatService
+from api.throttles import ConsultationChatRateThrottle
 
 logger = logging.getLogger(__name__)
 _SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
@@ -34,6 +35,7 @@ def list_chat(request, consultation_id):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([ConsultationChatRateThrottle])
 def send_chat(request, consultation_id):
     """Send a chat message. Sender is derived from authenticated user role."""
     try:

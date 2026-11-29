@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,13 +8,25 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
 import { apiGetProfile, apiUpdateProfile, apiDashboardSummary, apiLogout, registerCacheReset } from '@/lib/api';
+import {
+  type ProfileForm,
+  EMPTY_FORM,
+  ACTIVITY_OPTIONS,
+  GOAL_OPTIONS,
+  profileResponseToForm,
+  validateProfileForm,
+  computeBmi,
+  computeEstimatedCalories,
+} from '@/components/profile/profileUtils';
+import { AvatarCard, BmiCard, CalorieTargetCard } from '@/components/profile/ProfileSummaryCards';
 
-let cachedProfileForm: any = null;
+let cachedProfileForm: ProfileForm | null = null;
 let cachedProfileCalories = 0;
 registerCacheReset(() => {
   cachedProfileForm = null;
@@ -25,82 +37,93 @@ export default function ProfileScreen() {
   const router = useRouter();
   const [loading, setLoading] = useState(!cachedProfileForm);
   const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [profileLoaded, setProfileLoaded] = useState(!!cachedProfileForm);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [todayCalories, setTodayCalories] = useState(cachedProfileCalories);
+  const [form, setForm] = useState<ProfileForm>(cachedProfileForm || EMPTY_FORM);
 
-  const [form, setForm] = useState(
-    cachedProfileForm || {
-      fullName: '',
-      username: '',
-      email: '',
-      age: '',
-      weight: '',
-      height: '',
-      gender: 'male',
-      activityLevel: 'moderate',
-      goal: 'maintain',
+  const isDirtyRef = useRef(false);
+  const reqIdRef = useRef(0);
+
+  const fetchProfile = useCallback(async (forceReload = false) => {
+    const reqId = ++reqIdRef.current;
+    if (forceReload && !cachedProfileForm) {
+      setLoading(true);
     }
-  );
+    try {
+      const [profRes, sumRes] = await Promise.all([
+        apiGetProfile(),
+        apiDashboardSummary(),
+      ]);
+
+      if (reqId !== reqIdRef.current) return;
+
+      if (profRes.ok && profRes.data) {
+        const loadedForm = profileResponseToForm(profRes.data);
+        cachedProfileForm = loadedForm;
+        setProfileLoaded(true);
+        setLoadError(null);
+        if (!isDirtyRef.current || forceReload) {
+          setForm(loadedForm);
+          if (forceReload) isDirtyRef.current = false;
+        }
+      } else {
+        setLoadError(profRes.data?.error || 'Gagal memuat data profil. Periksa koneksi Anda.');
+        if (!cachedProfileForm) setProfileLoaded(false);
+      }
+
+      if (sumRes.ok && sumRes.data) {
+        const cal = Number(sumRes.data.total_calories) || 0;
+        setTodayCalories(cal);
+        cachedProfileCalories = cal;
+      }
+    } catch {
+      if (reqId !== reqIdRef.current) return;
+      setLoadError('Tidak dapat terhubung ke server. Periksa koneksi internet Anda.');
+      if (!cachedProfileForm) setProfileLoaded(false);
+    } finally {
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      async function fetchProfile() {
-        try {
-          const [profRes, sumRes] = await Promise.all([
-            apiGetProfile(),
-            apiDashboardSummary(),
-          ]);
-
-          if (!active) return;
-
-          if (profRes.ok && profRes.data) {
-            const loadedForm = {
-              fullName: profRes.data.full_name || '',
-              username: profRes.data.username || '',
-              email: profRes.data.email || '',
-              age: profRes.data.age ? String(profRes.data.age) : '',
-              weight: profRes.data.weight ? String(profRes.data.weight) : '',
-              height: profRes.data.height ? String(profRes.data.height) : '',
-              gender: profRes.data.gender || 'male',
-              activityLevel: profRes.data.activity_level || 'moderate',
-              goal: profRes.data.goal || 'maintain',
-            };
-            setForm(loadedForm);
-            cachedProfileForm = loadedForm;
-          }
-
-          if (sumRes.ok && sumRes.data) {
-            const cal = sumRes.data.total_calories || 0;
-            setTodayCalories(cal);
-            cachedProfileCalories = cal;
-          }
-        } catch (e) {
-          console.warn('Failed to fetch profile:', e);
-        } finally {
-          if (active) setLoading(false);
-        }
-      }
-
-      fetchProfile();
-      return () => { active = false; };
-    }, [])
+      fetchProfile(false);
+      return () => {
+        reqIdRef.current += 1;
+      };
+    }, [fetchProfile])
   );
 
+  const updateField = (field: keyof ProfileForm, value: string) => {
+    isDirtyRef.current = true;
+    setForm((prev) => ({ ...prev, [field]: value }));
+  };
+
   const handleSave = async () => {
+    if (!profileLoaded || saving) return;
+
+    const validation = validateProfileForm(form);
+    if ('error' in validation) {
+      Alert.alert('Validasi', validation.error);
+      return;
+    }
+
     setSaving(true);
     try {
-      const { ok, data } = await apiUpdateProfile({
-        full_name: form.fullName,
-        age: form.age ? parseInt(form.age) : null,
-        weight: form.weight ? parseFloat(form.weight) : null,
-        height: form.height ? parseFloat(form.height) : null,
-        gender: form.gender,
-        activity_level: form.activityLevel,
-        goal: form.goal,
-      });
+      const { ok, data } = await apiUpdateProfile(validation.payload);
 
       if (ok) {
-        cachedProfileForm = { ...form };
+        const syncedForm =
+          data?.data && typeof data.data === 'object'
+            ? profileResponseToForm(data.data, form)
+            : profileResponseToForm(validation.payload, form);
+        setForm(syncedForm);
+        cachedProfileForm = syncedForm;
+        isDirtyRef.current = false;
         Alert.alert('Sukses', 'Profil berhasil diperbarui!');
       } else {
         Alert.alert('Error', data?.error || 'Gagal menyimpan profil.');
@@ -112,55 +135,30 @@ export default function ProfileScreen() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
+    if (loggingOut) return;
     Alert.alert('Konfirmasi Logout', 'Apakah Anda yakin ingin keluar dari akun?', [
       { text: 'Batal', style: 'cancel' },
       {
         text: 'Keluar',
         style: 'destructive',
         onPress: async () => {
-          await apiLogout();
-          router.replace('/(auth)/login');
+          if (loggingOut) return;
+          setLoggingOut(true);
+          try {
+            await apiLogout();
+            router.replace('/(auth)/login');
+          } catch {
+            Alert.alert('Error', 'Gagal keluar dari akun. Silakan coba lagi.');
+            setLoggingOut(false);
+          }
         },
       },
     ]);
   };
 
-  // BMI Calculation (1:1 Web)
-  const w = parseFloat(form.weight);
-  const h = parseFloat(form.height);
-  const bmiVal = w && h ? (w / (h / 100) ** 2).toFixed(1) : null;
-
-  const getBmiCategory = () => {
-    if (!bmiVal) return { label: '—', color: '#707a6c' };
-    const num = parseFloat(bmiVal);
-    if (num < 18.5) return { label: 'Kurus', color: '#2196f3' };
-    if (num < 25) return { label: 'Normal', color: '#2e7d32' };
-    if (num < 30) return { label: 'Overweight', color: '#ff9800' };
-    return { label: 'Obesitas', color: '#ba1a1a' };
-  };
-
-  const bmiCat = getBmiCategory();
-
-  // Estimated Daily Calorie Target (1:1 Web formula)
-  const estimateCalories = () => {
-    const a = parseFloat(form.age);
-    if (!w || !h || !a) return 2000;
-    const bmr = form.gender === 'male'
-      ? 10 * w + 6.25 * h - 5 * a + 5
-      : 10 * w + 6.25 * h - 5 * a - 161;
-    const factors: Record<string, number> = {
-      sedentary: 1.2,
-      light: 1.375,
-      moderate: 1.55,
-      active: 1.725,
-      veryActive: 1.9,
-    };
-    const tdee = bmr * (factors[form.activityLevel] || 1.55);
-    if (form.goal === 'lose') return Math.round(tdee - 400);
-    if (form.goal === 'gain') return Math.round(tdee + 400);
-    return Math.round(tdee);
-  };
+  const bmi = computeBmi(form.weight, form.height);
+  const estimatedCal = computeEstimatedCalories(form);
 
   if (loading) {
     return (
@@ -171,253 +169,249 @@ export default function ProfileScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      {/* ── Header 1:1 with Web ── */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Kelola Profil</Text>
-        <Text style={styles.headerSubtitle}>Atur informasi pribadi dan target kesehatan Anda.</Text>
-      </View>
-
-      {/* ── Avatar Profile Card (1:1 Web) ── */}
-      <View style={styles.avatarCard}>
-        <View style={styles.avatarBig}>
-          <Text style={styles.avatarLetter}>
-            {form.fullName ? form.fullName.charAt(0).toUpperCase() : form.username ? form.username.charAt(0).toUpperCase() : 'U'}
-          </Text>
-        </View>
-        <Text style={styles.avatarName}>{form.fullName || 'Nama Lengkap'}</Text>
-        <Text style={styles.avatarUsername}>@{form.username || 'username'}</Text>
-      </View>
-
-      {/* ── Card 1: Informasi Pribadi ── */}
-      <View style={styles.card}>
-        <View style={styles.cardTitleRow}>
-          <Feather name="user" size={17} color="#0d631b" />
-          <Text style={styles.cardTitle}>Informasi Pribadi</Text>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Kelola Profil</Text>
+          <Text style={styles.headerSubtitle}>Atur informasi pribadi dan target kesehatan Anda.</Text>
         </View>
 
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>Nama Lengkap</Text>
-          <TextInput
-            style={styles.fieldInput}
-            value={form.fullName}
-            onChangeText={(val) => setForm({ ...form, fullName: val })}
-          />
-        </View>
+        {loadError && (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Text style={styles.errorBannerText}>{loadError}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => fetchProfile(true)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Coba muat ulang profil"
+            >
+              <Text style={styles.retryBtnText}>Coba Lagi</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>Email</Text>
-          <TextInput
-            style={styles.fieldInput}
-            value={form.email}
-            editable={false}
-            keyboardType="email-address"
-          />
-        </View>
+        <AvatarCard fullName={form.fullName} username={form.username} />
 
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>Username</Text>
-          <TextInput
-            style={styles.fieldInput}
-            value={form.username}
-            editable={false}
-          />
-        </View>
+        {/* Card 1: Informasi Pribadi */}
+        <View style={styles.card}>
+          <View style={styles.cardTitleRow}>
+            <Feather name="user" size={17} color="#0d631b" />
+            <Text style={styles.cardTitle}>Informasi Pribadi</Text>
+          </View>
 
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>Usia</Text>
-          <View style={styles.inputWithUnit}>
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Nama Lengkap</Text>
             <TextInput
-              style={styles.inputInner}
-              keyboardType="numeric"
-              value={form.age}
-              onChangeText={(val) => setForm({ ...form, age: val })}
+              style={styles.fieldInput}
+              accessibilityLabel="Nama Lengkap"
+              maxLength={120}
+              value={form.fullName}
+              onChangeText={(val) => updateField('fullName', val)}
             />
-            <Text style={styles.unitText}>tahun</Text>
           </View>
-        </View>
-      </View>
 
-      {/* ── Card 2: Metrik Tubuh ── */}
-      <View style={styles.card}>
-        <View style={styles.cardTitleRow}>
-          <Feather name="activity" size={17} color="#0d631b" />
-          <Text style={styles.cardTitle}>Metrik Tubuh</Text>
-        </View>
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Email</Text>
+            <TextInput
+              style={[styles.fieldInput, styles.fieldInputDisabled]}
+              accessibilityLabel="Email"
+              value={form.email}
+              editable={false}
+            />
+          </View>
 
-        <View style={styles.row}>
-          <View style={[styles.field, { flex: 1, marginRight: 8 }]}>
-            <Text style={styles.fieldLabel}>Berat Badan</Text>
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Username</Text>
+            <TextInput
+              style={[styles.fieldInput, styles.fieldInputDisabled]}
+              accessibilityLabel="Username"
+              value={form.username}
+              editable={false}
+            />
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Usia</Text>
             <View style={styles.inputWithUnit}>
               <TextInput
                 style={styles.inputInner}
-                keyboardType="numeric"
-                value={form.weight}
-                onChangeText={(val) => setForm({ ...form, weight: val })}
+                accessibilityLabel="Usia dalam tahun"
+                keyboardType="number-pad"
+                value={form.age}
+                onChangeText={(val) => updateField('age', val)}
               />
-              <Text style={styles.unitText}>kg</Text>
-            </View>
-          </View>
-
-          <View style={[styles.field, { flex: 1, marginLeft: 8 }]}>
-            <Text style={styles.fieldLabel}>Tinggi Badan</Text>
-            <View style={styles.inputWithUnit}>
-              <TextInput
-                style={styles.inputInner}
-                keyboardType="numeric"
-                value={form.height}
-                onChangeText={(val) => setForm({ ...form, height: val })}
-              />
-              <Text style={styles.unitText}>cm</Text>
+              <Text style={styles.unitText}>tahun</Text>
             </View>
           </View>
         </View>
 
-        {/* Gender Selector */}
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>Jenis Kelamin</Text>
-          <View style={styles.toggleRow}>
-            <TouchableOpacity
-              style={[styles.toggleBtn, form.gender === 'male' && styles.toggleBtnActive]}
-              onPress={() => setForm({ ...form, gender: 'male' })}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.toggleBtnText, form.gender === 'male' && styles.toggleBtnTextActive]}>
-                Laki-laki
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.toggleBtn, form.gender === 'female' && styles.toggleBtnActive]}
-              onPress={() => setForm({ ...form, gender: 'female' })}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.toggleBtnText, form.gender === 'female' && styles.toggleBtnTextActive]}>
-                Perempuan
-              </Text>
-            </TouchableOpacity>
+        {/* Card 2: Metrik Tubuh */}
+        <View style={styles.card}>
+          <View style={styles.cardTitleRow}>
+            <Feather name="activity" size={17} color="#0d631b" />
+            <Text style={styles.cardTitle}>Metrik Tubuh</Text>
+          </View>
+
+          <View style={styles.row}>
+            <View style={[styles.field, { flex: 1, marginRight: 8 }]}>
+              <Text style={styles.fieldLabel}>Berat Badan</Text>
+              <View style={styles.inputWithUnit}>
+                <TextInput
+                  style={styles.inputInner}
+                  accessibilityLabel="Berat badan dalam kilogram"
+                  keyboardType="decimal-pad"
+                  value={form.weight}
+                  onChangeText={(val) => updateField('weight', val)}
+                />
+                <Text style={styles.unitText}>kg</Text>
+              </View>
+            </View>
+
+            <View style={[styles.field, { flex: 1, marginLeft: 8 }]}>
+              <Text style={styles.fieldLabel}>Tinggi Badan</Text>
+              <View style={styles.inputWithUnit}>
+                <TextInput
+                  style={styles.inputInner}
+                  accessibilityLabel="Tinggi badan dalam sentimeter"
+                  keyboardType="decimal-pad"
+                  value={form.height}
+                  onChangeText={(val) => updateField('height', val)}
+                />
+                <Text style={styles.unitText}>cm</Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Jenis Kelamin</Text>
+            <View style={styles.toggleRow} accessibilityRole="radiogroup">
+              <TouchableOpacity
+                style={[styles.toggleBtn, form.gender === 'male' && styles.toggleBtnActive]}
+                onPress={() => updateField('gender', 'male')}
+                activeOpacity={0.8}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: form.gender === 'male' }}
+              >
+                <Text style={[styles.toggleBtnText, form.gender === 'male' && styles.toggleBtnTextActive]}>
+                  Laki-laki
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.toggleBtn, form.gender === 'female' && styles.toggleBtnActive]}
+                onPress={() => updateField('gender', 'female')}
+                activeOpacity={0.8}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: form.gender === 'female' }}
+              >
+                <Text style={[styles.toggleBtnText, form.gender === 'female' && styles.toggleBtnTextActive]}>
+                  Perempuan
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Tingkat Aktivitas</Text>
+            <View style={styles.activityList} accessibilityRole="radiogroup">
+              {ACTIVITY_OPTIONS.map((opt) => {
+                const active = form.activityLevel === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[styles.activityOption, active && styles.activityOptionActive]}
+                    onPress={() => updateField('activityLevel', opt.key)}
+                    activeOpacity={0.8}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <View style={[styles.radioDot, active && styles.radioDotActive]} />
+                    <Text style={[styles.activityText, active && styles.activityTextActive]}>{opt.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
         </View>
 
-        {/* Activity Level Selector */}
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>Tingkat Aktivitas</Text>
-          <View style={styles.activityList}>
-            {[
-              { key: 'sedentary', label: 'Tidak aktif (banyak duduk)' },
-              { key: 'light', label: 'Ringan (1-3x olahraga/minggu)' },
-              { key: 'moderate', label: 'Sedang (3-5x olahraga/minggu)' },
-              { key: 'active', label: 'Aktif (6-7x olahraga/minggu)' },
-              { key: 'veryActive', label: 'Sangat Aktif (pekerja fisik/atlet)' },
-            ].map((a) => {
-              const active = form.activityLevel === a.key;
+        <BmiCard bmi={bmi} />
+
+        {/* Card 4: Target Kesehatan */}
+        <View style={styles.card}>
+          <View style={styles.cardTitleRow}>
+            <Feather name="target" size={17} color="#0d631b" />
+            <Text style={styles.cardTitle}>Target Kesehatan</Text>
+          </View>
+
+          <View style={styles.goalRow} accessibilityRole="radiogroup">
+            {GOAL_OPTIONS.map((g) => {
+              const active = form.goal === g.key;
               return (
                 <TouchableOpacity
-                  key={a.key}
-                  style={[styles.activityOption, active && styles.activityOptionActive]}
-                  onPress={() => setForm({ ...form, activityLevel: a.key })}
+                  key={g.key}
+                  style={[styles.goalCard, active && styles.goalCardActive]}
+                  onPress={() => updateField('goal', g.key)}
                   activeOpacity={0.8}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
                 >
-                  <View style={[styles.radioDot, active && styles.radioDotActive]} />
-                  <Text style={[styles.activityText, active && styles.activityTextActive]}>{a.label}</Text>
+                  <Feather name={g.icon} size={20} color={active ? '#0d631b' : '#525b50'} />
+                  <Text style={[styles.goalLabel, active && styles.goalLabelActive]}>{g.label}</Text>
+                  <Text style={styles.goalDesc}>{g.desc}</Text>
                 </TouchableOpacity>
               );
             })}
           </View>
         </View>
-      </View>
 
-      {/* ── Card 3: Indeks Massa Tubuh (BMI) ── */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Indeks Massa Tubuh (BMI)</Text>
-        <View style={styles.bmiDisplayRow}>
-          <Text style={[styles.bmiNumber, { color: bmiCat.color }]}>{bmiVal || '—'}</Text>
-          <View style={[styles.bmiBadge, { backgroundColor: `${bmiCat.color}15` }]}>
-            <Text style={[styles.bmiBadgeText, { color: bmiCat.color }]}>{bmiCat.label}</Text>
-          </View>
+        <CalorieTargetCard todayCalories={todayCalories} estimatedCal={estimatedCal} />
+
+        {/* Action Buttons */}
+        <View style={styles.actionButtons}>
+          <TouchableOpacity
+            style={[styles.saveBtn, (saving || !profileLoaded) && styles.btnDisabled]}
+            onPress={handleSave}
+            disabled={saving || !profileLoaded}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+          >
+            {saving ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <>
+                <Feather name="check" size={18} color="#fff" />
+                <Text style={styles.saveBtnText}>Simpan Perubahan</Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.logoutBtn, loggingOut && styles.btnDisabled]}
+            onPress={handleLogout}
+            disabled={loggingOut}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+          >
+            {loggingOut ? (
+              <ActivityIndicator color="#ba1a1a" />
+            ) : (
+              <>
+                <Feather name="log-out" size={17} color="#ba1a1a" />
+                <Text style={styles.logoutBtnText}>Keluar dari Akun</Text>
+              </>
+            )}
+          </TouchableOpacity>
         </View>
-
-        <View style={styles.bmiScaleTrack}>
-          <View style={[styles.bmiSegment, { flex: 3.5, backgroundColor: '#2196f3' }]} />
-          <View style={[styles.bmiSegment, { flex: 6.5, backgroundColor: '#2e7d32' }]} />
-          <View style={[styles.bmiSegment, { flex: 5, backgroundColor: '#ff9800' }]} />
-          <View style={[styles.bmiSegment, { flex: 10, backgroundColor: '#ba1a1a' }]} />
-        </View>
-        <View style={styles.bmiScaleLabels}>
-          <Text style={styles.bmiScaleText}>15</Text>
-          <Text style={styles.bmiScaleText}>18.5</Text>
-          <Text style={styles.bmiScaleText}>25</Text>
-          <Text style={styles.bmiScaleText}>30</Text>
-          <Text style={styles.bmiScaleText}>40</Text>
-        </View>
-      </View>
-
-      {/* ── Card 4: Target Kesehatan (1:1 Web) ── */}
-      <View style={styles.card}>
-        <View style={styles.cardTitleRow}>
-          <Feather name="target" size={17} color="#0d631b" />
-          <Text style={styles.cardTitle}>Target Kesehatan</Text>
-        </View>
-
-        <View style={styles.goalRow}>
-          {[
-            { key: 'lose', label: 'Turunkan Berat', desc: 'Defisit 400 kkal/hari', icon: 'trending-down' },
-            { key: 'maintain', label: 'Pertahankan', desc: 'Kalori seimbang', icon: 'minus' },
-            { key: 'gain', label: 'Naikkan Berat', desc: 'Surplus 400 kkal/hari', icon: 'trending-up' },
-          ].map((g) => {
-            const active = form.goal === g.key;
-            return (
-              <TouchableOpacity
-                key={g.key}
-                style={[styles.goalCard, active && styles.goalCardActive]}
-                onPress={() => setForm({ ...form, goal: g.key })}
-                activeOpacity={0.8}
-              >
-                <Feather name={g.icon as any} size={20} color={active ? '#0d631b' : '#707a6c'} />
-                <Text style={[styles.goalLabel, active && styles.goalLabelActive]}>{g.label}</Text>
-                <Text style={styles.goalDesc}>{g.desc}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* ── Card 5: Target Kalori Harian (1:1 Web) ── */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Target Kalori Harian</Text>
-        <View style={styles.calorieResultRow}>
-          <Text style={styles.calorieCurrent}>{todayCalories} / </Text>
-          <Text style={styles.calorieTarget}>{estimateCalories()}</Text>
-          <Text style={styles.calorieUnit}> kkal / hari</Text>
-        </View>
-        <Text style={styles.calorieNote}>
-          Dihitung otomatis berdasarkan berat, tinggi, jenis kelamin, dan target kesehatan Anda.
-        </Text>
-      </View>
-
-      {/* ── Action Buttons ── */}
-      <View style={styles.actionButtons}>
-        <TouchableOpacity
-          style={[styles.saveBtn, saving && styles.btnDisabled]}
-          onPress={handleSave}
-          disabled={saving}
-          activeOpacity={0.85}
-        >
-          {saving ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <>
-              <Feather name="check" size={18} color="#fff" />
-              <Text style={styles.saveBtnText}>Simpan Perubahan</Text>
-            </>
-          )}
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
-          <Feather name="log-out" size={17} color="#ba1a1a" />
-          <Text style={styles.logoutBtnText}>Keluar dari Akun</Text>
-        </TouchableOpacity>
-      </View>
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -451,49 +445,38 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#40493d',
   },
-
-  /* Avatar Card */
-  avatarCard: {
-    backgroundColor: '#ffffff',
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    backgroundColor: '#fef2f2',
     borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
-    padding: 20,
-    alignItems: 'center',
-    gap: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
+    borderColor: '#fecaca',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
-  avatarBig: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: 'rgba(46,125,50,0.1)',
-    borderWidth: 2,
-    borderColor: '#0d631b',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  avatarLetter: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#0d631b',
-  },
-  avatarName: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#1a1c1c',
-  },
-  avatarUsername: {
+  errorBannerText: {
+    flex: 1,
     fontSize: 13,
-    color: '#707a6c',
+    fontWeight: '500',
+    color: '#991b1b',
   },
-
-  /* Card */
+  retryBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#991b1b',
+    backgroundColor: '#ffffff',
+  },
+  retryBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#991b1b',
+  },
   card: {
     backgroundColor: '#ffffff',
     borderWidth: 1,
@@ -517,8 +500,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1a1c1c',
   },
-
-  /* Fields */
   field: {
     gap: 6,
   },
@@ -537,6 +518,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#1a1c1c',
   },
+  fieldInputDisabled: {
+    backgroundColor: '#f1f3f1',
+    color: '#525b50',
+  },
   inputWithUnit: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -554,14 +539,12 @@ const styles = StyleSheet.create({
   },
   unitText: {
     fontSize: 13,
-    color: '#707a6c',
+    color: '#525b50',
     fontWeight: '500',
   },
   row: {
     flexDirection: 'row',
   },
-
-  /* Toggles */
   toggleRow: {
     flexDirection: 'row',
     backgroundColor: '#eeeeee',
@@ -570,7 +553,8 @@ const styles = StyleSheet.create({
   },
   toggleBtn: {
     flex: 1,
-    paddingVertical: 9,
+    minHeight: 44,
+    justifyContent: 'center',
     alignItems: 'center',
     borderRadius: 8,
   },
@@ -585,20 +569,20 @@ const styles = StyleSheet.create({
   toggleBtnText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#707a6c',
+    color: '#525b50',
   },
   toggleBtnTextActive: {
     color: '#0d631b',
   },
-
-  /* Activity List */
   activityList: {
     gap: 8,
   },
   activityOption: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 10,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#e8e8e8',
@@ -614,7 +598,7 @@ const styles = StyleSheet.create({
     height: 14,
     borderRadius: 7,
     borderWidth: 1.5,
-    borderColor: '#707a6c',
+    borderColor: '#525b50',
   },
   radioDotActive: {
     borderColor: '#0d631b',
@@ -628,54 +612,13 @@ const styles = StyleSheet.create({
     color: '#0d631b',
     fontWeight: '600',
   },
-
-  /* BMI */
-  bmiDisplayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  bmiNumber: {
-    fontSize: 32,
-    fontWeight: '800',
-  },
-  bmiBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  bmiBadgeText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  bmiScaleTrack: {
-    flexDirection: 'row',
-    height: 8,
-    borderRadius: 4,
-    overflow: 'hidden',
-    marginTop: 4,
-    gap: 2,
-  },
-  bmiSegment: {
-    height: '100%',
-  },
-  bmiScaleLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  bmiScaleText: {
-    fontSize: 10,
-    color: '#707a6c',
-  },
-
-  /* Goals */
   goalRow: {
     gap: 10,
   },
   goalCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 48,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
@@ -698,35 +641,8 @@ const styles = StyleSheet.create({
   },
   goalDesc: {
     fontSize: 12,
-    color: '#707a6c',
+    color: '#525b50',
   },
-
-  /* Calorie Result */
-  calorieResultRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  calorieCurrent: {
-    fontSize: 18,
-    color: '#40493d',
-    fontWeight: '600',
-  },
-  calorieTarget: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#1a1c1c',
-  },
-  calorieUnit: {
-    fontSize: 14,
-    color: '#707a6c',
-  },
-  calorieNote: {
-    fontSize: 12,
-    color: '#707a6c',
-    lineHeight: 16,
-  },
-
-  /* Actions */
   actionButtons: {
     gap: 12,
     marginTop: 4,
@@ -741,7 +657,7 @@ const styles = StyleSheet.create({
     height: 48,
   },
   btnDisabled: {
-    opacity: 0.7,
+    opacity: 0.6,
   },
   saveBtnText: {
     color: '#fff',

@@ -22,12 +22,6 @@ class CoachSessionModel:
         )
 
     @classmethod
-    def find_by_id(cls, session_id) -> dict | None:
-        """Find a coach session by id."""
-        rows = supabase.select(cls.TABLE, {"id": f"eq.{session_id}"})
-        return rows[0] if rows else None
-
-    @classmethod
     def find_by_id_and_user(cls, session_id, user_id) -> dict | None:
         """Find a coach session by id and user_id."""
         rows = supabase.select(

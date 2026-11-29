@@ -65,7 +65,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
 
         # Non-UUID path IDs must be rejected by URL router before hitting PostgREST
         self.assertEqual(self.client.get("/api/consultations/not-a-uuid/patient/").status_code, 404)
-        self.assertEqual(self.client.get("/api/food/not-a-uuid/").status_code, 404)
+        self.assertEqual(self.client.delete("/api/food/not-a-uuid/delete/").status_code, 404)
 
     def test_500_errors_do_not_leak_internal_exception_details(self):
         with patch("api.services.auth_service.AuthService.login", side_effect=RuntimeError("Supabase SELECT on 'users' failed: secret_col")):
@@ -146,7 +146,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(res["handled_by"], "Dr. Sarah")
 
     @patch("api.supabase_client.supabase.select", return_value=[])
-    @patch("api.services.consultation_service.UserModel.find_by_id")
+    @patch("api.services.profile_service.UserModel.find_by_id")
     @patch("api.services.consultation_service.ConsultationModel.find_by_id")
     def test_patient_details_strips_token_and_blocks_other_patient(self, mock_find_c, mock_find_u, _mock_food):
         mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending"}
@@ -156,6 +156,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             ConsultationService.get_patient_details("c-a", self.patient_b)
 
         details = ConsultationService.get_patient_details("c-a", self.nutritionist)
+        self.assertEqual(details["profile"]["user_id"], "user-a")
         self.assertNotIn("password", details["profile"])
         self.assertNotIn("token", details["profile"])
 
@@ -172,6 +173,60 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(msg["sender"], "user")
         doc_msg = CoachChatService.send_chat("c-a", self.nutritionist, "Halo pasien")
         self.assertEqual(doc_msg["sender"], "nutritionist")
+
+    @patch("api.services.coach_chat_service.ConsultationModel.find_by_id")
+    def test_chat_rejects_completed_and_cancelled_consultations(self, mock_find_c):
+        for closed_status in ("completed", "cancelled"):
+            mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": closed_status}
+            with self.assertRaises(ValueError):
+                CoachChatService.send_chat("c-a", self.patient_a, "Masih bisa kirim?")
+            with self.assertRaises(ValueError):
+                CoachChatService.send_chat("c-a", self.nutritionist, "Balasan telat")
+
+    def test_message_models_fetch_latest_rows_and_return_chronological_order(self):
+        from api.models import CoachMessageModel, ConsultationMessageModel
+
+        desc_rows = [
+            {"id": "m3", "sent_at": "2026-11-29T10:03:00Z"},
+            {"id": "m2", "sent_at": "2026-11-29T10:02:00Z"},
+            {"id": "m1", "sent_at": "2026-11-29T10:01:00Z"},
+        ]
+        with patch("api.models.coach_message_model.supabase.select", return_value=desc_rows) as mock_coach:
+            coach_msgs = CoachMessageModel.find_by_session("sess-1", limit=200)
+            self.assertEqual(mock_coach.call_args[0][1]["order"], "sent_at.desc")
+            self.assertEqual([m["id"] for m in coach_msgs], ["m1", "m2", "m3"])
+
+        with patch("api.models.consultation_message_model.supabase.select", return_value=desc_rows) as mock_cons:
+            cons_msgs = ConsultationMessageModel.find_by_consultation("cons-1", limit=200)
+            self.assertEqual(mock_cons.call_args[0][1]["order"], "sent_at.desc")
+            self.assertEqual([m["id"] for m in cons_msgs], ["m1", "m2", "m3"])
+
+    def test_patient_only_endpoints_block_nutritionist_and_validate_referral_length(self):
+        with self.assertRaises(ValueError):
+            ConsultationService.create_consultation("user-a", "   ")
+        with self.assertRaises(ValueError):
+            ConsultationService.create_consultation("user-a", "x" * 2001)
+
+        self.client.force_authenticate(user=self.nutritionist)
+        for method, path, payload in [
+            ("post", "/api/consultations/create/", {"coach_message": "tes"}),
+            ("get", "/api/coach/sessions/", None),
+            ("post", "/api/coach/sessions/create/", {"title": "Tes"}),
+            ("post", f"/api/coach/sessions/{SAMPLE_UUID}/chat/", {"message": "Halo"}),
+        ]:
+            resp = getattr(self.client, method)(path, payload, format="json")
+            self.assertEqual(resp.status_code, 403, f"Nutritionist must get 403 on {method.upper()} {path}")
+
+    @patch("api.services.consultation_service.ConsultationModel.create")
+    def test_consultation_create_rate_throttle_limits_spam(self, mock_create):
+        mock_create.side_effect = lambda row: {"id": SAMPLE_UUID, **row}
+        self.client.force_authenticate(user=self.patient_a)
+        statuses = [
+            self.client.post("/api/consultations/create/", {"coach_message": "Butuh ahli gizi"}, format="json").status_code
+            for _ in range(11)
+        ]
+        self.assertEqual(statuses[:10], [201] * 10)
+        self.assertEqual(statuses[10], 429)
 
     # ── Signed Nutritionist Token, Logout Revocation & Single-Use WS Ticket ──
     @patch("api.services.auth_service.supabase.select")
@@ -222,6 +277,10 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             AnalysisService.create_food_record("user-a", {"food_name": "Nasi", "calories": "NaN"})
         with self.assertRaises(ValueError):
             AnalysisService.create_food_record("user-a", {"food_name": "Nasi", "calories": 200, "protein": -5})
+        with self.assertRaises(ValueError):
+            AnalysisService.create_food_record("user-a", {"food_name": "Nasi", "calories": 200, "consumed_at": "besok"})
+        with self.assertRaises(ValueError):
+            AnalysisService.create_food_record("user-a", {"food_name": "Nasi", "calories": 200, "recorded_at": 12345})
 
     @patch("api.services.prediction_service.CoachMessageModel.find_by_session", return_value=[{"sender": "user", "message": "rahasia"}])
     @patch("api.services.prediction_service.CoachSessionModel.find_by_id_and_user")
@@ -259,16 +318,21 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
 
     @patch("api.services.analysis_service.FoodRecordModel.find_by_user", return_value=[])
     def test_list_food_records_validates_iso_dates_and_blocks_injection(self, mock_find):
+        # YYYY-MM-DD range converts to exact WIB day boundaries in UTC
         AnalysisService.list_food_records("user-a", date_from="2026-11-01", date_to="2026-11-10")
         _, kwargs = mock_find.call_args
         self.assertEqual(
             kwargs["extra_params"]["and"],
-            "(recorded_at.gte.2026-11-01,recorded_at.lte.2026-11-10)",
+            "(recorded_at.gte.2026-10-31T17:00:00Z,recorded_at.lt.2026-11-10T17:00:00Z)",
         )
+        # Paginated calls pass limit/offset through without hitting default page-0 cache
+        AnalysisService.list_food_records("user-a", limit=50, offset=100)
+        self.assertEqual(mock_find.call_args.kwargs["limit"], 50)
+        self.assertEqual(mock_find.call_args.kwargs["offset"], 100)
         with self.assertRaises(ValueError):
             AnalysisService.list_food_records("user-a", date_from="2026-11-01),or(id.neq.0")
 
-    @patch("api.services.analysis_service.UserModel.find_by_id", return_value={"daily_calorie_target": 2100})
+    @patch("api.services.profile_service.UserModel.find_by_id", return_value={"daily_calorie_target": 2100})
     @patch("api.services.analysis_service.FoodRecordModel.find_by_user")
     def test_dashboard_summary_skips_images_join_and_sums_fiber(self, mock_find, _mock_user):
         mock_find.return_value = [
@@ -279,6 +343,89 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertFalse(mock_find.call_args.kwargs["include_images"])
         self.assertEqual(summary["total_fiber"], 8.5)
         self.assertEqual(summary["total_calories"], 550.0)
+
+    @patch("api.services.profile_service.UserModel.find_by_id", return_value={"daily_calorie_target": 2000})
+    @patch("api.services.analysis_service.FoodRecordModel.find_by_user")
+    def test_dashboard_summary_uses_wib_window_and_rounds_floats(self, mock_find, _mock_user):
+        mock_find.return_value = [
+            # 01:00 WIB on 2026-11-22 (earliest day in 7-day window ending 2026-11-28)
+            {"calories": 320.2, "protein": 10, "carbs": 40, "fat": 8, "fiber": 2, "recorded_at": "2026-11-21T18:00:00Z"},
+            {"calories": 100.1, "protein": 0.1, "carbs": 0.2, "fat": 0.1, "fiber": 0.1, "recorded_at": "2026-11-28T05:00:00Z"},
+            {"calories": 200.2, "protein": 0.2, "carbs": 0.1, "fat": 0.2, "fiber": 0.2, "recorded_at": "2026-11-28T06:00:00Z"},
+        ]
+        summary = AnalysisService.get_dashboard_summary("user-a", "2026-11-28")
+        self.assertEqual(
+            mock_find.call_args.kwargs["extra_params"]["and"],
+            "(recorded_at.gte.2026-11-21T17:00:00Z,recorded_at.lt.2026-11-28T17:00:00Z)",
+        )
+        self.assertEqual(summary["weekly_data"][0], {"date": "2026-11-22", "calories": 320.2})
+        self.assertEqual(summary["total_calories"], 300.3)
+        self.assertEqual(summary["total_protein"], 0.3)
+
+    @patch("api.services.profile_service.UserModel.find_by_id")
+    @patch("api.services.analysis_service.FoodRecordModel.find_by_user", return_value=[])
+    def test_dashboard_summary_falls_back_to_tdee_and_caches_profile(self, _mock_find, mock_user):
+        mock_user.return_value = {
+            "id": "user-a",
+            "daily_calorie_target": None,
+            "weight": 60,
+            "height": 170,
+            "age": 22,
+            "gender": "male",
+            "activity_level": "moderate",
+            "goal": "maintain",
+            "password": "secret",
+        }
+        summary = AnalysisService.get_dashboard_summary("user-a", "2026-11-28")
+        self.assertEqual(summary["target_calories"], 2414)
+        self.assertEqual(summary["target_protein"], round(2414 * 0.20 / 4))
+        self.assertEqual(summary["target_carbs"], round(2414 * 0.50 / 4))
+        self.assertEqual(summary["target_fat"], round(2414 * 0.30 / 9))
+        self.assertEqual(summary["target_fiber"], 34)
+
+        cached_prof = app_cache.get(app_cache.key_profile("user-a"))
+        self.assertEqual(cached_prof["user_id"], "user-a")
+        self.assertEqual(cached_prof["daily_calorie_target"], 2414)
+        self.assertNotIn("password", cached_prof)
+
+        # Second call for another date must reuse cached profile without hitting Supabase again
+        AnalysisService.get_dashboard_summary("user-a", "2026-11-27")
+        self.assertEqual(mock_user.call_count, 1)
+
+    def test_dashboard_and_food_endpoints_block_nutritionist_with_403(self):
+        self.client.force_authenticate(user=self.nutritionist)
+        for method, path, payload in [
+            ("get", "/api/dashboard/summary/", None),
+            ("get", "/api/food/", None),
+            ("post", "/api/food/create/", {"food_name": "Nasi", "calories": 200}),
+            ("delete", f"/api/food/{SAMPLE_UUID}/delete/", None),
+        ]:
+            resp = getattr(self.client, method)(path, payload, format="json")
+            self.assertEqual(resp.status_code, 403, f"Nutritionist must get 403 on {method.upper()} {path}")
+
+    @patch("api.services.analysis_service.ImageModel.delete", return_value=True)
+    @patch("api.services.analysis_service.FoodRecordModel.delete", return_value=True)
+    @patch("api.services.analysis_service.FoodRecordModel.find_by_id_and_user")
+    def test_delete_food_record_returns_404_when_missing_and_empty_204_when_deleted(self, mock_find, mock_del, mock_img_del):
+        self.client.force_authenticate(user=self.patient_a)
+
+        mock_find.return_value = None
+        missing_resp = self.client.delete(f"/api/food/{SAMPLE_UUID}/delete/")
+        self.assertEqual(missing_resp.status_code, 404)
+        mock_del.assert_not_called()
+        mock_img_del.assert_not_called()
+
+        mock_find.return_value = {
+            "id": SAMPLE_UUID,
+            "user_id": "user-a",
+            "image_id": "img-99",
+            "recorded_at": "2026-11-28T05:00:00Z",
+        }
+        ok_resp = self.client.delete(f"/api/food/{SAMPLE_UUID}/delete/")
+        self.assertEqual(ok_resp.status_code, 204)
+        self.assertEqual(ok_resp.content, b"")
+        mock_del.assert_called_once_with(SAMPLE_UUID, "user-a")
+        mock_img_del.assert_called_once_with("img-99", "user-a")
 
     # ── PredictionService.chat returns full session & batch-inserts ──
     @patch("api.services.prediction_service.CoachSessionModel.update")
@@ -407,6 +554,126 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(mock_session.post.call_args_list[0].kwargs["json"]["reasoning_effort"], "minimal")
         self.assertNotIn("reasoning_effort", mock_session.post.call_args_list[1].kwargs["json"])
 
+    def test_consultation_trigger_blocks_substring_false_positives_and_catches_clinical_terms(self):
+        # Ordinary & off-topic chats (including -asi / hati substrings) must NOT trigger medical referral
+        for non_medical in [
+            "dia besok ulang tahun, kira kira saya kasih hadiah apa ya",
+            "apakah anda bisa berikan saran lain untuk mendapatkan hati si dia",
+            "saya makan nasi goreng dan terima kasih rekomendasinya",
+            "tolong buatkan kode python untuk aplikasi kasir",
+            "rekomendasi saham dan investasi crypto yang bagus tahun ini",
+            "bantu kerjakan tugas matematika integral dan sejarah",
+            "film bioskop dan game mobile apa yang seru minggu ini?",
+            "bagaimana prediksi cuaca dan lokasi wisata di bandung?",
+            "siapa calon presiden terbaik menurut informasi politik hari ini?",
+            "tolong perhatikan komunikasi dan hati-hati di jalan",
+            "halo kawan",
+        ]:
+            self.assertFalse(
+                PredictionService.detect_consultation_needed(non_medical),
+                f"Should not trigger referral for: {non_medical}",
+            )
+
+        for clinical in [
+            "saya punya diabetes dan gula darah tinggi",
+            "saya ibu menyusui, butuh berapa kalori?",
+            "apakah makanan ini aman untuk penyakit hati dan liver?",
+            "saya sering nyeri dada dan sesak napas",
+        ]:
+            self.assertTrue(
+                PredictionService.detect_consultation_needed(clinical),
+                f"Should trigger referral for: {clinical}",
+            )
+
+    @patch("api.services.prediction_service.CoachSessionModel.update")
+    @patch("api.services.prediction_service.CoachMessageModel.create_many")
+    @patch("api.services.prediction_service.call_ninerouter", return_value="Maaf, saya hanya membantu topik gizi dan pola makan sehat. Ada pertanyaan soal nutrisi hari ini?")
+    @patch("api.services.prediction_service.PredictionService._build_nutrition_context")
+    @patch("api.services.prediction_service.CoachMessageModel.find_by_session", return_value=[])
+    @patch("api.services.prediction_service.CoachSessionModel.find_by_id_and_user")
+    def test_prediction_chat_enforces_off_topic_guardrail_in_system_prompt(
+        self, mock_sess, _mock_msgs, mock_nut, mock_9r, mock_create_many, mock_update
+    ):
+        mock_sess.return_value = {"id": "s2", "user_id": "user-a", "title": "Sesi NutriCoach"}
+        mock_nut.return_value = {"target_calories": 2000, "total_cal": 0, "total_protein": 0, "total_carbs": 0, "total_fat": 0}
+        mock_create_many.side_effect = lambda rows: rows
+        mock_update.return_value = {"id": "s2", "user_id": "user-a", "title": "Bantu coding", "updated_at": "2026-11-29T00:00:00Z"}
+
+        off_topic_prompts = [
+            "tolong buatkan kode python untuk aplikasi kasir",
+            "rekomendasi investasi saham paling cuan minggu ini",
+            "bantu saya pilih kado ulang tahun buat pacar",
+            "siapa pemenang pemilu dan berita politik hari ini?",
+        ]
+
+        with patch.dict("os.environ", {"NINEROUTER_API_KEY": "nr-test"}):
+            for prompt in off_topic_prompts:
+                mock_9r.reset_mock()
+                out = PredictionService.chat("user-a", "s2", prompt)
+
+                sent = mock_9r.call_args[0][0]
+                sys_content = sent[0]["content"]
+                self.assertEqual(sent[0]["role"], "system")
+                self.assertIn("RUANG LINGKUP", sys_content)
+                self.assertIn("HANYA dalam Bahasa Indonesia", sys_content)
+                self.assertIn("keuangan/investasi", sys_content)
+                self.assertIn("pemrograman/IT", sys_content)
+                self.assertIn("politik", sys_content)
+                self.assertNotIn(prompt, sys_content)
+                self.assertEqual(sent[-1], {"role": "user", "content": prompt})
+                self.assertFalse(out["needs_consultation"])
+
+    @patch("api.services.prediction_service.CoachSessionModel.update")
+    @patch("api.services.prediction_service.CoachMessageModel.create_many")
+    @patch("api.services.prediction_service.call_ninerouter", return_value="Fokus defisit kalori sehat ya!")
+    @patch("api.services.prediction_service.PredictionService._build_nutrition_context")
+    @patch("api.services.prediction_service.CoachMessageModel.find_by_session")
+    @patch("api.services.prediction_service.CoachSessionModel.find_by_id_and_user")
+    def test_prediction_chat_sends_multi_turn_history_and_goal_without_disclaimer_pollution(
+        self, mock_sess, mock_msgs, mock_nut, mock_9r, mock_create_many, mock_update
+    ):
+        mock_sess.return_value = {"id": "s1", "user_id": "user-a", "title": "Diet sehat"}
+        mock_msgs.return_value = [
+            {"sender": "user", "message": "Halo kawan"},
+            {
+                "sender": "ai",
+                "message": "Halo!\n\nRekomendasi ini berdasarkan data konsumsi dan goal kamu. Untuk kondisi kesehatan khusus, disarankan konsultasi dengan Nutritionist.",
+            },
+        ]
+        mock_nut.return_value = {
+            "target_calories": 2200,
+            "total_cal": 500,
+            "total_protein": 25,
+            "total_carbs": 60,
+            "total_fat": 15,
+            "total_fiber": 6,
+            "goal": "lose",
+            "weight": 78,
+            "height": 172,
+            "meals_today": ["Nasi Goreng"],
+        }
+        mock_create_many.side_effect = lambda rows: rows
+        mock_update.return_value = {"id": "s1", "user_id": "user-a", "title": "Diet sehat", "updated_at": "2026-11-29T00:00:00Z"}
+
+        with patch.dict("os.environ", {"NINEROUTER_API_KEY": "nr-test"}):
+            out = PredictionService.chat("user-a", "s1", "Bagaimana menu makan malam untuk diet saya?")
+
+        sent_messages = mock_9r.call_args[0][0]
+        self.assertGreaterEqual(mock_9r.call_args.kwargs["max_tokens"], 500)
+        # System prompt must hold goal & TDEE label, never raw user history or "(BMR)"
+        self.assertEqual(sent_messages[0]["role"], "system")
+        self.assertIn("Menurunkan berat badan", sent_messages[0]["content"])
+        self.assertIn("Target Kalori Harian", sent_messages[0]["content"])
+        self.assertNotIn("(BMR)", sent_messages[0]["content"])
+        self.assertNotIn("Halo kawan", sent_messages[0]["content"])
+        # History must use proper multi-turn roles with legacy disclaimer stripped
+        self.assertEqual(sent_messages[1], {"role": "user", "content": "Halo kawan"})
+        self.assertEqual(sent_messages[2], {"role": "assistant", "content": "Halo!"})
+        self.assertEqual(sent_messages[3]["role"], "user")
+        # Saved reply must not glue redundant disclaimer text
+        self.assertEqual(out["reply"], "Fokus defisit kalori sehat ya!")
+        self.assertFalse(out["needs_consultation"])
+
     # ── Profile Update Strips Password/Token, Validates Bounds & Invalidates Cache ──
     def test_profile_update_strips_secrets_validates_bounds_and_invalidates_cache(self):
         tdee = ProfileService.calculate_tdee({
@@ -433,6 +700,91 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertNotIn("token", res["data"])
         self.assertIsNone(app_cache.get(dash_key))
 
+    def test_profile_rbac_validation_tdee_floor_and_auth_cache_invalidation(self):
+        # 1. Nutritionist must be blocked with 403 on profile endpoints
+        self.client.force_authenticate(user=self.nutritionist)
+        self.assertEqual(self.client.get("/api/profile/").status_code, 403)
+        self.assertEqual(self.client.put("/api/profile/update/", {"full_name": "Dr"}, format="json").status_code, 403)
+
+        # 2. TDEE enforces 1200 kcal clinical floor and treats gender=None as male
+        low_tdee = ProfileService.calculate_tdee({
+            "weight": 10, "height": 40, "age": 140,
+            "gender": "female", "activity_level": "sedentary", "goal": "lose",
+        })
+        self.assertEqual(low_tdee, 1200)
+        none_gender_tdee = ProfileService.calculate_tdee({
+            "weight": 60, "height": 170, "age": 22,
+            "gender": None, "activity_level": "moderate", "goal": "maintain",
+        })
+        self.assertEqual(none_gender_tdee, 2414)
+
+        # 3. Validation rejects blank full_name, booleans, fractional age, and non-finite floats
+        for bad_payload in [
+            {"full_name": "   "},
+            {"age": True},
+            {"age": 22.5},
+            {"weight": float("inf")},
+        ]:
+            with self.assertRaises(ValueError):
+                ProfileService.update_profile(self.patient_a, bad_payload)
+
+        # 4. Missing user row raises ValueError instead of crashing on UserModel.create
+        with patch("api.services.profile_service.UserModel.find_by_id", return_value=None):
+            with self.assertRaises(ValueError):
+                ProfileService.update_profile(self.patient_a, {"full_name": "Budi"})
+
+        # 5. Decimal comma normalization, clearing metric, and auth_token cache invalidation
+        tok = "usr_profile_cache_tok"
+        app_cache.set(app_cache.key_auth_token(tok), {"id": "user-a", "full_name": "Old"}, 60)
+        app_cache.set(app_cache.key_profile("user-a"), {"user_id": "user-a"}, 60)
+        with patch("api.services.profile_service.UserModel.find_by_id", return_value={"id": "user-a", "age": 25}), \
+             patch("api.services.profile_service.UserModel.update") as mock_update:
+            mock_update.return_value = {"id": "user-a", "weight": 65.5, "age": None}
+            ProfileService.update_profile(
+                self.patient_a,
+                {"weight": "65,5", "age": None},
+                auth_token=tok,
+            )
+
+        updated_fields = mock_update.call_args[0][1]
+        self.assertEqual(updated_fields["weight"], 65.5)
+        self.assertIsNone(updated_fields["age"])
+        self.assertIsNone(updated_fields["daily_calorie_target"])
+        self.assertIsNone(app_cache.get(app_cache.key_profile("user-a")))
+        self.assertIsNone(app_cache.get(app_cache.key_auth_token(tok)))
+
+    def test_profile_zero_sentinel_normalization_and_register_shared_validation(self):
+        # 1. DB sentinel 0 on age/weight/height must normalize to None on read and update
+        with patch("api.services.profile_service.UserModel.find_by_id", return_value={
+            "id": "user-a", "full_name": "Alice", "age": 0, "weight": 0, "height": 0, "password": "secret",
+        }):
+            prof = ProfileService.get_profile(self.patient_a)
+        self.assertEqual(prof["user_id"], "user-a")
+        self.assertIsNone(prof["age"])
+        self.assertIsNone(prof["weight"])
+        self.assertIsNone(prof["height"])
+        self.assertNotIn("password", prof)
+
+        with patch("api.services.profile_service.UserModel.find_by_id", return_value={"id": "user-a", "age": 0}), \
+             patch("api.services.profile_service.UserModel.update", return_value={
+                 "id": "user-a", "full_name": "Alice Baru", "age": 0, "weight": 0, "height": 0, "token": "tok",
+             }):
+            upd = ProfileService.update_profile(self.patient_a, {"full_name": "Alice Baru"})
+        self.assertEqual(upd["data"]["user_id"], "user-a")
+        self.assertIsNone(upd["data"]["age"])
+        self.assertNotIn("token", upd["data"])
+
+        # 2. AuthService.register reuses ProfileService validation (rejects bool, parses comma decimal)
+        with patch("api.services.auth_service.UserModel.find_by_username", return_value=None), \
+             patch("api.services.auth_service.supabase.select", return_value=[]), \
+             patch("api.services.auth_service.UserModel.find_by_email", return_value=None):
+            with self.assertRaises(ValueError):
+                AuthService.register("newuser1", "new1@test.id", "StrongPass1!", extra_data={"age": True})
+
+            with patch("api.services.auth_service.UserModel.create", return_value={"id": "new-id"}) as mock_create:
+                AuthService.register("newuser2", "new2@test.id", "StrongPass1!", extra_data={"weight": "65,5"})
+                self.assertEqual(mock_create.call_args[0][0]["weight"], 65.5)
+
     # ── Webhook Fails Closed & Readiness Check ──
     def test_webhook_fails_closed_without_secret(self):
         with self.assertRaises(PermissionError):
@@ -444,6 +796,170 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         resp = self.client.get("/api/ready/")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["status"], "ready")
+
+    # ── Scan AI: Full-Mode Default, RBAC, Parsers, Resize, Video Cleanup & Human Filter ──
+    def test_detect_food_defaults_to_full_mode_enforces_size_limit_and_blocks_nutritionist(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Nutritionist must be blocked (403) on patient-only detection endpoints
+        self.client.force_authenticate(user=self.nutritionist)
+        self.assertEqual(self.client.post("/api/detect-food/", {}).status_code, 403)
+        self.assertEqual(self.client.post("/api/detect-frame/", {}, format="json").status_code, 403)
+        self.assertEqual(self.client.post("/api/detect-video/", {}).status_code, 403)
+
+        # Patient upload without ?fast= must invoke full AI mode (fast_mode=False)
+        self.client.force_authenticate(user=self.patient_a)
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color=(180, 120, 60)).save(buf, format="JPEG")
+        upload = SimpleUploadedFile("meal.jpg", buf.getvalue(), content_type="image/jpeg")
+
+        with patch(
+            "api.controllers.detection_controller.DetectionService.detect_frame",
+            return_value={"detections": [], "person_detected": True},
+        ) as mock_det:
+            resp = self.client.post("/api/detect-food/", {"image": upload}, format="multipart")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(mock_det.call_args.kwargs.get("fast_mode"), False)
+        body = resp.json()
+        self.assertEqual(body["data"], [])
+        self.assertEqual(body["detections"], [])
+        self.assertTrue(body["person_detected"])
+
+        # Oversized base64 frame (>10MB binary / >14MB base64) must return 413
+        oversized = "A" * (int(10 * 1024 * 1024 * 1.4) + 64)
+        resp_big = self.client.post("/api/detect-frame/", {"frame": oversized}, format="json")
+        self.assertEqual(resp_big.status_code, 413)
+
+    def test_detection_nutrition_parsers_clamp_invalid_numbers_extract_json_and_resize_images(self):
+        from api.services import detection_nutrition
+
+        # Prose-wrapped JSON with invalid/negative/NaN numbers must parse safely and clamp
+        prose_portion = 'Berikut estimasinya:\n{"portion_grams": -50, "fiber_per_100g": "NaN", "sugar_per_100g": 999}\nSemoga membantu!'
+        parsed_portion = detection_nutrition.parse_portion_response(prose_portion)
+        self.assertEqual(parsed_portion, {"portion_grams": 100.0, "fiber_per_100g": 0.0, "sugar_per_100g": 100.0})
+
+        prose_ai = 'Hasil:\n{"food_name": "Nasi Goreng", "food_portion": {"serving_size": 250, "serving_unit": "g"}, "food_nutrition": {"calories": -10, "protein": 12.5, "carbs": 99999, "fat": "Infinity", "fiber": 2, "sugar": 4}}'
+        parsed_ai = detection_nutrition.parse_ai_nutrition_response(prose_ai, "ai_9router")
+        self.assertIsNotNone(parsed_ai)
+        self.assertEqual(parsed_ai["calories"], 0.0)
+        self.assertEqual(parsed_ai["protein"], 12.5)
+        self.assertEqual(parsed_ai["carbs"], 5000.0)
+        self.assertEqual(parsed_ai["fat"], 0.0)
+        self.assertEqual(parsed_ai["serving_size"], 250.0)
+
+        # Large PIL images must be resized to <=800px before being passed to AI providers
+        huge_img = Image.new("RGB", (2400, 1600), color=(200, 150, 100))
+        captured_bytes = {}
+
+        def fake_9router(_msgs, timeout=20, image_bytes=None, reasoning_effort=None):
+            captured_bytes["data"] = image_bytes
+            return '{"portion_grams": 180, "fiber_per_100g": 3.2, "sugar_per_100g": 1.5}'
+
+        with patch("api.services.detection_nutrition.is_ninerouter_configured", return_value=True), \
+             patch("api.services.detection_nutrition.call_ninerouter", side_effect=fake_9router):
+            res = detection_nutrition.estimate_portion_and_extras("nasi_goreng", pil_image=huge_img)
+
+        self.assertEqual(res["portion_grams"], 180.0)
+        sent_img = Image.open(io.BytesIO(captured_bytes["data"]))
+        self.assertLessEqual(max(sent_img.size), 800)
+
+    def test_process_video_releases_capture_and_removes_temp_file_on_error(self):
+        import os
+        from unittest.mock import MagicMock
+        import numpy as np
+
+        created_paths = []
+        fake_cap = MagicMock()
+        fake_cap.isOpened.return_value = True
+        fake_cap.get.side_effect = [25.0, 10, 320, 240]
+        fake_cap.read.return_value = (True, np.zeros((240, 320, 3), dtype=np.uint8))
+
+        def fake_capture(path):
+            created_paths.append(path)
+            return fake_cap
+
+        class DummyUpload:
+            name = "meal.mp4"
+            def chunks(self):
+                yield b"fake-video-bytes"
+            def read(self):
+                return b"fake-video-bytes"
+
+        with patch("cv2.VideoCapture", side_effect=fake_capture), \
+             patch.object(DetectionService, "detect_frame", side_effect=RuntimeError("inference boom")):
+            with self.assertRaises(RuntimeError):
+                DetectionService.process_video(DummyUpload())
+
+        fake_cap.release.assert_called_once()
+        self.assertEqual(len(created_paths), 1)
+        self.assertFalse(os.path.exists(created_paths[0]))
+
+    def test_human_false_positive_suppresses_face_and_high_iou_boxes(self):
+        person_boxes = [[100, 50, 300, 450]]
+        # Box overlapping person head area (top 45% of person box) must be suppressed
+        self.assertTrue(DetectionService._is_human_false_positive([140, 70, 260, 190], person_boxes))
+        # Distant food plate on table outside person box must be preserved
+        self.assertFalse(DetectionService._is_human_false_positive([420, 300, 580, 440], person_boxes))
+
+    def test_detect_frame_uses_ai_food_name_when_csv_misses(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        fake_box = SimpleNamespace(
+            conf=[SimpleNamespace(item=lambda: 0.88)],
+            cls=[SimpleNamespace(item=lambda: 0)],
+            xyxy=[SimpleNamespace(tolist=lambda: [10.0, 10.0, 50.0, 50.0])],
+        )
+        fake_res = SimpleNamespace(boxes=[fake_box], names={0: "beshbarmak"})
+        fake_model = MagicMock(return_value=[fake_res])
+
+        with patch.object(DetectionService, "get_model", return_value=fake_model), \
+             patch.object(DetectionService, "get_person_model", return_value=None), \
+             patch(
+                 "api.services.detection_nutrition.get_nutrition_data",
+                 return_value={"calories": 420.0, "source": "ai_9router", "ai_food_name": "Beshbarmak Daging"},
+             ):
+            out = DetectionService.detect_frame(Image.new("RGB", (100, 100)), fast_mode=False)
+
+        self.assertEqual(out["detections"][0]["food_name"], "Beshbarmak Daging")
+
+    # ── NutriCoach & Consultation Regression Guards ──
+    def test_coach_session_title_null_chat_404_pagination_and_cache_invalidation(self):
+        self.client.force_authenticate(user=self.patient_a)
+
+        with patch("api.services.prediction_service.CoachSessionModel.create", side_effect=lambda row: {"id": SAMPLE_UUID, **row}) as mock_create:
+            resp = self.client.post("/api/coach/sessions/create/", {"title": None}, format="json")
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(mock_create.call_args[0][0]["title"], "Sesi NutriCoach")
+
+        with patch("api.services.prediction_service.CoachSessionModel.find_by_user", return_value=[]) as mock_list:
+            resp_page = self.client.get("/api/coach/sessions/?limit=20&offset=40")
+        self.assertEqual(resp_page.status_code, 200)
+        self.assertEqual(mock_list.call_args.kwargs, {"limit": 20, "offset": 40})
+
+        with patch("api.services.prediction_service.CoachSessionModel.find_by_id_and_user", return_value=None):
+            resp_404 = self.client.post(f"/api/coach/sessions/{SAMPLE_UUID}/chat/", {"message": "Halo"}, format="json")
+        self.assertEqual(resp_404.status_code, 404)
+
+    def test_consultation_service_validates_notes_and_invalidates_cache_after_write(self):
+        with patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value={"id": "c1", "user_id": "user-a"}):
+            with self.assertRaises(ValueError):
+                ConsultationService.update_consultation("c1", {"nutritionist_notes": 12345}, self.nutritionist)
+            with self.assertRaises(ValueError):
+                ConsultationService.update_consultation("c1", {"nutritionist_notes": "x" * 5001}, self.nutritionist)
+
+        # Cache must NOT be invalidated before DB write succeeds
+        app_cache.set(app_cache.key_consultations_list(), [{"id": "old"}], 30)
+        app_cache.set(app_cache.key_user_consultations("user-a"), [{"id": "old"}], 30)
+        with patch("api.services.consultation_service.ConsultationModel.create", side_effect=RuntimeError("db down")):
+            with self.assertRaises(RuntimeError):
+                ConsultationService.create_consultation("user-a", "Butuh bantuan gizi")
+        self.assertIsNotNone(app_cache.get(app_cache.key_consultations_list()))
+
+        with patch("api.services.consultation_service.ConsultationModel.create", side_effect=lambda row: {"id": "c2", **row}):
+            ConsultationService.create_consultation("user-a", "Butuh bantuan gizi")
+        self.assertIsNone(app_cache.get(app_cache.key_consultations_list()))
+        self.assertIsNone(app_cache.get(app_cache.key_user_consultations("user-a")))
 
 
 if __name__ == "__main__":

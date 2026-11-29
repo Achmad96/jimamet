@@ -70,9 +70,9 @@ DATABASES = {
     }
 }
 
-# Upload limits aligned with detection_controller (10 MB image base64 ~ 14 MB JSON)
-DATA_UPLOAD_MAX_MEMORY_SIZE = 15 * 1024 * 1024
-FILE_UPLOAD_MAX_MEMORY_SIZE = 15 * 1024 * 1024
+# Upload limits aligned with detection_controller (25 MB video + multipart overhead)
+DATA_UPLOAD_MAX_MEMORY_SIZE = 26 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 26 * 1024 * 1024
 
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
 if REDIS_URL:
@@ -175,6 +175,8 @@ REST_FRAMEWORK = {
         "auth_login": "10/min",
         "auth_register": "5/hour",
         "coach_chat": "25/min",
+        "consultation_create": "10/min",
+        "consultation_chat": "60/min",
         "detect_food": "30/min",
         "detect_frame": "180/min",
         "detect_video": "5/min",

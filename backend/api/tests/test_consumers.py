@@ -61,12 +61,15 @@ class TestWebSocketConsumers(unittest.TestCase):
             err = await comm.receive_json_from()
             self.assertEqual(err.get("type"), "error")
 
-            # Valid message broadcasts with server-derived sender
+            # Heartbeat ping returns pong
+            await comm.send_json_to({"type": "ping", "ts": 99})
+            pong = await comm.receive_json_from()
+            self.assertEqual(pong, {"type": "pong", "ts": 99})
+
+            # Direct WS chat writes must be rejected so REST stays the single persisted path
             await comm.send_json_to({"message": "Halo dok", "sender": "nutritionist"})
-            msg = await comm.receive_json_from()
-            self.assertEqual(msg["type"], "chat_message")
-            self.assertEqual(msg["sender"], "user")
-            self.assertEqual(msg["message"], "Halo dok")
+            rejected = await comm.receive_json_from()
+            self.assertEqual(rejected.get("type"), "error")
             await comm.disconnect()
 
             # Replaying the exact same single-use ws_token must be rejected (4401)
@@ -95,6 +98,18 @@ class TestWebSocketConsumers(unittest.TestCase):
             pong = await authed.receive_json_from()
             self.assertEqual(pong, {"type": "pong", "ts": 12345})
             await authed.disconnect()
+
+        async_to_sync(run)()
+
+    def test_detection_stream_ws_rejects_nutritionist_role(self):
+        doc_ticket = sign_ws_token(self.nutritionist)
+
+        async def run():
+            comm = WebsocketCommunicator(self.app, f"/ws/detect-stream/?ws_token={doc_ticket}")
+            connected, code = await comm.connect()
+            self.assertFalse(connected)
+            self.assertEqual(code, 4403)
+            await comm.disconnect()
 
         async_to_sync(run)()
 

@@ -6,6 +6,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.permissions import BasePermission
 
 from api.supabase_client import supabase
 from api import cache as app_cache
@@ -26,11 +27,6 @@ def hash_password(raw_password: str) -> str:
 def verify_password(raw_password: str, hashed: str) -> bool:
     """Verifikasi password plain text terhadap hash-nya."""
     return _check_password(raw_password, hashed)
-
-
-def generate_token() -> str:
-    """Generate token sesi acak yang aman secara kriptografis."""
-    return secrets.token_hex(20)
 
 
 def sign_user_token(user_id: str) -> str:
@@ -257,3 +253,13 @@ class SupabaseTokenAuthentication(BaseAuthentication):
 
     def authenticate_header(self, request):
         return "Token"
+
+
+class IsPatientUser(BasePermission):
+    """Allow only regular patient accounts (blocks nutritionists from patient-only endpoints)."""
+
+    message = "Endpoint ini hanya tersedia untuk akun pasien."
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        return bool(user and user.is_authenticated and getattr(user, "role", "user") != "nutritionist")

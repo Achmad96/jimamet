@@ -31,9 +31,9 @@ CREATE TABLE public.users (
     id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     username             TEXT UNIQUE NOT NULL,
     full_name            TEXT NOT NULL DEFAULT '',
-    age                  INTEGER DEFAULT 0,
-    height               DECIMAL DEFAULT 0,
-    weight               DECIMAL DEFAULT 0,
+    age                  INTEGER DEFAULT NULL,
+    height               DECIMAL DEFAULT NULL,
+    weight               DECIMAL DEFAULT NULL,
     gender               TEXT DEFAULT 'male',
     activity_level       TEXT DEFAULT 'moderate',
     goal                 TEXT DEFAULT 'maintain',
@@ -44,21 +44,7 @@ CREATE TABLE public.users (
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 3. Daily Summary (one record per user per day)
--- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE public.daily_summary (
-    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id        UUID REFERENCES public.users(id) ON DELETE CASCADE,
-    date           DATE NOT NULL,
-    total_calories DECIMAL DEFAULT 0,
-    total_protein  DECIMAL DEFAULT 0,
-    total_fat      DECIMAL DEFAULT 0,
-    total_carbs    DECIMAL DEFAULT 0,
-    UNIQUE(user_id, date)
-);
-
--- ═══════════════════════════════════════════════════════════════════════════
--- 4. Images
+-- 3. Images
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.images (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -85,18 +71,7 @@ CREATE TABLE public.food_records (
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 6. Recommendations
--- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE public.recommendations (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id             UUID REFERENCES public.users(id) ON DELETE CASCADE,
-    recommendation_type TEXT CHECK (recommendation_type IN ('deficit', 'surplus', 'maintain')),
-    content             TEXT NOT NULL,
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- ═══════════════════════════════════════════════════════════════════════════
--- 7. Nutritionists
+-- 5. Nutritionists
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.nutritionists (
     id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -161,10 +136,8 @@ CREATE TABLE public.coach_messages (
 -- 12. Enable Row Level Security for all tables
 -- ═══════════════════════════════════════════════════════════════════════════
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.daily_summary ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.images ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.food_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.recommendations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.nutritionists ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.consultations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.consultation_messages ENABLE ROW LEVEL SECURITY;

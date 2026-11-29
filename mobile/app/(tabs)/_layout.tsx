@@ -1,8 +1,15 @@
-import React from 'react';
+import type { ComponentProps } from 'react';
 import { StyleSheet, Platform } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+
+type FeatherName = ComponentProps<typeof Feather>['name'];
+
+function tabIcon(name: FeatherName) {
+  return ({ color }: { color: unknown }) => (
+    <Feather name={name} size={21} color={typeof color === 'string' ? color : undefined} />
+  );
+}
 
 export default function TabLayout() {
   return (
@@ -10,7 +17,7 @@ export default function TabLayout() {
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: '#0d631b',
-        tabBarInactiveTintColor: '#707a6c',
+        tabBarInactiveTintColor: '#525b50',
         tabBarStyle: styles.tabBar,
         tabBarLabelStyle: styles.tabBarLabel,
         tabBarItemStyle: styles.tabBarItem,
@@ -21,7 +28,7 @@ export default function TabLayout() {
         options={{
           title: 'Dashboard',
           tabBarLabel: 'Dashboard',
-          tabBarIcon: ({ color }) => <Feather name="grid" size={21} color={color as any} />,
+          tabBarIcon: tabIcon('grid'),
         }}
       />
       <Tabs.Screen
@@ -29,7 +36,7 @@ export default function TabLayout() {
         options={{
           title: 'Scan AI',
           tabBarLabel: 'Scan AI',
-          tabBarIcon: ({ color }) => <Feather name="camera" size={21} color={color as any} />,
+          tabBarIcon: tabIcon('camera'),
         }}
       />
       <Tabs.Screen
@@ -37,7 +44,7 @@ export default function TabLayout() {
         options={{
           title: 'Histori',
           tabBarLabel: 'Histori',
-          tabBarIcon: ({ color }) => <Feather name="clock" size={21} color={color as any} />,
+          tabBarIcon: tabIcon('clock'),
         }}
       />
       <Tabs.Screen
@@ -45,7 +52,7 @@ export default function TabLayout() {
         options={{
           title: 'NutriCoach',
           tabBarLabel: 'NutriCoach',
-          tabBarIcon: ({ color }) => <Feather name="message-square" size={21} color={color as any} />,
+          tabBarIcon: tabIcon('message-square'),
         }}
       />
       <Tabs.Screen
@@ -53,7 +60,7 @@ export default function TabLayout() {
         options={{
           title: 'Profil',
           tabBarLabel: 'Profil',
-          tabBarIcon: ({ color }) => <Feather name="user" size={21} color={color as any} />,
+          tabBarIcon: tabIcon('user'),
         }}
       />
     </Tabs>

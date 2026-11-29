@@ -15,6 +15,14 @@ class CoachChatRateThrottle(UserRateThrottle):
     scope = "coach_chat"
 
 
+class ConsultationCreateRateThrottle(UserRateThrottle):
+    scope = "consultation_create"
+
+
+class ConsultationChatRateThrottle(UserRateThrottle):
+    scope = "consultation_chat"
+
+
 class DetectFoodRateThrottle(UserRateThrottle):
     scope = "detect_food"
 

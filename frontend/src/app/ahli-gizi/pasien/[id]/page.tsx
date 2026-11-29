@@ -226,7 +226,7 @@ export default function ConsultationChatPage() {
     setChatInput("");
 
     try {
-      const { ok, data } = await apiSendChat(consultationId, text, "nutritionist");
+      const { ok, data } = await apiSendChat(consultationId, text);
       if (ok) {
         setChatMsgs((prev) => {
           const id = data?.id || `local-${Date.now()}`;
@@ -266,7 +266,7 @@ export default function ConsultationChatPage() {
     
     // Kirim pesan penutup ke user (server otomatis broadcast ke WebSocket)
     const closingText = "✅ Konsultasi ini telah diselesaikan oleh Ahli Gizi. Terima kasih telah menggunakan layanan NutriCoach! Jaga kesehatan selalu ya. 😊";
-    await apiSendChat(consultationId, closingText, "nutritionist");
+    await apiSendChat(consultationId, closingText);
     
     // Update status menjadi completed
     await apiUpdateConsultation(consultationId, { status: "completed" });
@@ -304,7 +304,7 @@ export default function ConsultationChatPage() {
 
     // Kirim pesan pembuka ke user (server otomatis broadcast ke WebSocket)
     const welcomeText = `Halo! Saya Ahli Gizi ${nama.trim()} yang akan membantu Anda hari ini. Ada keluhan atau pertanyaan apa yang bisa saya bantu?`;
-    const { ok, data } = await apiSendChat(consultationId, welcomeText, "nutritionist");
+    const { ok, data } = await apiSendChat(consultationId, welcomeText);
 
     if (ok) {
       setChatMsgs((prev) => {

@@ -1,31 +1,89 @@
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
+  Image,
   StyleSheet,
   ScrollView,
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
-import { apiListFoodRecords, registerCacheReset } from '@/lib/api';
+import { apiListFoodRecords, apiDeleteFoodRecord, registerCacheReset } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
+
+const PAGE_SIZE = 100;
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+interface RawFoodRecord {
+  id?: string;
+  recorded_at?: string;
+  food_name?: string;
+  calories?: number | string;
+  protein?: number | string;
+  carbs?: number | string;
+  fat?: number | string;
+  images?: { file_path?: string | null } | null;
+}
 
 interface MealRecord {
   id: string;
-  dateStr: string;
-  timeStr: string;
-  rawDate: Date;
+  canDelete: boolean;
+  dateKey: string;
+  dateLabel: string;
+  timeLabel: string;
   name: string;
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
-  imageUrl?: string | null;
+  imageUrl: string | null;
+}
+
+function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+function toWibParts(date: Date): { dateKey: string; dateLabel: string; timeLabel: string } {
+  if (Number.isNaN(date.getTime())) {
+    return { dateKey: '', dateLabel: 'Tanggal tidak diketahui', timeLabel: '--.--' };
+  }
+  const wib = new Date(date.getTime() + WIB_OFFSET_MS);
+  const y = wib.getUTCFullYear();
+  const m = wib.getUTCMonth();
+  const d = wib.getUTCDate();
+  const hh = String(wib.getUTCHours()).padStart(2, '0');
+  const mm = String(wib.getUTCMinutes()).padStart(2, '0');
+  return {
+    dateKey: `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+    dateLabel: `${d} ${MONTHS_ID[m]} ${y}`,
+    timeLabel: `${hh}.${mm}`,
+  };
+}
+
+function mapFoodRecord(r: RawFoodRecord, idx: number): MealRecord {
+  const parsed = r.recorded_at ? new Date(r.recorded_at) : new Date(NaN);
+  const { dateKey, dateLabel, timeLabel } = toWibParts(parsed);
+  const rawId = typeof r.id === 'string' && r.id.trim().length > 0 ? r.id.trim() : '';
+
+  return {
+    id: rawId || `row-${dateKey}-${idx}`,
+    canDelete: rawId.length > 0,
+    dateKey,
+    dateLabel,
+    timeLabel,
+    name: formatFoodLabel(r.food_name || 'Makanan'),
+    calories: Math.round(Number(r.calories) || 0),
+    protein: round1(Number(r.protein) || 0),
+    carbs: round1(Number(r.carbs) || 0),
+    fat: round1(Number(r.fat) || 0),
+    imageUrl: r.images?.file_path || null,
+  };
 }
 
 let cachedHistoryRecords: MealRecord[] = [];
@@ -38,38 +96,38 @@ export default function HistoryScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(cachedHistoryRecords.length === 0);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [records, setRecords] = useState<MealRecord[]>(cachedHistoryRecords);
+  const requestIdRef = useRef(0);
 
   const loadRecords = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setLoadingMore(false);
+    setError(null);
     try {
-      const { ok, data } = await apiListFoodRecords();
+      const { ok, data } = await apiListFoodRecords({ limit: PAGE_SIZE, offset: 0 });
+      if (requestIdRef.current !== reqId) return;
       if (ok && Array.isArray(data)) {
-        const mapped: MealRecord[] = data.map((r: any) => {
-          const dateVal = new Date(r.recorded_at || r.consumed_at || r.tanggal || r.created_at || Date.now());
-          const images = r.images as Record<string, unknown> | null;
-          const imageUrl = (images?.file_path as string | null) || (r.image_url as string | null);
-
-          return {
-            id: r.id || r.id_analysis || String(Math.random()),
-            dateStr: dateVal.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
-            timeStr: dateVal.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-            rawDate: dateVal,
-            name: formatFoodLabel(r.food_name || r.nama_makanan || 'Makanan'),
-            calories: Number(r.calories || r.kalori || 0),
-            protein: Number(r.protein || 0),
-            carbs: Number(r.carbs || r.karbohidrat || 0),
-            fat: Number(r.fat || r.lemak || 0),
-            imageUrl,
-          };
-        });
+        const mapped = (data as RawFoodRecord[]).map(mapFoodRecord);
         setRecords(mapped);
         cachedHistoryRecords = mapped;
+        setHasMore(mapped.length === PAGE_SIZE);
+      } else {
+        setError((data as { error?: string })?.error || 'Gagal memuat riwayat makanan.');
       }
     } catch {
-      // Ignore network errors gracefully
+      if (requestIdRef.current === reqId) {
+        setError('Gagal terhubung ke server. Periksa koneksi Anda.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestIdRef.current === reqId) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -84,33 +142,104 @@ export default function HistoryScreen() {
     loadRecords();
   };
 
-  const now = new Date();
-  const todayDateStr = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    const reqId = requestIdRef.current;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const { ok, data } = await apiListFoodRecords({ limit: PAGE_SIZE, offset: records.length });
+      if (requestIdRef.current !== reqId) return;
+      if (ok && Array.isArray(data)) {
+        const nextRows = (data as RawFoodRecord[]).map((r, i) => mapFoodRecord(r, records.length + i));
+        setRecords((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          const merged = [...prev, ...nextRows.filter((item) => !seen.has(item.id))];
+          cachedHistoryRecords = merged;
+          return merged;
+        });
+        setHasMore(nextRows.length === PAGE_SIZE);
+      } else {
+        setError((data as { error?: string })?.error || 'Gagal memuat riwayat lainnya.');
+      }
+    } catch {
+      if (requestIdRef.current === reqId) {
+        setError('Gagal terhubung ke server saat memuat halaman berikutnya.');
+      }
+    } finally {
+      if (requestIdRef.current === reqId) {
+        setLoadingMore(false);
+      }
+    }
+  };
+
+  const confirmDelete = (meal: MealRecord) => {
+    if (!meal.canDelete || deletingId) return;
+    Alert.alert(
+      'Hapus Catatan',
+      `Hapus "${meal.name}" dari riwayat konsumsi?`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingId(meal.id);
+            try {
+              const { ok } = await apiDeleteFoodRecord(meal.id);
+              if (ok) {
+                setRecords((prev) => {
+                  const next = prev.filter((item) => item.id !== meal.id);
+                  cachedHistoryRecords = next;
+                  return next;
+                });
+              } else {
+                Alert.alert('Gagal', 'Tidak dapat menghapus catatan makanan.');
+              }
+            } catch {
+              Alert.alert('Error', 'Gagal terhubung ke server.');
+            } finally {
+              setDeletingId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const todayWibKey = toWibParts(new Date()).dateKey;
+  const sevenDaysAgoWibKey = toWibParts(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)).dateKey;
+  const queryLower = searchQuery.trim().toLowerCase();
 
   const filtered = records.filter((r) => {
-    const matchSearch = r.name.toLowerCase().includes(searchQuery.toLowerCase());
-    if (!matchSearch) return false;
-
-    if (filter === 'today') {
-      return r.dateStr === todayDateStr;
-    }
-    if (filter === 'week') {
-      const diffMs = now.getTime() - r.rawDate.getTime();
-      return diffMs >= 0 && diffMs <= 7 * 24 * 60 * 60 * 1000;
-    }
+    if (queryLower && !r.name.toLowerCase().includes(queryLower)) return false;
+    if (filter === 'today') return r.dateKey === todayWibKey;
+    if (filter === 'week') return r.dateKey !== '' && r.dateKey >= sevenDaysAgoWibKey;
     return true;
   });
 
-  const totalCal = filtered.reduce((s, i) => s + i.calories, 0);
-  const totalProtein = filtered.reduce((s, i) => s + i.protein, 0);
-  const totalCarbs = filtered.reduce((s, i) => s + i.carbs, 0);
-  const totalFat = filtered.reduce((s, i) => s + i.fat, 0);
+  const totalCal = Math.round(filtered.reduce((s, i) => s + i.calories, 0));
+  const totalProtein = round1(filtered.reduce((s, i) => s + i.protein, 0));
+  const totalCarbs = round1(filtered.reduce((s, i) => s + i.carbs, 0));
+  const totalFat = round1(filtered.reduce((s, i) => s + i.fat, 0));
 
-  const grouped = filtered.reduce<Record<string, MealRecord[]>>((acc, item) => {
-    if (!acc[item.dateStr]) acc[item.dateStr] = [];
-    acc[item.dateStr].push(item);
-    return acc;
-  }, {});
+  const groupMap = new Map<string, { dateKey: string; dateLabel: string; items: MealRecord[] }>();
+  for (const item of filtered) {
+    const existing = groupMap.get(item.dateKey);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      groupMap.set(item.dateKey, { dateKey: item.dateKey, dateLabel: item.dateLabel, items: [item] });
+    }
+  }
+  const grouped = Array.from(groupMap.values());
+
+  const oldestKey = records[records.length - 1]?.dateKey || '';
+  const canLoadMore =
+    hasMore &&
+    (filter === 'all' ||
+      (filter === 'today' && (oldestKey === '' || oldestKey >= todayWibKey)) ||
+      (filter === 'week' && (oldestKey === '' || oldestKey >= sevenDaysAgoWibKey)));
 
   if (loading) {
     return (
@@ -127,37 +256,51 @@ export default function HistoryScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0d631b']} />}
       showsVerticalScrollIndicator={false}
     >
-      {/* ── Header 1:1 with Web ── */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Histori Konsumsi</Text>
-        <Text style={styles.headerSubtitle}>Lihat riwayat asupan makanan Anda.</Text>
+        <Text style={styles.headerSubtitle}>Lihat dan kelola riwayat asupan makanan Anda.</Text>
       </View>
 
-      {/* ── 4 Summary Cards (1:1 with Web) ── */}
+      {error && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity
+            style={styles.retryBtn}
+            onPress={() => {
+              setLoading(true);
+              loadRecords();
+            }}
+            accessibilityRole="button"
+            activeOpacity={0.8}
+          >
+            <Text style={styles.retryBtnText}>Coba Lagi</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       <View style={styles.summaryGrid}>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Total Kalori</Text>
-          <Text style={[styles.summaryVal, { color: '#0d631b' }]}>{totalCal.toLocaleString()}</Text>
+          <Text style={[styles.summaryVal, { color: '#0d631b' }]}>{totalCal.toLocaleString('id-ID')}</Text>
           <Text style={styles.summaryUnit}>kkal</Text>
         </View>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Protein</Text>
-          <Text style={styles.summaryVal}>{Math.round(totalProtein)}</Text>
+          <Text style={styles.summaryVal}>{totalProtein.toLocaleString('id-ID')}</Text>
           <Text style={styles.summaryUnit}>gram</Text>
         </View>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Karbohidrat</Text>
-          <Text style={styles.summaryVal}>{Math.round(totalCarbs)}</Text>
+          <Text style={styles.summaryVal}>{totalCarbs.toLocaleString('id-ID')}</Text>
           <Text style={styles.summaryUnit}>gram</Text>
         </View>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Lemak</Text>
-          <Text style={styles.summaryVal}>{Math.round(totalFat)}</Text>
+          <Text style={styles.summaryVal}>{totalFat.toLocaleString('id-ID')}</Text>
           <Text style={styles.summaryUnit}>gram</Text>
         </View>
       </View>
 
-      {/* ── Toolbar: Filters & Search (1:1 Web) ── */}
       <View style={styles.toolbar}>
         <View style={styles.filterTabs}>
           {(['all', 'today', 'week'] as const).map((key) => {
@@ -168,6 +311,8 @@ export default function HistoryScreen() {
                 key={key}
                 style={[styles.filterTab, active && styles.filterTabActive]}
                 onPress={() => setFilter(key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
                 activeOpacity={0.8}
               >
                 <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>{label}</Text>
@@ -177,56 +322,100 @@ export default function HistoryScreen() {
         </View>
 
         <View style={styles.searchWrapper}>
-          <Feather name="search" size={16} color="#707a6c" style={styles.searchIcon} />
+          <Feather name="search" size={16} color="#525b50" style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
             placeholder="Cari makanan..."
-            placeholderTextColor="#707a6c"
+            placeholderTextColor="#525b50"
+            accessibilityLabel="Cari makanan"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
           {searchQuery ? (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Feather name="x" size={16} color="#707a6c" />
+            <TouchableOpacity
+              style={styles.clearBtn}
+              onPress={() => setSearchQuery('')}
+              accessibilityRole="button"
+              accessibilityLabel="Hapus pencarian"
+              activeOpacity={0.7}
+            >
+              <Feather name="x" size={16} color="#525b50" />
             </TouchableOpacity>
           ) : null}
         </View>
       </View>
 
-      {/* ── History List Grouped by Date (1:1 Web) ── */}
       <View style={styles.historyList}>
-        {Object.entries(grouped).map(([date, items]) => {
-          const dayTotalCal = items.reduce((s, m) => s + m.calories, 0);
+        {grouped.map(({ dateKey, dateLabel, items }) => {
+          const dayTotalCal = Math.round(items.reduce((s, m) => s + m.calories, 0));
 
           return (
-            <View key={date} style={styles.dateGroupCard}>
+            <View key={dateKey || dateLabel} style={styles.dateGroupCard}>
               <View style={styles.dateHeader}>
                 <View style={styles.dateBadge}>
-                  <Text style={styles.dateBadgeText}>{date}</Text>
+                  <Text style={styles.dateBadgeText}>{dateLabel}</Text>
                 </View>
-                <Text style={styles.dateCalText}>{dayTotalCal.toLocaleString()} kkal</Text>
+                <Text style={styles.dateCalText}>{dayTotalCal.toLocaleString('id-ID')} kkal</Text>
               </View>
 
               <View style={styles.mealsTable}>
-                {items.map((meal, index) => (
-                  <View key={meal.id || index} style={styles.mealRow}>
-                    <Text style={styles.mealEmoji}>🍽️</Text>
+                {items.map((meal, idx) => (
+                  <View
+                    key={meal.id}
+                    style={[styles.mealRow, idx < items.length - 1 && styles.mealRowDivider]}
+                  >
+                    {meal.imageUrl && !brokenImages[meal.id] ? (
+                      <Image
+                        source={{ uri: meal.imageUrl }}
+                        style={styles.mealImage}
+                        resizeMode="cover"
+                        onError={() => setBrokenImages((prev) => ({ ...prev, [meal.id]: true }))}
+                      />
+                    ) : (
+                      <View style={styles.mealPlaceholder}>
+                        <Feather name="coffee" size={18} color="#1b5e20" />
+                      </View>
+                    )}
+
                     <View style={styles.mealInfo}>
-                      <Text style={styles.mealName}>{meal.name}</Text>
-                      <Text style={styles.mealTime}>{meal.timeStr}</Text>
+                      <Text style={styles.mealName} numberOfLines={2}>
+                        {meal.name}
+                      </Text>
+                      <Text style={styles.mealTime}>{meal.timeLabel} WIB</Text>
+                      <View style={styles.nutrientPillsContainer}>
+                        <View style={[styles.nutrientPill, styles.pillProtein]}>
+                          <Text style={[styles.nutrientPillText, styles.pillProteinText]}>
+                            P: {meal.protein.toLocaleString('id-ID')}g
+                          </Text>
+                        </View>
+                        <View style={[styles.nutrientPill, styles.pillCarbs]}>
+                          <Text style={[styles.nutrientPillText, styles.pillCarbsText]}>
+                            K: {meal.carbs.toLocaleString('id-ID')}g
+                          </Text>
+                        </View>
+                        <View style={[styles.nutrientPill, styles.pillFat]}>
+                          <Text style={[styles.nutrientPillText, styles.pillFatText]}>
+                            L: {meal.fat.toLocaleString('id-ID')}g
+                          </Text>
+                        </View>
+                      </View>
                     </View>
-                    <View style={styles.nutrientPillsContainer}>
-                      <View style={[styles.nutrientPill, { backgroundColor: 'rgba(46,125,50,0.08)' }]}>
-                        <Text style={[styles.nutrientPillText, { color: '#2e7d32' }]}>P: {Math.round(meal.protein)}g</Text>
-                      </View>
-                      <View style={[styles.nutrientPill, { backgroundColor: 'rgba(76,175,80,0.08)' }]}>
-                        <Text style={[styles.nutrientPillText, { color: '#4caf50' }]}>K: {Math.round(meal.carbs)}g</Text>
-                      </View>
-                      <View style={[styles.nutrientPill, { backgroundColor: 'rgba(255,152,0,0.08)' }]}>
-                        <Text style={[styles.nutrientPillText, { color: '#f57c00' }]}>L: {Math.round(meal.fat)}g</Text>
-                      </View>
+
+                    <View style={styles.mealRight}>
+                      <Text style={styles.mealCal}>{meal.calories.toLocaleString('id-ID')} kkal</Text>
+                      {meal.canDelete && (
+                        <TouchableOpacity
+                          style={[styles.deleteBtn, deletingId === meal.id && styles.btnDisabled]}
+                          onPress={() => confirmDelete(meal)}
+                          disabled={deletingId === meal.id}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Hapus ${meal.name}`}
+                          activeOpacity={0.7}
+                        >
+                          <Feather name="trash-2" size={16} color="#ba1a1a" />
+                        </TouchableOpacity>
+                      )}
                     </View>
-                    <Text style={styles.mealCal}>{Math.round(meal.calories)} kkal</Text>
                   </View>
                 ))}
               </View>
@@ -234,9 +423,25 @@ export default function HistoryScreen() {
           );
         })}
 
-        {filtered.length === 0 && (
+        {canLoadMore && (
+          <TouchableOpacity
+            style={[styles.loadMoreBtn, loadingMore && styles.btnDisabled]}
+            onPress={handleLoadMore}
+            disabled={loadingMore}
+            accessibilityRole="button"
+            activeOpacity={0.85}
+          >
+            {loadingMore ? (
+              <ActivityIndicator size="small" color="#0d631b" />
+            ) : (
+              <Text style={styles.loadMoreText}>Muat Lebih Banyak</Text>
+            )}
+          </TouchableOpacity>
+        )}
+
+        {!error && filtered.length === 0 && (
           <View style={styles.emptyContainer}>
-            <Feather name="clock" size={32} color="#707a6c" />
+            <Feather name="clock" size={32} color="#525b50" />
             <Text style={styles.emptyText}>Tidak ada riwayat makanan yang cocok.</Text>
           </View>
         )}
@@ -276,7 +481,34 @@ const styles = StyleSheet.create({
     color: '#40493d',
   },
 
-  /* Summary 4-Grid */
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: '#ffdad6',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#8c1d18',
+  },
+  retryBtn: {
+    backgroundColor: '#ba1a1a',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  retryBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
   summaryGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -309,10 +541,9 @@ const styles = StyleSheet.create({
   },
   summaryUnit: {
     fontSize: 11,
-    color: '#707a6c',
+    color: '#525b50',
   },
 
-  /* Toolbar */
   toolbar: {
     gap: 12,
   },
@@ -324,7 +555,7 @@ const styles = StyleSheet.create({
   },
   filterTab: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 10,
     alignItems: 'center',
     borderRadius: 8,
   },
@@ -339,7 +570,7 @@ const styles = StyleSheet.create({
   filterTabText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#707a6c',
+    color: '#525b50',
   },
   filterTabTextActive: {
     color: '#0d631b',
@@ -351,8 +582,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#e8e8e8',
     borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 44,
+    paddingLeft: 12,
+    paddingRight: 4,
+    height: 46,
   },
   searchIcon: {
     marginRight: 8,
@@ -362,8 +594,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#1a1c1c',
   },
+  clearBtn: {
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 
-  /* History Date Groups */
   historyList: {
     gap: 16,
   },
@@ -405,19 +642,35 @@ const styles = StyleSheet.create({
     color: '#0d631b',
   },
   mealsTable: {
-    gap: 8,
+    gap: 10,
   },
   mealRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
+    alignItems: 'flex-start',
+    paddingVertical: 6,
     gap: 10,
   },
-  mealEmoji: {
-    fontSize: 20,
+  mealRowDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#f5f5f5',
+  },
+  mealImage: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#eeeeee',
+  },
+  mealPlaceholder: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: 'rgba(27, 94, 32, 0.08)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   mealInfo: {
     flex: 1,
+    gap: 2,
   },
   mealName: {
     fontSize: 14,
@@ -426,28 +679,74 @@ const styles = StyleSheet.create({
   },
   mealTime: {
     fontSize: 11,
-    color: '#707a6c',
-    marginTop: 2,
+    color: '#525b50',
   },
   nutrientPillsContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 4,
+    marginTop: 4,
   },
   nutrientPill: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: 999,
   },
   nutrientPillText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '600',
+  },
+  pillProtein: {
+    backgroundColor: 'rgba(27, 94, 32, 0.09)',
+  },
+  pillProteinText: {
+    color: '#1b5e20',
+  },
+  pillCarbs: {
+    backgroundColor: 'rgba(3, 105, 161, 0.09)',
+  },
+  pillCarbsText: {
+    color: '#0369a1',
+  },
+  pillFat: {
+    backgroundColor: 'rgba(180, 83, 9, 0.1)',
+  },
+  pillFatText: {
+    color: '#b45309',
+  },
+  mealRight: {
+    alignItems: 'flex-end',
+    gap: 4,
   },
   mealCal: {
     fontSize: 13,
     fontWeight: '700',
     color: '#1a1c1c',
-    minWidth: 55,
     textAlign: 'right',
+  },
+  deleteBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  btnDisabled: {
+    opacity: 0.45,
+  },
+  loadMoreBtn: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#0d631b',
+    borderRadius: 12,
+    height: 46,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadMoreText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0d631b',
   },
   emptyContainer: {
     backgroundColor: '#ffffff',
@@ -460,6 +759,6 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
-    color: '#707a6c',
+    color: '#525b50',
   },
 });

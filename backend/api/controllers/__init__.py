@@ -19,7 +19,6 @@ from api.controllers.profile_controller import (
 from api.controllers.analysis_controller import (
     list_food_records,
     create_food_record,
-    get_food_record,
     delete_food_record,
     dashboard_summary,
 )
@@ -52,7 +51,7 @@ __all__ = [
     'health_check', 'readiness_check',
     'register_user', 'login_user', 'logout_user', 'get_current_user', 'get_ws_token', 'supabase_webhook',
     'get_profile', 'update_profile',
-    'list_food_records', 'create_food_record', 'get_food_record', 'delete_food_record',
+    'list_food_records', 'create_food_record', 'delete_food_record',
     'dashboard_summary',
     'create_consultation', 'list_consultations', 'update_consultation', 'delete_consultation', 'get_patient_details',
     'list_chat', 'send_chat', 'delete_chat',

@@ -5,19 +5,22 @@ Thin HTTP layer — delegates to ConsultationService.
 
 import logging
 
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
 from api.services import ConsultationService
+from api.supabase_auth import IsPatientUser
+from api.throttles import ConsultationCreateRateThrottle
 
 logger = logging.getLogger(__name__)
 _SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
+@throttle_classes([ConsultationCreateRateThrottle])
 def create_consultation(request):
     """User (CoachBot) creates a consultation request to nutritionist."""
     try:

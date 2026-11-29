@@ -12,11 +12,11 @@ import profStyles from "@/app/dashboard/profile/profile.module.css";
 
 /* ── Base building blocks ── */
 
-export function SkeletonLine({ className = "", style }: { className?: string; style?: React.CSSProperties }) {
+function SkeletonLine({ className = "", style }: { className?: string; style?: React.CSSProperties }) {
   return <div className={`animate-pulse rounded-md bg-gray-200 ${className}`} style={style} />;
 }
 
-export function SkeletonCircle({ className = "" }: { className?: string }) {
+function SkeletonCircle({ className = "" }: { className?: string }) {
   return <div className={`animate-pulse rounded-full bg-gray-200 ${className}`} />;
 }
 
@@ -31,14 +31,14 @@ export function SkeletonDashboard() {
           <SkeletonLine className="h-8 w-64" />
           <SkeletonLine className="h-4 w-72" />
         </div>
-        <div className={dashStyles.headerActions}>
+        <div>
           <SkeletonLine className="h-9 w-48 rounded-full" />
         </div>
       </div>
 
-      {/* 2 Stat cards (Kalori + Protein) — grid-template-columns: repeat(4, 1fr) with only 2 children */}
+      {/* 4 Stat cards (Kalori, Protein, Karbo, Lemak) */}
       <div className={dashStyles.statCards}>
-        {[...Array(2)].map((_, i) => (
+        {[...Array(4)].map((_, i) => (
           <div key={i} className={dashStyles.statCard}>
             <SkeletonLine className="h-11 w-11 rounded-lg" />
             <div className={dashStyles.statInfo}>
@@ -238,70 +238,6 @@ export function SkeletonProfile() {
   );
 }
 
-/* ── Coach / NutriCoach AI Skeleton ── */
-
-export function SkeletonCoach() {
-  return (
-    <div className="flex bg-white rounded-xl shadow-[0_4px_12px_rgba(0,0,0,0.05)] overflow-hidden" style={{ height: "calc(100vh - 176px)", minHeight: 500 }}>
-      {/* Sidebar */}
-      <aside className="w-[300px] shrink-0 bg-[#f1f8e9] border-r border-[#e0e0e0] flex flex-col">
-        <div className="p-6 border-b border-[rgba(46,125,50,0.1)]">
-          <SkeletonLine className="h-5 w-32 mb-4" />
-          <SkeletonLine className="h-11 w-full rounded-lg" />
-        </div>
-        <div className="flex-1 overflow-hidden p-3 space-y-2">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="rounded-lg p-3.5 space-y-2">
-              <SkeletonLine className="h-4 w-36" />
-              <SkeletonLine className="h-3 w-20" />
-            </div>
-          ))}
-        </div>
-      </aside>
-
-      {/* Chat area */}
-      <div className="flex-1 flex flex-col">
-        {/* Chat header */}
-        <header className="flex items-center gap-3 p-5 border-b border-[#e0e0e0]">
-          <SkeletonCircle className="h-9 w-9" />
-          <div className="space-y-1">
-            <SkeletonLine className="h-4 w-28" />
-            <SkeletonLine className="h-3 w-16" />
-          </div>
-        </header>
-
-        {/* Messages */}
-        <div className="flex-1 p-7 space-y-5 overflow-hidden">
-          <div className="flex justify-start">
-            <div className="rounded-[18px] bg-gray-100 p-4 max-w-[65%] space-y-2">
-              <SkeletonLine className="h-4 w-56" />
-              <SkeletonLine className="h-4 w-40" />
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <div className="rounded-[18px] bg-green-50 p-4 max-w-[50%] space-y-2">
-              <SkeletonLine className="h-4 w-44" />
-            </div>
-          </div>
-          <div className="flex justify-start">
-            <div className="rounded-[18px] bg-gray-100 p-4 max-w-[65%] space-y-2">
-              <SkeletonLine className="h-4 w-64" />
-              <SkeletonLine className="h-4 w-48" />
-              <SkeletonLine className="h-4 w-36" />
-            </div>
-          </div>
-        </div>
-
-        {/* Input area */}
-        <div className="flex gap-3 p-5 border-t border-[#eee]">
-          <SkeletonLine className="h-11 flex-1 rounded-full" />
-          <SkeletonCircle className="h-12 w-12" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /* ── History Skeleton ── */
 
 export function SkeletonHistory() {
@@ -363,40 +299,6 @@ export function SkeletonHistory() {
             </div>
           </div>
         ))}
-      </div>
-    </div>
-  );
-}
-
-/* ── Food Analysis Skeleton ── */
-
-export function SkeletonFoodAnalysis() {
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Header */}
-      <div className="space-y-1">
-        <SkeletonLine className="h-7 w-40" />
-        <SkeletonLine className="h-4 w-72" />
-      </div>
-
-      {/* Two-column layout */}
-      <div className="grid grid-cols-2 items-start gap-8 max-[900px]:grid-cols-1">
-        {/* Left: Upload area */}
-        <div className="bg-white border border-gray-200 rounded-3xl p-9">
-          <div className="border-2 border-dashed border-gray-300 rounded-2xl flex flex-col items-center justify-center text-center py-20 px-12 gap-4">
-            <SkeletonCircle className="h-14 w-14" />
-            <SkeletonLine className="h-5 w-48" />
-            <SkeletonLine className="h-4 w-64" />
-            <SkeletonLine className="h-10 w-36 rounded-lg mt-2" />
-          </div>
-        </div>
-
-        {/* Right: Empty results placeholder */}
-        <div className="bg-gray-50 border border-gray-100 rounded-2xl flex flex-col items-center justify-center text-center py-24 px-12 gap-3">
-          <SkeletonCircle className="h-16 w-16" />
-          <SkeletonLine className="h-5 w-44" />
-          <SkeletonLine className="h-4 w-56" />
-        </div>
       </div>
     </div>
   );

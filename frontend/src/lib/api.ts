@@ -48,7 +48,7 @@ function cacheInvalidate(...prefixes: string[]) {
 }
 
 /** Clear all client cache (e.g. on logout) */
-export function clearApiCache() {
+function clearApiCache() {
   _cache.clear();
 }
 
@@ -99,6 +99,7 @@ export async function apiLogin(data: { username: string; password: string }) {
     body: JSON.stringify(data),
   });
   const json = await res.json();
+  if (res.ok) clearApiCache();
   return { ok: res.ok, data: json };
 }
 
@@ -109,9 +110,16 @@ export async function apiLogout() {
 }
 
 export async function apiGetMe() {
+  const cacheKey = "me";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cached = cacheGet<{ ok: boolean; data: any }>(cacheKey);
+  if (cached) return cached;
+
   const res = await fetch("/api/auth/me");
-  const json = await res.json();
-  return { ok: res.ok, data: json };
+  const json = await safeJson(res);
+  const result = { ok: res.ok, data: json };
+  if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.dashboard);
+  return result;
 }
 
 // ═══════════════════════════════════════════════════
@@ -124,7 +132,7 @@ export async function apiGetProfile() {
   if (cached) return cached;
 
   const res = await apiFetch("/profile/");
-  const json = await res.json();
+  const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
   if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.profile);
   return result;
@@ -135,9 +143,9 @@ export async function apiUpdateProfile(data: Record<string, unknown>) {
     method: "PUT",
     body: JSON.stringify(data),
   });
-  const json = await res.json();
-  // Invalidate profile + dashboard caches on mutation
-  cacheInvalidate("profile", "dashboard");
+  const json = await safeJson(res);
+  // Invalidate profile + dashboard + auth/me caches on successful mutation
+  if (res.ok) cacheInvalidate("profile", "dashboard", "me");
   return { ok: res.ok, data: json };
 }
 
@@ -146,12 +154,13 @@ export async function apiUpdateProfile(data: Record<string, unknown>) {
 // ═══════════════════════════════════════════════════
 
 export async function apiListFoodRecords(params?: {
-  date_from?: string;
-  date_to?: string;
+  limit?: number;
+  offset?: number;
 }) {
-  const query = params
-    ? "?" + new URLSearchParams(params as Record<string, string>).toString()
-    : "";
+  const qs = new URLSearchParams();
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+  const query = qs.toString() ? `?${qs.toString()}` : "";
   const cacheKey = `foodRecords:${query}`;
 
   if (!query) {
@@ -160,10 +169,16 @@ export async function apiListFoodRecords(params?: {
   }
 
   const res = await apiFetch(`/food/${query}`);
-  const json = await res.json();
+  const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
   if (res.ok && !query) cacheSet(cacheKey, result, CACHE_TTL.foodRecords);
   return result;
+}
+
+export async function apiDeleteFoodRecord(id: string) {
+  const res = await apiFetch(`/food/${id}/delete/`, { method: "DELETE" });
+  if (res.ok) cacheInvalidate("foodRecords", "dashboard");
+  return { ok: res.ok };
 }
 
 export async function apiCreateFoodRecord(data: {
@@ -174,14 +189,8 @@ export async function apiCreateFoodRecord(data: {
   fat?: number;
   fiber?: number;
   sugar?: number;
-  sodium?: number;
-  portion?: string;
-  emoji?: string;
   consumed_at?: string;
-  confidence?: number;
   image_url?: string;
-  tags?: string[];
-  recommendation?: string;
 }) {
   const res = await apiFetch("/food/create/", {
     method: "POST",
@@ -191,18 +200,6 @@ export async function apiCreateFoodRecord(data: {
   // Invalidate food + dashboard caches
   cacheInvalidate("foodRecords", "dashboard");
   return { ok: res.ok, data: json };
-}
-
-export async function apiGetFoodRecord(id: string) {
-  const res = await apiFetch(`/food/${id}/`);
-  const json = await res.json();
-  return { ok: res.ok, data: json };
-}
-
-export async function apiDeleteFoodRecord(id: string) {
-  const res = await apiFetch(`/food/${id}/delete/`, { method: "DELETE" });
-  cacheInvalidate("foodRecords", "dashboard");
-  return { ok: res.ok };
 }
 
 // ═══════════════════════════════════════════════════
@@ -216,7 +213,7 @@ export async function apiDashboardSummary(date?: string) {
   if (cached) return cached;
 
   const res = await apiFetch(`/dashboard/summary/${query}`);
-  const json = await res.json();
+  const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
   if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.dashboard);
   return result;
@@ -228,7 +225,7 @@ export async function apiDashboardSummary(date?: string) {
 
 export async function apiListConsultations() {
   const res = await apiFetch("/consultations/");
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
@@ -237,7 +234,7 @@ export async function apiCreateConsultation(coach_message: string) {
     method: "POST",
     body: JSON.stringify({ coach_message }),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
@@ -249,7 +246,7 @@ export async function apiUpdateConsultation(
     method: "PATCH",
     body: JSON.stringify(data),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
@@ -257,36 +254,32 @@ export async function apiDeleteConsultation(id: string) {
   const res = await apiFetch(`/consultations/${id}/delete/`, {
     method: "DELETE",
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
 export async function apiGetPatientDetails(consultationId: string) {
   const res = await apiFetch(`/consultations/${consultationId}/patient/`);
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
 // ═══════════════════════════════════════════════════
-//  CONSULTATION CHAT (User ↔ Nutritionist)
+//  CONSULTATION CHAT (User <-> Nutritionist)
 // ═══════════════════════════════════════════════════
 
 export async function apiListChat(consultationId: string) {
   const res = await apiFetch(`/consultations/${consultationId}/chat/`);
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
-export async function apiSendChat(
-  consultationId: string,
-  message: string,
-  sender: "user" | "nutritionist"
-) {
+export async function apiSendChat(consultationId: string, message: string) {
   const res = await apiFetch(`/consultations/${consultationId}/chat/send/`, {
     method: "POST",
-    body: JSON.stringify({ message, sender }),
+    body: JSON.stringify({ message }),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
@@ -294,12 +287,12 @@ export async function apiDeleteChat(chatId: string) {
   const res = await apiFetch(`/chat/${chatId}/delete/`, {
     method: "DELETE",
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
 // ═══════════════════════════════════════════════════
-//  NUTRICOACH AI (Coach Sessions — cached 15s)
+//  NUTRICOACH AI (Coach Sessions - cached 15s)
 // ═══════════════════════════════════════════════════
 
 export async function apiListCoachSessions() {
@@ -308,7 +301,7 @@ export async function apiListCoachSessions() {
   if (cached) return cached;
 
   const res = await apiFetch("/coach/sessions/");
-  const json = await res.json();
+  const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
   if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.coachSessions);
   return result;
@@ -319,14 +312,14 @@ export async function apiCreateCoachSession(title?: string) {
     method: "POST",
     body: JSON.stringify(title ? { title } : {}),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   cacheInvalidate("coachSessions");
   return { ok: res.ok, data: json };
 }
 
 export async function apiGetCoachSession(sessionId: string) {
   const res = await apiFetch(`/coach/sessions/${sessionId}/`);
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
@@ -334,7 +327,7 @@ export async function apiDeleteCoachSession(sessionId: string) {
   const res = await apiFetch(`/coach/sessions/${sessionId}/delete/`, {
     method: "DELETE",
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   cacheInvalidate("coachSessions");
   return { ok: res.ok, data: json };
 }
@@ -344,7 +337,7 @@ export async function apiSendCoachMessage(sessionId: string, message: string) {
     method: "POST",
     body: JSON.stringify({ message }),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   // Invalidate session list cache since updated_at changes
   cacheInvalidate("coachSessions");
   return { ok: res.ok, data: json };
@@ -405,14 +398,22 @@ export function getWsDetectUrl(wsToken?: string | null): string {
   return `ws://127.0.0.1:8000/ws/detect-stream/${query}`;
 }
 
+async function safeJson(res: Response) {
+  try {
+    return await res.json();
+  } catch {
+    const msg = `Respons server tidak valid (HTTP ${res.status}).`;
+    return { status: "error", error: msg, message: msg };
+  }
+}
+
 export async function apiDetectFood(formData: FormData, fast = false) {
-  const suffix = fast ? "?fast=1" : "";
-  const res = await fetch(`/api/proxy/detect-food${suffix}`, {
+  const res = await fetch(`/api/proxy/detect-food?fast=${fast ? "1" : "0"}`, {
     method: "POST",
     body: formData,
   });
-  const json = await res.json();
-  return { ok: res.ok, data: json };
+  const json = await safeJson(res);
+  return { ok: res.ok, status: res.status, data: json };
 }
 
 export async function apiDetectFrame(payload: {
@@ -425,8 +426,8 @@ export async function apiDetectFrame(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
-  const json = await res.json();
-  return { ok: res.ok, data: json };
+  const json = await safeJson(res);
+  return { ok: res.ok, status: res.status, data: json };
 }
 
 export async function apiDetectVideo(formData: FormData) {
@@ -434,6 +435,6 @@ export async function apiDetectVideo(formData: FormData) {
     method: "POST",
     body: formData,
   });
-  const json = await res.json();
-  return { ok: res.ok, data: json };
+  const json = await safeJson(res);
+  return { ok: res.ok, status: res.status, data: json };
 }

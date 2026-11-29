@@ -13,7 +13,8 @@ from datetime import date, datetime, timedelta, timezone
 
 from PIL import Image, ImageOps
 
-from api.models import FoodRecordModel, UserModel, ImageModel
+from api.models import FoodRecordModel, ImageModel
+from api.services.profile_service import ProfileService
 from api.supabase_client import supabase
 from api import cache as app_cache
 
@@ -24,14 +25,6 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d
 _DATA_URI_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,(.+)$", re.IGNORECASE | re.DOTALL)
 _FOOD_IMAGES_BUCKET = "food-images"
 _MAX_INLINE_DATA_URI_BYTES = 150 * 1024  # 150 KB hard cap if Storage bucket isn't configured yet
-
-
-def _first_present(data: dict, *keys, default=None):
-    """Return the first key whose value is not None (preserves 0 / 0.0)."""
-    for k in keys:
-        if k in data and data[k] is not None:
-            return data[k]
-    return default
 
 
 def _validate_nutrition_number(val, field_name: str, max_val: float) -> float:
@@ -55,6 +48,18 @@ def _validate_iso_date_param(value: str, param_name: str) -> str:
     except ValueError:
         raise ValueError(f"Tanggal '{param_name}' tidak valid.")
     return clean
+
+
+def _to_wib_utc_bound(iso_value: str, is_end: bool) -> tuple[str, str]:
+    """Convert YYYY-MM-DD date filters to exact WIB day boundaries in UTC; pass full timestamps through."""
+    if len(iso_value) == 10:
+        d = date.fromisoformat(iso_value)
+        wib_dt = datetime(d.year, d.month, d.day, tzinfo=WIB)
+        if is_end:
+            wib_dt += timedelta(days=1)
+        utc_str = wib_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        return ("lt" if is_end else "gte"), utc_str
+    return ("lte" if is_end else "gte"), iso_value
 
 
 def _store_food_image(user_id, image_url: str) -> str | None:
@@ -131,11 +136,15 @@ class AnalysisService:
 
         extra_params = {}
         if safe_from and safe_to:
-            extra_params["and"] = f"(recorded_at.gte.{safe_from},recorded_at.lte.{safe_to})"
+            from_op, from_val = _to_wib_utc_bound(safe_from, is_end=False)
+            to_op, to_val = _to_wib_utc_bound(safe_to, is_end=True)
+            extra_params["and"] = f"(recorded_at.{from_op}.{from_val},recorded_at.{to_op}.{to_val})"
         elif safe_from:
-            extra_params["recorded_at"] = f"gte.{safe_from}"
+            from_op, from_val = _to_wib_utc_bound(safe_from, is_end=False)
+            extra_params["recorded_at"] = f"{from_op}.{from_val}"
         elif safe_to:
-            extra_params["recorded_at"] = f"lte.{safe_to}"
+            to_op, to_val = _to_wib_utc_bound(safe_to, is_end=True)
+            extra_params["recorded_at"] = f"{to_op}.{to_val}"
 
         result = FoodRecordModel.find_by_user(
             user_id,
@@ -156,19 +165,19 @@ class AnalysisService:
         Compresses and uploads base64 photos to Supabase Storage before linking.
         Invalidates dashboard and food record caches.
         """
-        food_name = (data.get("food_name") or data.get("nama_makanan") or "").strip()[:200]
-        raw_calories = _first_present(data, "calories", "kalori")
+        food_name = (data.get("food_name") or "").strip()[:200]
+        raw_calories = data.get("calories")
         if not food_name:
-            raise ValueError("food_name / nama_makanan is required.")
+            raise ValueError("food_name is required.")
         if raw_calories is None:
-            raise ValueError("calories / kalori is required.")
+            raise ValueError("calories is required.")
 
         calories = _validate_nutrition_number(raw_calories, "calories", 20000.0)
-        protein = _validate_nutrition_number(_first_present(data, "protein", default=0), "protein", 5000.0)
-        fat = _validate_nutrition_number(_first_present(data, "fat", "lemak", default=0), "fat", 5000.0)
-        carbs = _validate_nutrition_number(_first_present(data, "carbs", "karbohidrat", default=0), "carbs", 5000.0)
-        fiber = _validate_nutrition_number(_first_present(data, "fiber", "serat", default=0), "fiber", 5000.0)
-        sugar = _validate_nutrition_number(_first_present(data, "sugar", "gula", default=0), "sugar", 5000.0)
+        protein = _validate_nutrition_number(data.get("protein") if data.get("protein") is not None else 0, "protein", 5000.0)
+        fat = _validate_nutrition_number(data.get("fat") if data.get("fat") is not None else 0, "fat", 5000.0)
+        carbs = _validate_nutrition_number(data.get("carbs") if data.get("carbs") is not None else 0, "carbs", 5000.0)
+        fiber = _validate_nutrition_number(data.get("fiber") if data.get("fiber") is not None else 0, "fiber", 5000.0)
+        sugar = _validate_nutrition_number(data.get("sugar") if data.get("sugar") is not None else 0, "sugar", 5000.0)
 
         image_id = None
         image_url = data.get("image_url")
@@ -184,12 +193,13 @@ class AnalysisService:
                 except Exception as e:
                     logger.error("Failed to save image record: %s", e)
 
-        recorded_at = (
-            data.get("recorded_at")
-            or data.get("consumed_at")
-            or data.get("tanggal")
-            or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        )
+        raw_recorded_at = data.get("recorded_at") if data.get("recorded_at") not in (None, "") else data.get("consumed_at")
+        if raw_recorded_at not in (None, ""):
+            if not isinstance(raw_recorded_at, str):
+                raise ValueError("Parameter 'recorded_at' harus berformat ISO-8601 (YYYY-MM-DD).")
+            recorded_at = _validate_iso_date_param(raw_recorded_at, "recorded_at")
+        else:
+            recorded_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         record = {
             "user_id": user_id,
             "food_name": food_name,
@@ -227,33 +237,33 @@ class AnalysisService:
         return result
 
     @classmethod
-    def get_food_record(cls, user_id, record_id) -> dict:
-        """Get a single food record. Raises ValueError if not found."""
-        row = FoodRecordModel.find_by_id_and_user(record_id, user_id)
-        if not row:
-            raise ValueError("Record not found.")
-        return row
-
-    @classmethod
     def delete_food_record(cls, user_id, record_id) -> bool:
-        """Delete a food record. Invalidates caches."""
+        """Delete a food record and clean up its linked image row if present."""
         existing = FoodRecordModel.find_by_id_and_user(record_id, user_id)
+        if not existing:
+            raise ValueError("Record not found.")
         result = FoodRecordModel.delete(record_id, user_id)
+
+        image_id = existing.get("image_id")
+        if image_id:
+            try:
+                ImageModel.delete(image_id, user_id)
+            except Exception as e:
+                logger.warning("Failed to delete orphan image %s for user %s: %s", image_id, user_id, e)
 
         app_cache.delete(app_cache.key_food_records(user_id))
         today = datetime.now(WIB).strftime("%Y-%m-%d")
         app_cache.delete(app_cache.key_dashboard(user_id, today))
-        if existing:
-            meal_date = cls._get_local_date_str(existing.get("recorded_at", ""))
-            if meal_date and meal_date != today:
-                app_cache.delete(app_cache.key_dashboard(user_id, meal_date))
+        meal_date = cls._get_local_date_str(existing.get("recorded_at", ""))
+        if meal_date and meal_date != today:
+            app_cache.delete(app_cache.key_dashboard(user_id, meal_date))
 
         return result
 
     @classmethod
     def get_dashboard_summary(cls, user_id, target_date: str) -> dict:
         """
-        Calculate daily nutrition summary and 7-day trend.
+        Calculate daily nutrition summary and 7-day trend in WIB (UTC+7).
         Cached for 60 seconds per user+date. Does not join heavy image rows.
         """
         try:
@@ -266,19 +276,23 @@ class AnalysisService:
         if cached is not None:
             return cached
 
-        seven_days_ago = (d - timedelta(days=6)).isoformat()
+        # Exact 7-day WIB window converted to UTC so 00:00-06:59 WIB meals are never dropped
+        start_wib = datetime(d.year, d.month, d.day, tzinfo=WIB) - timedelta(days=6)
+        end_wib = datetime(d.year, d.month, d.day, tzinfo=WIB) + timedelta(days=1)
+        start_utc = start_wib.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        end_utc = end_wib.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
         food_rows = FoodRecordModel.find_by_user(
             user_id,
             order="recorded_at.desc",
-            extra_params={"recorded_at": f"gte.{seven_days_ago}T00:00:00"},
+            extra_params={"and": f"(recorded_at.gte.{start_utc},recorded_at.lt.{end_utc})"},
             limit=200,
             include_images=False,
         )
 
         today_rows = [r for r in food_rows if cls._get_local_date_str(r.get("recorded_at", "")) == target_date]
 
-        weekly_cals = {(d - timedelta(days=i)).isoformat(): 0 for i in range(7)}
+        weekly_cals = {(d - timedelta(days=i)).isoformat(): 0.0 for i in range(7)}
         for r in food_rows:
             date_str = cls._get_local_date_str(r.get("recorded_at", ""))
             if date_str in weekly_cals:
@@ -287,22 +301,32 @@ class AnalysisService:
         weekly_data = []
         for i in range(6, -1, -1):
             dt = (d - timedelta(days=i)).isoformat()
-            weekly_data.append({"date": dt, "calories": weekly_cals[dt]})
+            weekly_data.append({"date": dt, "calories": round(weekly_cals[dt], 1)})
 
-        total_cal = sum(float(r.get("calories", 0) or 0) for r in today_rows)
-        total_protein = sum(float(r.get("protein", 0) or 0) for r in today_rows)
-        total_fat = sum(float(r.get("fat", 0) or 0) for r in today_rows)
-        total_carbs = sum(float(r.get("carbs", 0) or 0) for r in today_rows)
-        total_fiber = sum(float(r.get("fiber", 0) or 0) for r in today_rows)
+        total_cal = round(sum(float(r.get("calories", 0) or 0) for r in today_rows), 1)
+        total_protein = round(sum(float(r.get("protein", 0) or 0) for r in today_rows), 1)
+        total_fat = round(sum(float(r.get("fat", 0) or 0) for r in today_rows), 1)
+        total_carbs = round(sum(float(r.get("carbs", 0) or 0) for r in today_rows), 1)
+        total_fiber = round(sum(float(r.get("fiber", 0) or 0) for r in today_rows), 1)
 
-        user_profile = UserModel.find_by_id(user_id)
-        target_calories = user_profile.get("daily_calorie_target") if user_profile else 2000
+        user_profile = ProfileService.get_profile_by_id(user_id)
+        target_calories = int(user_profile.get("daily_calorie_target") or 2000) if user_profile else 2000
+
+        # Balanced macro targets proportional to daily calorie target (20% P / 50% C / 30% F, 14g fiber/1000kcal)
+        target_protein = round((target_calories * 0.20) / 4)
+        target_carbs = round((target_calories * 0.50) / 4)
+        target_fat = round((target_calories * 0.30) / 9)
+        target_fiber = max(20, min(45, round((target_calories / 1000) * 14)))
 
         result = {
             "date": target_date,
             "total_meals": len(today_rows),
             "total_calories": total_cal,
             "target_calories": target_calories,
+            "target_protein": target_protein,
+            "target_carbs": target_carbs,
+            "target_fat": target_fat,
+            "target_fiber": target_fiber,
             "total_protein": total_protein,
             "total_carbs": total_carbs,
             "total_fat": total_fat,

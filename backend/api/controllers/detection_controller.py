@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from api.services.detection_service import DetectionService
+from api.supabase_auth import IsPatientUser
 from api.throttles import (
     DetectFoodRateThrottle,
     DetectFrameRateThrottle,
@@ -35,45 +36,42 @@ def _clamp_float(val, lo: float, hi: float, default: float) -> float:
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 @throttle_classes([DetectFoodRateThrottle])
 def detect_food_api(request):
     """Unggah gambar dan deteksi makanan menggunakan YOLOv8."""
-    image_input = None
-    fast_mode = request.query_params.get("fast", "1").lower() in ("1", "true", "yes")
+    # Photo uploads default to full AI portion/nutrition mode unless caller explicitly asks ?fast=1
+    fast_mode = request.query_params.get("fast", "0").lower() in ("1", "true", "yes")
 
-    if "image" in request.FILES:
-        upload = request.FILES["image"]
-        if upload.size > MAX_IMAGE_BYTES:
-            return Response(
-                {"status": "error", "message": "Ukuran gambar maksimal 10MB"},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        image_input = upload
-    else:
-        body = request.data if isinstance(request.data, dict) else {}
-        image_input = body.get("image") or body.get("frame")
-        if isinstance(image_input, str) and len(image_input) > int(MAX_IMAGE_BYTES * 1.4):
-            return Response(
-                {"status": "error", "message": "Ukuran gambar maksimal 10MB"},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        if "fast" in body:
-            fast_mode = bool(body.get("fast"))
-
-    if not image_input:
+    if "image" not in request.FILES:
         return Response(
             {"status": "error", "message": "Tidak ada gambar yang diunggah"},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    image_input = request.FILES["image"]
+    if image_input.size > MAX_IMAGE_BYTES:
+        return Response(
+            {"status": "error", "message": "Ukuran gambar maksimal 10MB"},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+
     try:
-        predictions = DetectionService.detect_food(image_input, fast_mode=fast_mode)
+        conf_threshold = _clamp_float(request.data.get("conf", 0.35), 0.05, 0.95, 0.35)
+        frame_result = DetectionService.detect_frame(
+            image_input,
+            imgsz=416,
+            conf_threshold=conf_threshold,
+            fast_mode=fast_mode,
+        )
+        predictions = frame_result.get("detections", [])
         return Response(
             {
                 "status": "success",
                 "message": "Deteksi berhasil",
                 "data": predictions,
+                "detections": predictions,
+                "person_detected": bool(frame_result.get("person_detected", False)),
             },
             status=status.HTTP_200_OK,
         )
@@ -85,7 +83,7 @@ def detect_food_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 @throttle_classes([DetectFrameRateThrottle])
 def detect_frame_api(request):
     """Endpoint ultra low-latency untuk frame tunggal dari video atau kamera streaming."""
@@ -135,7 +133,7 @@ def detect_frame_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 @throttle_classes([DetectVideoRateThrottle])
 def detect_video_api(request):
     """Unggah file video (.mp4, .webm, .mov) untuk analisis deteksi makanan berbasis sampling."""

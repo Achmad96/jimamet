@@ -26,7 +26,6 @@ from api import cache as app_cache
 logger = logging.getLogger(__name__)
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
-_VALID_ACTIVITY_LEVELS = {"sedentary", "light", "moderate", "active", "veryActive"}
 
 
 class AuthService:
@@ -86,27 +85,12 @@ class AuthService:
         }
 
         if extra_data:
-            bounds = {
-                "age": (1, 150, int),
-                "weight": (10.0, 500.0, float),
-                "height": (40.0, 300.0, float),
-            }
-            for key, (lo, hi, caster) in bounds.items():
-                val = extra_data.get(key)
-                if val is not None and val != "":
-                    try:
-                        num = caster(val)
-                    except (TypeError, ValueError):
-                        raise ValueError(f"Nilai {key} harus berupa angka.")
-                    if not (lo <= num <= hi):
-                        raise ValueError(f"Nilai {key} di luar batas wajar ({lo}-{hi}).")
-                    user_data[key] = num
-
-            act = extra_data.get("activity_level")
-            if act is not None and act != "":
-                if act not in _VALID_ACTIVITY_LEVELS:
-                    raise ValueError("activity_level tidak valid.")
-                user_data["activity_level"] = act
+            extra_normalized, _ = ProfileService.validate_profile_fields(
+                extra_data,
+                allow_clear=False,
+                allowed_fields={"age", "weight", "height", "activity_level"},
+            )
+            user_data.update(extra_normalized)
 
         tdee = ProfileService.calculate_tdee(user_data)
         if tdee:

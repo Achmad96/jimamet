@@ -1,102 +1,158 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import styles from "./profile.module.css";
 import { apiGetProfile, apiUpdateProfile, apiDashboardSummary } from "@/lib/api";
 import { SkeletonProfile } from "@/components/Skeleton";
+import {
+  type ProfileFormState,
+  EMPTY_PROFILE_FORM,
+  ACTIVITY_OPTIONS,
+  profileResponseToForm,
+  validateProfileForm,
+  computeBmi,
+  computeEstimatedCalories,
+} from "@/components/profile/profileUtils";
+
+const GOAL_OPTIONS = [
+  {
+    value: "lose",
+    label: "Turunkan Berat",
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="22 17 13.5 8.5 8.5 13.5 2 7" />
+        <polyline points="16 17 22 17 22 11" />
+      </svg>
+    ),
+    desc: "Defisit 400 kkal/hari",
+  },
+  {
+    value: "maintain",
+    label: "Pertahankan",
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+        <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+        <path d="M7 21h10" />
+        <path d="M12 3v18" />
+        <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />
+      </svg>
+    ),
+    desc: "Kalori seimbang",
+  },
+  {
+    value: "gain",
+    label: "Naikkan Berat",
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+        <polyline points="16 7 22 7 22 13" />
+      </svg>
+    ),
+    desc: "Surplus 400 kkal/hari",
+  },
+];
 
 export default function ProfilePage() {
-  const [profile, setProfile] = useState({
-    fullName: "",
-    email: "",
-    username: "",
-    age: "",
-    weight: "",
-    height: "",
-    gender: "male",
-    activityLevel: "moderate",
-    goal: "maintain",
-  });
+  const [profile, setProfile] = useState<ProfileFormState>(EMPTY_PROFILE_FORM);
   const [todayCalories, setTodayCalories] = useState(0);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    Promise.all([apiGetProfile(), apiDashboardSummary()]).then(([profRes, sumRes]) => {
+  const reqIdRef = useRef(0);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadData = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [profRes, sumRes] = await Promise.all([apiGetProfile(), apiDashboardSummary()]);
+      if (reqId !== reqIdRef.current) return;
+
       if (profRes.ok && profRes.data) {
-        setProfile({
-          fullName: profRes.data.full_name || "",
-          email: profRes.data.email || "",
-          username: profRes.data.username || "",
-          age: profRes.data.age?.toString() || "",
-          weight: profRes.data.weight?.toString() || "",
-          height: profRes.data.height?.toString() || "",
-          gender: profRes.data.gender || "male",
-          activityLevel: profRes.data.activity_level || "moderate",
-          goal: profRes.data.goal || "maintain",
-        });
+        setProfile(profileResponseToForm(profRes.data));
+        setProfileLoaded(true);
+      } else {
+        setProfileLoaded(false);
+        setLoadError(
+          profRes.data?.error || profRes.data?.message || "Gagal memuat data profil. Periksa koneksi Anda."
+        );
       }
+
       if (sumRes.ok && sumRes.data) {
-        setTodayCalories(sumRes.data.total_calories || 0);
+        setTodayCalories(Number(sumRes.data.total_calories) || 0);
       }
-      setLoading(false);
-    });
+    } catch {
+      if (reqId !== reqIdRef.current) return;
+      setProfileLoaded(false);
+      setLoadError("Tidak dapat terhubung ke server. Periksa koneksi internet Anda.");
+    } finally {
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
+    }
   }, []);
 
-  const handleChange = (field: string, value: string) => {
+  useEffect(() => {
+    loadData();
+    return () => {
+      reqIdRef.current += 1;
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    };
+  }, [loadData]);
+
+  const handleChange = (field: keyof ProfileFormState, value: string) => {
     setProfile((prev) => ({ ...prev, [field]: value }));
     setSaved(false);
+    setSaveError(null);
   };
 
   const handleSave = async () => {
+    if (!profileLoaded || saving) return;
+
+    const validation = validateProfileForm(profile);
+    if ("error" in validation) {
+      setSaveError(validation.error);
+      return;
+    }
+
+    setSaveError(null);
     setSaving(true);
-    const { ok, data } = await apiUpdateProfile({
-      full_name: profile.fullName,
-      age: profile.age ? parseInt(profile.age) : null,
-      weight: profile.weight ? parseFloat(profile.weight) : null,
-      height: profile.height ? parseFloat(profile.height) : null,
-      gender: profile.gender,
-      activity_level: profile.activityLevel,
-      goal: profile.goal,
-    });
-    setSaving(false);
-    if (ok) {
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
-    } else {
-      alert(data?.error || "Gagal menyimpan profil. Periksa koneksi atau backend.");
-      console.error("Profile update failed:", data);
+    try {
+      const { ok, data } = await apiUpdateProfile(validation.payload);
+
+      if (ok) {
+        const updated = data?.data;
+        const nextName =
+          updated && typeof updated === "object" && typeof updated.full_name === "string"
+            ? updated.full_name
+            : validation.trimmedName;
+        if (updated && typeof updated === "object") {
+          setProfile((prev) => profileResponseToForm(updated, prev));
+        }
+        window.dispatchEvent(new CustomEvent("profile:updated", { detail: { fullName: nextName } }));
+        setSaved(true);
+        if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = setTimeout(() => setSaved(false), 3000);
+      } else {
+        setSaveError(data?.error || data?.message || "Gagal menyimpan profil. Periksa koneksi Anda.");
+      }
+    } catch {
+      setSaveError("Tidak dapat terhubung ke server saat menyimpan profil.");
+    } finally {
+      setSaving(false);
     }
   };
 
-  // BMI
-  const bmi = profile.weight && profile.height
-    ? (parseFloat(profile.weight) / ((parseFloat(profile.height) / 100) ** 2)).toFixed(1)
-    : "—";
-
-  const bmiCategory = () => {
-    const v = parseFloat(bmi);
-    if (isNaN(v)) return { label: "—", color: "#888" };
-    if (v < 18.5) return { label: "Kurus", color: "#2196f3" };
-    if (v < 25) return { label: "Normal", color: "#2e7d32" };
-    if (v < 30) return { label: "Overweight", color: "#ff9800" };
-    return { label: "Obesitas", color: "#f44336" };
-  };
-
-  // Estimated daily calories
-  const estimateCalories = () => {
-    const w = parseFloat(profile.weight), h = parseFloat(profile.height), a = parseFloat(profile.age);
-    if (!w || !h || !a) return "—";
-    const bmr = profile.gender === "male"
-      ? 10 * w + 6.25 * h - 5 * a + 5
-      : 10 * w + 6.25 * h - 5 * a - 161;
-    const factors: Record<string, number> = { sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725, veryActive: 1.9 };
-    const tdee = bmr * (factors[profile.activityLevel] || 1.55);
-    if (profile.goal === "lose") return Math.round(tdee - 400);
-    if (profile.goal === "gain") return Math.round(tdee + 400);
-    return Math.round(tdee);
-  };
+  const bmi = computeBmi(profile.weight, profile.height);
+  const estimatedCal = computeEstimatedCalories(profile);
+  const displayName = profile.fullName.trim() || profile.username || "Pengguna";
+  const avatarInitial = displayName.charAt(0).toUpperCase();
 
   if (loading) return <SkeletonProfile />;
 
@@ -109,6 +165,15 @@ export default function ProfilePage() {
         </div>
       </div>
 
+      {loadError && (
+        <div className={styles.errorBanner} role="alert">
+          <span>{loadError}</span>
+          <button type="button" className={styles.retryBtn} onClick={loadData}>
+            Coba Lagi
+          </button>
+        </div>
+      )}
+
       <div className={styles.content}>
         {/* ROW 1: Personal Info & Avatar */}
         <div className={styles.card}>
@@ -118,33 +183,47 @@ export default function ProfilePage() {
           </h3>
           <div className={styles.fieldGrid}>
             <div className={styles.field}>
-              <label>Nama Lengkap</label>
-              <input type="text" value={profile.fullName} onChange={(e) => handleChange("fullName", e.target.value)} />
+              <label htmlFor="profile-fullname">Nama Lengkap</label>
+              <input
+                id="profile-fullname"
+                type="text"
+                maxLength={120}
+                value={profile.fullName}
+                onChange={(e) => handleChange("fullName", e.target.value)}
+              />
             </div>
             <div className={styles.field}>
-              <label>Email</label>
-              <input type="email" value={profile.email} disabled />
+              <label htmlFor="profile-email">Email</label>
+              <input id="profile-email" type="email" value={profile.email} disabled />
             </div>
             <div className={styles.field}>
-              <label>Username</label>
-              <input type="text" value={profile.username} disabled />
+              <label htmlFor="profile-username">Username</label>
+              <input id="profile-username" type="text" value={profile.username} disabled />
             </div>
             <div className={styles.field}>
-              <label>Usia</label>
+              <label htmlFor="profile-age">Usia</label>
               <div className={styles.inputUnit}>
-                <input type="number" value={profile.age} onChange={(e) => handleChange("age", e.target.value)} />
+                <input
+                  id="profile-age"
+                  type="number"
+                  min={1}
+                  max={150}
+                  step={1}
+                  value={profile.age}
+                  onChange={(e) => handleChange("age", e.target.value)}
+                />
                 <span>tahun</span>
               </div>
             </div>
           </div>
         </div>
-        
+
         <div className={styles.avatarCard}>
           <div className={styles.avatarBig}>
-            <span>{profile.fullName.charAt(0).toUpperCase()}</span>
+            <span>{avatarInitial}</span>
           </div>
-          <h3>{profile.fullName}</h3>
-          <p>@{profile.username}</p>
+          <h3>{displayName}</h3>
+          {profile.username && <p>@{profile.username}</p>}
         </div>
 
         {/* ROW 2: Body Metrics & BMI */}
@@ -155,34 +234,58 @@ export default function ProfilePage() {
           </h3>
           <div className={styles.fieldGrid}>
             <div className={styles.field}>
-              <label>Berat Badan</label>
+              <label htmlFor="profile-weight">Berat Badan</label>
               <div className={styles.inputUnit}>
-                <input type="number" value={profile.weight} onChange={(e) => handleChange("weight", e.target.value)} />
+                <input
+                  id="profile-weight"
+                  type="number"
+                  min={10}
+                  max={500}
+                  step="0.1"
+                  value={profile.weight}
+                  onChange={(e) => handleChange("weight", e.target.value)}
+                />
                 <span>kg</span>
               </div>
             </div>
             <div className={styles.field}>
-              <label>Tinggi Badan</label>
+              <label htmlFor="profile-height">Tinggi Badan</label>
               <div className={styles.inputUnit}>
-                <input type="number" value={profile.height} onChange={(e) => handleChange("height", e.target.value)} />
+                <input
+                  id="profile-height"
+                  type="number"
+                  min={40}
+                  max={300}
+                  step="0.1"
+                  value={profile.height}
+                  onChange={(e) => handleChange("height", e.target.value)}
+                />
                 <span>cm</span>
               </div>
             </div>
             <div className={styles.field}>
-              <label>Jenis Kelamin</label>
-              <select value={profile.gender} onChange={(e) => handleChange("gender", e.target.value)}>
+              <label htmlFor="profile-gender">Jenis Kelamin</label>
+              <select
+                id="profile-gender"
+                value={profile.gender}
+                onChange={(e) => handleChange("gender", e.target.value)}
+              >
                 <option value="male">Laki-laki</option>
                 <option value="female">Perempuan</option>
               </select>
             </div>
             <div className={styles.field}>
-              <label>Tingkat Aktivitas</label>
-              <select value={profile.activityLevel} onChange={(e) => handleChange("activityLevel", e.target.value)}>
-                <option value="sedentary">Tidak aktif (duduk terus)</option>
-                <option value="light">Ringan (1-3x olahraga/minggu)</option>
-                <option value="moderate">Sedang (3-5x olahraga/minggu)</option>
-                <option value="active">Aktif (6-7x olahraga/minggu)</option>
-                <option value="veryActive">Sangat Aktif (atlet)</option>
+              <label htmlFor="profile-activity">Tingkat Aktivitas</label>
+              <select
+                id="profile-activity"
+                value={profile.activityLevel}
+                onChange={(e) => handleChange("activityLevel", e.target.value)}
+              >
+                {ACTIVITY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -190,16 +293,16 @@ export default function ProfilePage() {
 
         <div className={styles.bmiCard}>
           <h4>Indeks Massa Tubuh (BMI)</h4>
-          <div className={styles.bmiValue} style={{ color: bmiCategory().color }}>
-            {bmi}
+          <div className={styles.bmiValue} style={{ color: bmi.category.color }}>
+            {bmi.display}
           </div>
-          <span className={styles.bmiLabel} style={{ background: `${bmiCategory().color}15`, color: bmiCategory().color }}>
-            {bmiCategory().label}
+          <span className={styles.bmiLabel} style={{ background: `${bmi.category.color}18`, color: bmi.category.color }}>
+            {bmi.category.label}
           </span>
           <div className={styles.bmiScale}>
             <div className={styles.bmiBar}>
-              {Number.isFinite(parseFloat(bmi)) && (
-                <div className={styles.bmiIndicator} style={{ left: `${Math.min(Math.max(((parseFloat(bmi) - 15) / 25) * 100, 0), 100)}%` }} />
+              {bmi.percent !== null && (
+                <div className={styles.bmiIndicator} style={{ left: `${bmi.percent}%` }} />
               )}
             </div>
             <div className={styles.bmiLabels}>
@@ -215,28 +318,11 @@ export default function ProfilePage() {
             Target Kesehatan
           </h3>
           <div className={styles.goalOptions}>
-            {[
-              { 
-                value: "lose", 
-                label: "Turunkan Berat", 
-                icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7" /><polyline points="16 17 22 17 22 11" /></svg>, 
-                desc: "Defisit 400 kkal/hari" 
-              },
-              { 
-                value: "maintain", 
-                label: "Pertahankan", 
-                icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="M7 21h10" /><path d="M12 3v18" /><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg>, 
-                desc: "Kalori seimbang" 
-              },
-              { 
-                value: "gain", 
-                label: "Naikkan Berat", 
-                icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg>, 
-                desc: "Surplus 400 kkal/hari" 
-              },
-            ].map((g) => (
+            {GOAL_OPTIONS.map((g) => (
               <button
                 key={g.value}
+                type="button"
+                aria-pressed={profile.goal === g.value}
                 className={`${styles.goalCard} ${profile.goal === g.value ? styles.goalCardActive : ""}`}
                 onClick={() => handleChange("goal", g.value)}
               >
@@ -251,8 +337,10 @@ export default function ProfilePage() {
         <div className={styles.calorieCard}>
           <h4>Target Kalori Harian</h4>
           <div className={styles.calorieValue}>
-            <span style={{ fontSize: "0.7em", color: "var(--on-surface-variant)" }}>{todayCalories} / </span>
-            {estimateCalories()}
+            <span style={{ fontSize: "0.7em", color: "var(--on-surface-variant)" }}>
+              {Math.round(todayCalories).toLocaleString("id-ID")} /{" "}
+            </span>
+            {estimatedCal !== null ? estimatedCal.toLocaleString("id-ID") : "-"}
           </div>
           <span className={styles.calorieUnit}>kkal / hari</span>
           <p className={styles.calorieNote}>
@@ -262,7 +350,17 @@ export default function ProfilePage() {
 
         {/* Save Button Row */}
         <div className={styles.saveBar}>
-          <button onClick={handleSave} className={styles.saveBtn} disabled={saving}>
+          {saveError && (
+            <span className={styles.saveError} role="alert">
+              {saveError}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleSave}
+            className={styles.saveBtn}
+            disabled={saving || !profileLoaded}
+          >
             {saving ? "Menyimpan..." : saved ? "✓ Tersimpan!" : "Simpan Perubahan"}
           </button>
         </div>

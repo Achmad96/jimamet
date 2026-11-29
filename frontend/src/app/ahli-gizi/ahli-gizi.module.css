@@ -203,14 +203,7 @@
   margin: 0;
 }
 
-/* ── Stat Cards Grid ── */
-.statGrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
+/* ── Stat Cards ── */
 .statCard {
   background: var(--ag-surface-card);
   border: 1px solid var(--ag-border);
@@ -300,56 +293,6 @@
   line-height: 1.4;
 }
 
-/* ── Activity Feed ── */
-.activityList {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-
-.activityItem {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--ag-border);
-}
-
-.activityItem:last-child {
-  border-bottom: none;
-}
-
-.activityDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ag-secondary);
-  margin-top: 6px;
-  flex-shrink: 0;
-}
-
-.activityContent {
-  flex: 1;
-}
-
-.activityTitle {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ag-on-surface);
-  margin-bottom: 2px;
-}
-
-.activitySub {
-  font-size: 12px;
-  color: var(--ag-outline);
-}
-
-.activityTime {
-  font-size: 11px;
-  color: var(--ag-outline);
-  flex-shrink: 0;
-}
-
 /* ── Section Header ── */
 .sectionHeader {
   display: flex;
@@ -366,15 +309,6 @@
   margin: 0;
 }
 
-.seeAll {
-  font-size: 13px;
-  color: var(--ag-primary-dark);
-  text-decoration: none;
-  font-weight: 500;
-}
-
-.seeAll:hover { text-decoration: underline; }
-
 /* ── Badge ── */
 .badge {
   display: inline-flex;
@@ -384,21 +318,6 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
-}
-
-.badgePending {
-  background: #fff3cd;
-  color: #856404;
-}
-
-.badgeActive {
-  background: rgba(76,175,80,0.12);
-  color: var(--ag-primary-dark);
-}
-
-.badgeInactive {
-  background: #f5f5f5;
-  color: var(--ag-outline);
 }
 
 /* ── Table ── */
@@ -464,51 +383,6 @@
 
 .btnSecondary:hover { background: rgba(46,125,50,0.06); }
 
-.btnDanger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
-  background: transparent;
-  color: var(--ag-error);
-  border: 1px solid var(--ag-error);
-  border-radius: var(--ag-radius);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.btnDanger:hover { background: #ffdad6; }
-
-/* ── Approve/Reject buttons ── */
-.btnApprove {
-  padding: 6px 12px;
-  background: rgba(76,175,80,0.1);
-  color: var(--ag-primary-dark);
-  border: 1px solid var(--ag-secondary);
-  border-radius: var(--ag-radius-sm);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.btnApprove:hover { background: rgba(76,175,80,0.2); }
-
-.btnReject {
-  padding: 6px 12px;
-  background: transparent;
-  color: var(--ag-error);
-  border: 1px solid var(--ag-error);
-  border-radius: var(--ag-radius-sm);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.btnReject:hover { background: #ffdad6; }
-
 /* ── Loading ── */
 .loading {
   display: flex;
@@ -521,12 +395,10 @@
 
 /* ── Responsive ── */
 @media (max-width: 1024px) {
-  .statGrid { grid-template-columns: repeat(2, 1fr); }
   .actionGrid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 768px) {
   .sidebar { display: none; }
   .main { padding: 16px; }
-  .statGrid { grid-template-columns: 1fr; }
 }

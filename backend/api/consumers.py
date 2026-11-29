@@ -52,7 +52,7 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
             logger.info("WebSocket disconnected: %s", self.room_group_name)
 
     async def receive(self, text_data):
-        """Receive message from authenticated WebSocket client and broadcast to room."""
+        """Accept heartbeat pings only; chat writes go through REST so they persist and validate."""
         if not text_data or len(text_data) > 16384:
             await self.send(text_data=json.dumps({"type": "error", "error": "Payload terlalu besar."}))
             return
@@ -63,21 +63,13 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
             return
         if not isinstance(data, dict):
             return
-        message = str(data.get("message", "")).strip()
-        if not message or len(message) > 4000:
+        if data.get("type") == "ping":
+            await self.send(text_data=json.dumps({"type": "pong", "ts": data.get("ts")}))
             return
-        sender = "nutritionist" if self.ws_user["role"] == "nutritionist" else "user"
-
-        await self.channel_layer.group_send(
-            self.room_group_name,
-            {
-                "type": "chat_message",
-                "message": message,
-                "sender": sender,
-                "sent_at": str(data.get("sent_at", ""))[:64],
-                "id": str(data.get("id", ""))[:64],
-            },
-        )
+        await self.send(text_data=json.dumps({
+            "type": "error",
+            "error": "Gunakan endpoint REST untuk mengirim pesan konsultasi.",
+        }))
 
     async def chat_message(self, event):
         """Receive message from room group and send to WebSocket client."""
@@ -93,21 +85,9 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
 class DetectionStreamConsumer(AsyncWebsocketConsumer):
     """
     Ultra-low latency WebSocket stream consumer for real-time food detection
-    from live camera feeds or video playback.
-    
-    Accepts:
-      - JSON text: {"frame": "<base64>", "ts": 123456789, "conf": 0.25, "imgsz": 320}
-      - Binary bytes: raw JPEG frame buffer
-    
-    Returns JSON:
-      {
-        "status": "success",
-        "detections": [...],
-        "inference_ms": 85.4,
-        "ts": 123456789,
-        "width": 640,
-        "height": 480
-      }
+    from live camera feeds.
+
+    Accepts JSON text: {"frame": "<base64>", "ts": 123456789, "conf": 0.35, "imgsz": 480}
     """
 
     async def connect(self):
@@ -115,6 +95,9 @@ class DetectionStreamConsumer(AsyncWebsocketConsumer):
         self.ws_user = await sync_to_async(authenticate_ws_query)(self.scope.get("query_string", b""))
         if not self.ws_user:
             await self.close(code=4401)
+            return
+        if self.ws_user["role"] == "nutritionist":
+            await self.close(code=4403)
             return
         await self.accept()
         logger.info("DetectionStreamConsumer connected")
@@ -130,17 +113,11 @@ class DetectionStreamConsumer(AsyncWebsocketConsumer):
         image_input = None
 
         try:
-            if bytes_data is not None:
-                if len(bytes_data) > 5 * 1024 * 1024:
-                    await self.send(text_data=json.dumps({"status": "error", "message": "Frame terlalu besar (maks 5MB)"}))
-                    return
-                image_input = bytes_data
-            elif text_data is not None:
+            if text_data is not None:
                 if len(text_data) > 7 * 1024 * 1024:
                     await self.send(text_data=json.dumps({"status": "error", "message": "Payload frame terlalu besar"}))
                     return
                 data = json.loads(text_data)
-                # Client heartbeat or ping
                 if data.get("type") == "ping":
                     await self.send(text_data=json.dumps({"type": "pong", "ts": data.get("ts")}))
                     return

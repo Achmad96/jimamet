@@ -25,7 +25,6 @@ urlpatterns = [
     # Food Records
     path('food/', views.list_food_records, name='list_food_records'),
     path('food/create/', views.create_food_record, name='create_food_record'),
-    path('food/<uuid:record_id>/', views.get_food_record, name='get_food_record'),
     path('food/<uuid:record_id>/delete/', views.delete_food_record, name='delete_food_record'),
 
     # Dashboard

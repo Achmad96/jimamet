@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from api.services import PredictionService
+from api.supabase_auth import IsPatientUser
 from api.throttles import CoachChatRateThrottle
 
 logger = logging.getLogger(__name__)
@@ -18,11 +19,16 @@ _SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def list_sessions(request):
-    """List AI chat sessions for current user."""
+    """List AI chat sessions for current user (paginated)."""
     try:
-        result = PredictionService.list_sessions(request.user.id)
+        try:
+            limit = max(1, min(100, int(request.query_params.get("limit", 50))))
+            offset = max(0, int(request.query_params.get("offset", 0)))
+        except (TypeError, ValueError):
+            return Response({"error": "Parameter limit dan offset harus berupa angka."}, status=status.HTTP_400_BAD_REQUEST)
+        result = PredictionService.list_sessions(request.user.id, limit=limit, offset=offset)
         return Response(result)
     except Exception:
         logger.exception("list_sessions error")
@@ -30,11 +36,12 @@ def list_sessions(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def create_session(request):
     """Create a new AI chat session."""
     try:
-        title = str(request.data.get("title", "New Consultation"))[:100]
+        raw_title = request.data.get("title")
+        title = (raw_title.strip()[:100] if isinstance(raw_title, str) else "") or "Sesi NutriCoach"
         logger.info("create_session: user_id=%s", request.user.id)
         result = PredictionService.create_session(request.user.id, title)
         return Response(result, status=status.HTTP_201_CREATED)
@@ -44,7 +51,7 @@ def create_session(request):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def get_session(request, session_id):
     """Get session details and messages."""
     try:
@@ -58,7 +65,7 @@ def get_session(request, session_id):
 
 
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 def delete_session(request, session_id):
     """Delete an AI chat session."""
     try:
@@ -72,10 +79,10 @@ def delete_session(request, session_id):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, IsPatientUser])
 @throttle_classes([CoachChatRateThrottle])
 def coachbot_chat(request, session_id):
-    """Endpoint untuk ngobrol dengan NutriCoach AI (Gemini)."""
+    """Endpoint untuk ngobrol dengan NutriCoach AI."""
     try:
         result = PredictionService.chat(
             request.user.id,
@@ -84,7 +91,9 @@ def coachbot_chat(request, session_id):
         )
         return Response(result)
     except ValueError as e:
-        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        err_msg = str(e)
+        code = status.HTTP_404_NOT_FOUND if "not found" in err_msg.lower() else status.HTTP_400_BAD_REQUEST
+        return Response({"error": err_msg}, status=code)
     except RuntimeError:
         logger.exception("coachbot_chat AI provider unavailable")
         return Response(

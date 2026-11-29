@@ -26,10 +26,11 @@ MAX_SYNC_VIDEO_FRAMES = 60
 class DetectionService:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     MODEL_PATH = os.path.join(BASE_DIR, "ml_models", "JIMAMET_MODEL.pt")
-    CSV_PATH = os.path.join(BASE_DIR, "indonesian_foods_nutrition.csv")
     model = None
     person_model = None
     _fast_nutrition_cache: Dict[str, dict] = {}
+    _fast_cache_lock = threading.Lock()
+    _MAX_FAST_CACHE_ENTRIES = 512
     _model_lock = threading.Lock()
     _person_model_lock = threading.Lock()
     _food_infer_lock = threading.Lock()
@@ -121,8 +122,10 @@ class DetectionService:
     @classmethod
     def get_fast_nutrition(cls, food_name: str) -> dict:
         """Sub-millisecond cached TF-IDF CSV nutrition lookup for camera/video frames."""
-        if food_name in cls._fast_nutrition_cache:
-            return dict(cls._fast_nutrition_cache[food_name])
+        with cls._fast_cache_lock:
+            cached = cls._fast_nutrition_cache.get(food_name)
+            if cached is not None:
+                return dict(cached)
 
         try:
             from api.services.nutrition_retrieval_service import NutritionRetrievalService
@@ -141,11 +144,11 @@ class DetectionService:
                     "serving_unit": "g",
                     "source": "csv",
                     "matched_food_name": matched_name,
-                    "food_name": matched_name,
-                    "retrieval_score": match.get("similarity_score", 1.0),
-                    "retrieval_method": match.get("match_type", "tfidf_cosine"),
                 }
-                cls._fast_nutrition_cache[food_name] = result
+                with cls._fast_cache_lock:
+                    if len(cls._fast_nutrition_cache) >= cls._MAX_FAST_CACHE_ENTRIES:
+                        cls._fast_nutrition_cache.clear()
+                    cls._fast_nutrition_cache[food_name] = result
                 return dict(result)
         except Exception as e:
             logger.error("Error during fast nutrition lookup for '%s': %s", food_name, e)
@@ -162,26 +165,12 @@ class DetectionService:
             "serving_unit": "g",
             "source": "unmatched",
             "matched_food_name": clean_name,
-            "food_name": clean_name,
         }
-        cls._fast_nutrition_cache[food_name] = result
+        with cls._fast_cache_lock:
+            if len(cls._fast_nutrition_cache) >= cls._MAX_FAST_CACHE_ENTRIES:
+                cls._fast_nutrition_cache.clear()
+            cls._fast_nutrition_cache[food_name] = result
         return dict(result)
-
-    @classmethod
-    def _estimate_portion_and_extras(cls, food_name: str, pil_image=None) -> dict:
-        return detection_nutrition.estimate_portion_and_extras(food_name, pil_image=pil_image)
-
-    @classmethod
-    def _get_nutrition_data(cls, food_name: str, pil_image=None) -> dict:
-        return detection_nutrition.get_nutrition_data(
-            food_name,
-            pil_image=pil_image,
-            portion_estimator=cls._estimate_portion_and_extras,
-        )
-
-    @classmethod
-    def _get_nutrition_from_ai(cls, food_name: str) -> dict:
-        return detection_nutrition.get_nutrition_from_ai(food_name)
 
     @classmethod
     def load_image(cls, image_input: Any) -> Tuple[Image.Image, int, int]:
@@ -285,10 +274,10 @@ class DetectionService:
                 nutrition_by_label[label] = cls.get_fast_nutrition(label)
         elif len(unique_labels) <= 1:
             for label in unique_labels:
-                nutrition_by_label[label] = cls._get_nutrition_data(label, pil_image=img)
+                nutrition_by_label[label] = detection_nutrition.get_nutrition_data(label, pil_image=img)
         else:
             with ThreadPoolExecutor(max_workers=min(4, len(unique_labels))) as pool:
-                futures = {pool.submit(cls._get_nutrition_data, lbl, img): lbl for lbl in unique_labels}
+                futures = {pool.submit(detection_nutrition.get_nutrition_data, lbl, img): lbl for lbl in unique_labels}
                 for fut, lbl in futures.items():
                     nutrition_by_label[lbl] = fut.result()
 
@@ -297,7 +286,7 @@ class DetectionService:
             x1, y1, x2, y2 = cand["xyxy"]
             yolo_label = cand["raw_label"]
             nutrition = nutrition_by_label[yolo_label]
-            food_name = nutrition.get("matched_food_name") or yolo_label.replace("_", " ")
+            food_name = nutrition.get("matched_food_name") or nutrition.get("ai_food_name") or yolo_label.replace("_", " ")
 
             detected_foods.append(
                 {
@@ -328,12 +317,6 @@ class DetectionService:
         }
 
     @classmethod
-    def detect_food(cls, image_file, fast_mode: bool = False) -> list:
-        """Detect food items in an uploaded image and return enriched bounding boxes."""
-        frame_result = cls.detect_frame(image_file, imgsz=416, conf_threshold=0.35, fast_mode=fast_mode)
-        return frame_result["detections"]
-
-    @classmethod
     def process_video(
         cls,
         video_source: Any,
@@ -357,6 +340,7 @@ class DetectionService:
         else:
             video_path = str(video_source)
 
+        cap = None
         try:
             cap = cv2.VideoCapture(video_path)
             if not cap.isOpened():
@@ -371,7 +355,6 @@ class DetectionService:
             sample_step = max(1, int(round(fps / max(0.5, sample_fps))))
             max_sampled_frames = min(int(max_duration_sec * sample_fps), MAX_SYNC_VIDEO_FRAMES)
 
-            timeline = []
             unique_foods: Dict[str, dict] = {}
             frame_idx = 0
             sampled_count = 0
@@ -390,36 +373,26 @@ class DetectionService:
                         fast_mode=True,
                     )
                     detections = frame_res.get("detections", [])
-                    if detections:
-                        timeline.append(
-                            {
-                                "timestamp": timestamp_sec,
-                                "frame_index": frame_idx,
-                                "detections": detections,
+                    for det in detections:
+                        key = det["food_name"]
+                        if key not in unique_foods:
+                            unique_foods[key] = {
+                                "food_name": key,
+                                "raw_label": det["raw_label"],
+                                "max_confidence": det["confidence"],
+                                "first_seen": timestamp_sec,
+                                "last_seen": timestamp_sec,
+                                "appearances": 1,
+                                "nutrition": det["nutrition"],
                             }
-                        )
-                        for det in detections:
-                            key = det["food_name"]
-                            if key not in unique_foods:
-                                unique_foods[key] = {
-                                    "food_name": key,
-                                    "raw_label": det["raw_label"],
-                                    "max_confidence": det["confidence"],
-                                    "first_seen": timestamp_sec,
-                                    "last_seen": timestamp_sec,
-                                    "appearances": 1,
-                                    "nutrition": det["nutrition"],
-                                }
-                            else:
-                                unique_foods[key]["appearances"] += 1
-                                unique_foods[key]["last_seen"] = timestamp_sec
-                                if det["confidence"] > unique_foods[key]["max_confidence"]:
-                                    unique_foods[key]["max_confidence"] = det["confidence"]
+                        else:
+                            unique_foods[key]["appearances"] += 1
+                            unique_foods[key]["last_seen"] = timestamp_sec
+                            if det["confidence"] > unique_foods[key]["max_confidence"]:
+                                unique_foods[key]["max_confidence"] = det["confidence"]
 
                     sampled_count += 1
                 frame_idx += 1
-
-            cap.release()
 
             summary_list = list(unique_foods.values())
             return {
@@ -433,7 +406,6 @@ class DetectionService:
                     "height": height,
                 },
                 "summary": summary_list,
-                "timeline": timeline,
                 "total_nutrition": {
                     "calories": round(sum(item["nutrition"].get("calories", 0) for item in summary_list), 1),
                     "protein": round(sum(item["nutrition"].get("protein", 0) for item in summary_list), 1),
@@ -442,6 +414,9 @@ class DetectionService:
                 },
             }
         finally:
+            # Release OpenCV handle before unlinking so Windows does not fail with PermissionError
+            if cap is not None:
+                cap.release()
             if temp_path and os.path.exists(temp_path):
                 try:
                     os.remove(temp_path)

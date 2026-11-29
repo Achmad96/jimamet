@@ -161,28 +161,6 @@
   margin-top: 2px;
 }
 
-.chartLegendInline {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  font-size: 12px;
-  color: var(--on-surface-variant);
-  flex-shrink: 0;
-}
-
-.legendDotInline {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 4px;
-}
-
-.targetLine {
-  color: #ff9800;
-  letter-spacing: 1px;
-}
-
 .chartSvg {
   width: 100%;
   height: auto;
@@ -297,7 +275,6 @@
 }
 
 .mealEmoji {
-  font-size: 28px;
   width: 44px;
   height: 44px;
   display: flex;
@@ -395,114 +372,10 @@
   transition: width 1s ease-out;
 }
 
-/* ── AI Coach Card ── */
-.aiCard {
-  background: var(--surface-container-lowest);
-  border: 1px solid var(--surface-container-high);
-  border-radius: var(--radius-lg);
-  padding: 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.aiHeader {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.aiHeader h3 {
-  font-family: var(--font-headline);
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--on-surface);
-}
-
-.aiAvatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #2e7d32, #4caf50);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 10px;
-  flex-shrink: 0;
-}
-
-.aiAvatar svg {
-  width: 100%;
-  height: 100%;
-}
-
-.aiOnline {
-  font-size: 12px;
-  color: #4caf50;
-  font-weight: 500;
-}
-
-.aiBubble {
-  background: var(--surface-container-low);
-  border-radius: var(--radius-md);
-  padding: 16px 18px;
-}
-
-.aiBubble p {
-  font-size: 14px;
-  color: var(--on-surface-variant);
-  line-height: 1.6;
-}
-
-.aiBubble strong {
-  color: var(--primary-container);
-}
-
-.aiActions {
-  display: flex;
-  gap: 10px;
-}
-
-.aiBtn {
-  flex: 1;
-  padding: 10px 16px;
-  background: var(--primary-container);
-  color: white;
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.aiBtn:hover {
-  background: var(--primary);
-}
-
-.aiBtnOutline {
-  flex: 1;
-  padding: 10px 16px;
-  background: transparent;
-  color: var(--primary-container);
-  border: 1.5px solid var(--outline-variant);
-  border-radius: var(--radius-md);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.aiBtnOutline:hover {
-  border-color: var(--primary-container);
-  background: rgba(46, 125, 50, 0.04);
-}
-
 /* ═══ Responsive ═══ */
 @media (max-width: 1200px) {
   .statCards { grid-template-columns: repeat(2, 1fr); }
   .bottomRow { grid-template-columns: 1fr 1fr; }
-  .aiCard { grid-column: 1 / -1; }
 }
 
 @media (max-width: 900px) {

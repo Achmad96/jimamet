@@ -9,16 +9,18 @@ class ConsultationMessageModel:
     TABLE = "consultation_messages"
 
     @classmethod
-    def find_by_consultation(cls, consultation_id, order: str = "sent_at.asc", limit: int = 200) -> list:
-        """Find chat messages for a consultation session."""
-        return supabase.select(
+    def find_by_consultation(cls, consultation_id, limit: int = 200) -> list:
+        """Find the latest chat messages for a consultation session in chronological order."""
+        # Query newest rows first so long consultations never drop recent messages
+        rows = supabase.select(
             cls.TABLE,
             {
                 "consultation_id": f"eq.{consultation_id}",
-                "order": order,
+                "order": "sent_at.desc",
                 "limit": str(limit),
             },
         )
+        return list(reversed(rows))
 
     @classmethod
     def create(cls, data: dict) -> dict:

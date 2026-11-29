@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,13 +10,12 @@ import {
   Platform,
   ActivityIndicator,
   Alert,
-  Modal,
   RefreshControl,
   Animated,
   AccessibilityInfo,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
 import {
   apiListCoachSessions,
   apiCreateCoachSession,
@@ -25,41 +24,17 @@ import {
   apiSendCoachMessage,
   apiCreateConsultation,
   apiListConsultations,
-  apiListChat,
   apiSendChat,
-  getWsConsultationUrl,
 } from '@/lib/api';
-
-interface CoachSessionItem {
-  id: string;
-  title: string;
-  created_at: string;
-  updated_at: string;
-}
-
-interface MessageItem {
-  id: string;
-  sender: 'user' | 'ai';
-  message: string;
-  needs_consultation?: boolean;
-  sent_at?: string;
-}
-
-interface ConsultationItem {
-  id: string;
-  coach_message: string;
-  status: 'pending' | 'completed' | 'cancelled';
-  handled_by?: string;
-  created_at: string;
-}
-
-interface ConsultationChatMessage {
-  id: string;
-  consultation_id: string;
-  sender: 'user' | 'nutritionist';
-  message: string;
-  sent_at: string;
-}
+import {
+  CoachSessionItem,
+  MessageItem,
+  ConsultationItem,
+  formatTime,
+  getConsultationStatusMeta,
+} from '@/components/coach/types';
+import { SessionHistoryModal } from '@/components/coach/SessionHistoryModal';
+import { ConsultationRoom } from '@/components/coach/ConsultationRoom';
 
 const quickReplies = [
   'Analisis nutrisi hari ini',
@@ -67,16 +42,6 @@ const quickReplies = [
   'Tips diet sehat',
   'Saya punya keluhan kesehatan',
 ];
-
-function formatTime(iso?: string) {
-  if (!iso) return '';
-  try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
-}
 
 function createWelcomeMessage(): MessageItem {
   return {
@@ -88,39 +53,27 @@ function createWelcomeMessage(): MessageItem {
   };
 }
 
-function formatRelativeTime(iso?: string) {
-  if (!iso) return '';
-  try {
-    const d = new Date(iso);
-    const now = new Date();
-    const diffMs = Math.max(0, now.getTime() - d.getTime());
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMins / 60);
-    const diffDays = Math.floor(diffHours / 24);
-
-    if (diffMins < 1) return 'Baru saja';
-    if (diffMins < 60) return `${diffMins}m lalu`;
-    if (diffHours < 24) return `${diffHours}j lalu`;
-    if (diffDays === 1) return 'Kemarin';
-    return `${diffDays}h lalu`;
-  } catch {
-    return '';
-  }
-}
-
 function renderFormattedText(text: string, isUser: boolean) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g);
   return (
     <Text style={[styles.bubbleText, isUser ? styles.bubbleTextUser : styles.bubbleTextAi]}>
       {parts.map((part, index) => {
-        if (part.startsWith('**') && part.endsWith('**')) {
+        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
           return (
             <Text key={index} style={{ fontWeight: '700' }}>
               {part.slice(2, -2)}
             </Text>
           );
         }
-        return part;
+        if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+          return (
+            <Text key={index} style={{ fontStyle: 'italic' }}>
+              {part.slice(1, -1)}
+            </Text>
+          );
+        }
+        // Clean stray unclosed bold markers from older truncated replies
+        return part.replace(/\*\*/g, '');
       })}
     </Text>
   );
@@ -133,21 +86,23 @@ function TypingBubble() {
     let anim: Animated.CompositeAnimation | null = null;
     let active = true;
 
-    AccessibilityInfo.isReduceMotionEnabled().then((reduced) => {
-      if (!active || reduced) return;
-      anim = Animated.loop(
-        Animated.stagger(
-          160,
-          dots.map((val) =>
-            Animated.sequence([
-              Animated.timing(val, { toValue: 1, duration: 320, useNativeDriver: true }),
-              Animated.timing(val, { toValue: 0.35, duration: 320, useNativeDriver: true }),
-            ])
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduced) => {
+        if (!active || reduced) return;
+        anim = Animated.loop(
+          Animated.stagger(
+            160,
+            dots.map((val) =>
+              Animated.sequence([
+                Animated.timing(val, { toValue: 1, duration: 320, useNativeDriver: true }),
+                Animated.timing(val, { toValue: 0.35, duration: 320, useNativeDriver: true }),
+              ])
+            )
           )
-        )
-      );
-      anim.start();
-    }).catch(() => {});
+        );
+        anim.start();
+      })
+      .catch(() => {});
 
     return () => {
       active = false;
@@ -182,6 +137,7 @@ export default function CoachScreen() {
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [consultations, setConsultations] = useState<ConsultationItem[]>([]);
+  const [selectedConsultationId, setSelectedConsultationId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [switchingSession, setSwitchingSession] = useState(false);
@@ -190,33 +146,45 @@ export default function CoachScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
   const [referringId, setReferringId] = useState<string | null>(null);
-  const scrollRef = useRef<any>(null);
+  const [referredIds, setReferredIds] = useState<Record<string, boolean>>({});
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const activeSessionRef = useRef<string | null>(null);
+  const sessionsRef = useRef<CoachSessionItem[]>([]);
+  sessionsRef.current = sessions;
 
-  // Consultation Chat Room state (Pasien ↔ Ahli Gizi)
-  const [selectedConsultation, setSelectedConsultation] = useState<ConsultationItem | null>(null);
-  const [consultationChats, setConsultationChats] = useState<ConsultationChatMessage[]>([]);
-  const [consultationInput, setConsultationInput] = useState('');
-  const [consultationLoading, setConsultationLoading] = useState(false);
-  const [consultationSending, setConsultationSending] = useState(false);
-  const consulScrollRef = useRef<any>(null);
+  const selectedConsultation =
+    consultations.find((c) => c.id === selectedConsultationId) || null;
 
-  const loadAllData = async (currentSessionId?: string | null) => {
+  const loadConsultations = useCallback(async () => {
+    try {
+      const res = await apiListConsultations();
+      if (res.ok && Array.isArray(res.data)) {
+        setConsultations(res.data);
+      }
+    } catch {
+      // Keep previous list on transient network error
+    }
+  }, []);
+
+  const loadSessions = useCallback(async (currentSessionId?: string | null) => {
     try {
       const sessionRes = await apiListCoachSessions();
-
       if (sessionRes.ok && Array.isArray(sessionRes.data)) {
         setSessions(sessionRes.data);
-        const targetId = currentSessionId ?? sessionId;
+        const targetId = currentSessionId ?? activeSessionRef.current;
         if (sessionRes.data.length > 0 && !targetId) {
           const first = sessionRes.data[0];
+          activeSessionRef.current = first.id;
           setSessionId(first.id);
           const detail = await apiGetCoachSession(first.id);
+          if (activeSessionRef.current !== first.id) return;
           if (detail.ok && Array.isArray(detail.data?.messages) && detail.data.messages.length > 0) {
             setMessages(detail.data.messages);
           } else {
             setMessages([createWelcomeMessage()]);
           }
         } else if (sessionRes.data.length === 0) {
+          activeSessionRef.current = null;
           setSessionId(null);
           setMessages([createWelcomeMessage()]);
         }
@@ -224,142 +192,46 @@ export default function CoachScreen() {
     } catch (e) {
       console.warn('Init coach error:', e);
     }
-  };
+  }, [sessionId]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadSessions(null), loadConsultations()]).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Keep consultation count and status fresh whenever returning from another tab
+  useFocusEffect(
+    useCallback(() => {
+      loadConsultations();
+    }, [loadConsultations])
+  );
 
   useEffect(() => {
     if (viewMode === 'consultation') {
-      apiListConsultations().then((res) => {
-        if (res.ok && Array.isArray(res.data)) {
-          setConsultations(res.data);
-        }
-      }).catch(() => {});
+      loadConsultations();
     }
-  }, [viewMode]);
+  }, [viewMode, loadConsultations]);
 
-  useEffect(() => {
-    async function init() {
-      await loadAllData();
-      setLoading(false);
-    }
-    init();
-  }, []);
-
-  const consulWsRef = useRef<WebSocket | null>(null);
-  const [wsConnected, setWsConnected] = useState(false);
-
-  // WebSocket realtime connection with exponential-backoff auto-reconnect
-  useEffect(() => {
-    if (!selectedConsultation) {
-      if (consulWsRef.current) {
-        consulWsRef.current.close();
-        consulWsRef.current = null;
-      }
-      setWsConnected(false);
-      return;
-    }
-
-    let cancelled = false;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let attempt = 0;
-
-    const connect = async () => {
-      try {
-        const wsUrl = await getWsConsultationUrl(selectedConsultation.id);
-        if (cancelled) return;
-        const ws = new WebSocket(wsUrl);
-
-        ws.onopen = () => {
-          attempt = 0;
-          if (!cancelled) setWsConnected(true);
-        };
-
-        ws.onmessage = (event) => {
-          try {
-            const data = JSON.parse(event.data);
-            if (data.type === 'chat_message') {
-              setConsultationChats((prev) => {
-                if (prev.some((m) => m.id === data.id && data.id !== '')) return prev;
-                return [
-                  ...prev,
-                  {
-                    id: data.id || `ws-${Date.now()}`,
-                    consultation_id: selectedConsultation.id,
-                    sender: data.sender,
-                    message: data.message,
-                    sent_at: data.sent_at || new Date().toISOString(),
-                  },
-                ];
-              });
-              setTimeout(() => {
-                consulScrollRef.current?.scrollToEnd({ animated: true });
-              }, 100);
-            }
-          } catch {}
-        };
-
-        ws.onclose = () => {
-          if (cancelled) return;
-          setWsConnected(false);
-          const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
-          attempt += 1;
-          reconnectTimer = setTimeout(connect, delay);
-        };
-
-        ws.onerror = () => {
-          if (!cancelled) setWsConnected(false);
-        };
-
-        consulWsRef.current = ws;
-      } catch {
-        if (cancelled) return;
-        setWsConnected(false);
-        const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
-        attempt += 1;
-        reconnectTimer = setTimeout(connect, delay);
-      }
-    };
-
-    connect();
-
-    return () => {
-      cancelled = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (consulWsRef.current) {
-        consulWsRef.current.close();
-        consulWsRef.current = null;
-      }
-      setWsConnected(false);
-    };
-  }, [selectedConsultation?.id]);
-
-  // Fallback polling 4 detik HANYA saat WebSocket terputus
-  useEffect(() => {
-    if (!selectedConsultation || wsConnected) return;
-
-    const timer = setInterval(async () => {
-      try {
-        const { ok, data } = await apiListChat(selectedConsultation.id);
-        if (ok && Array.isArray(data)) {
-          setConsultationChats((prev) => {
-            if (data.length !== prev.length) return data;
-            return prev;
-          });
-        }
-      } catch {}
-    }, 4000);
-
-    return () => clearInterval(timer);
-  }, [selectedConsultation, wsConnected]);
-
-  const onRefresh = async () => {
+  const onRefreshChat = async () => {
     setRefreshing(true);
-    await loadAllData();
+    await Promise.all([loadSessions(), loadConsultations()]);
     if (sessionId) {
       const detail = await apiGetCoachSession(sessionId);
       if (detail.ok && Array.isArray(detail.data?.messages)) {
         setMessages(detail.data.messages.length > 0 ? detail.data.messages : [createWelcomeMessage()]);
       }
     }
+    setRefreshing(false);
+  };
+
+  const onRefreshConsultations = async () => {
+    setRefreshing(true);
+    await loadConsultations();
     setRefreshing(false);
   };
 
@@ -377,7 +249,6 @@ export default function CoachScreen() {
   const createNewSession = async (confirm = true) => {
     if (creatingSession || sending) return;
 
-    // Avoid spamming duplicate empty sessions when current session has no messages yet
     if (sessionId && !hasUserMessages) {
       setHistoryModalVisible(false);
       setMessages([createWelcomeMessage()]);
@@ -391,6 +262,7 @@ export default function CoachScreen() {
         const created = await apiCreateCoachSession('Sesi NutriCoach');
         if (created.ok && created.data?.id) {
           const newSess = created.data;
+          activeSessionRef.current = newSess.id;
           setSessionId(newSess.id);
           setSessions((prev) => [newSess, ...prev.filter((s) => s.id !== newSess.id)]);
           setMessages([createWelcomeMessage()]);
@@ -421,20 +293,24 @@ export default function CoachScreen() {
 
   const selectSession = async (id: string) => {
     setHistoryModalVisible(false);
-    if (id === sessionId) return;
+    if (id === activeSessionRef.current) return;
+    activeSessionRef.current = id;
     setSwitchingSession(true);
     setSessionId(id);
     try {
       const detail = await apiGetCoachSession(id);
+      if (activeSessionRef.current !== id) return;
       if (detail.ok && Array.isArray(detail.data?.messages)) {
         setMessages(detail.data.messages.length > 0 ? detail.data.messages : [createWelcomeMessage()]);
       } else {
         Alert.alert('Error', detail.data?.error || 'Gagal memuat sesi percakapan.');
       }
     } catch {
-      Alert.alert('Error', 'Gagal memuat sesi percakapan.');
+      if (activeSessionRef.current === id) {
+        Alert.alert('Error', 'Gagal memuat sesi percakapan.');
+      }
     } finally {
-      setSwitchingSession(false);
+      if (activeSessionRef.current === id) setSwitchingSession(false);
     }
   };
 
@@ -453,12 +329,13 @@ export default function CoachScreen() {
               Alert.alert('Error', 'Gagal menghapus sesi.');
               return;
             }
-            const remaining = sessions.filter((s) => s.id !== id);
+            const remaining = sessionsRef.current.filter((s) => s.id !== id);
             setSessions(remaining);
-            if (sessionId === id) {
+            if (activeSessionRef.current === id) {
               if (remaining.length > 0) {
                 await selectSession(remaining[0].id);
               } else {
+                activeSessionRef.current = null;
                 setSessionId(null);
                 setMessages([createWelcomeMessage()]);
                 setHistoryModalVisible(false);
@@ -493,22 +370,26 @@ export default function CoachScreen() {
       scrollRef.current?.scrollToEnd({ animated: true });
     }, 100);
 
+    let activeId = activeSessionRef.current;
     try {
-      let activeId: string;
-      if (sessionId) {
-        activeId = sessionId;
-      } else {
+      if (!activeId) {
         const created = await apiCreateCoachSession('Sesi NutriCoach');
         if (!created.ok || !created.data?.id) {
           throw new Error(created.data?.error || 'Gagal membuat sesi chat.');
         }
         activeId = String(created.data.id);
+        activeSessionRef.current = activeId;
         setSessionId(activeId);
         setSessions((prev) => [created.data, ...prev]);
       }
 
       const { ok, data } = await apiSendCoachMessage(activeId, textToSend);
-      const replyText = data?.reply || data?.message;
+      if (data?.session?.id) {
+        setSessions((prev) => [data.session, ...prev.filter((s) => s.id !== data.session.id)]);
+      }
+      if (activeSessionRef.current !== activeId) return;
+
+      const replyText = data?.reply;
       if (ok && replyText) {
         const aiMsg: MessageItem = {
           id: String(Date.now() + 1),
@@ -518,129 +399,63 @@ export default function CoachScreen() {
           sent_at: new Date().toISOString(),
         };
         setMessages((prev) => [...prev, aiMsg]);
-        if (data.session?.id) {
-          setSessions((prev) => [data.session, ...prev.filter((s) => s.id !== data.session.id)]);
-        } else {
-          apiListCoachSessions()
-            .then((res) => {
-              if (res.ok && Array.isArray(res.data)) setSessions(res.data);
-            })
-            .catch(() => {});
-        }
       } else {
         setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
         if (!customText) setInput(textToSend);
         Alert.alert('Error', data?.error || 'NutriCoach tidak merespons.');
       }
     } catch (err: any) {
-      setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
-      if (!customText) setInput(textToSend);
-      Alert.alert('Koneksi Error', err?.message || 'Gagal mengirim pesan ke server AI.');
+      if (!activeId || activeSessionRef.current === activeId) {
+        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+        if (!customText) setInput(textToSend);
+        Alert.alert('Koneksi Error', err?.message || 'Gagal mengirim pesan ke server AI.');
+      }
     } finally {
       setSending(false);
-      setTimeout(() => {
-        scrollRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+      if (!activeId || activeSessionRef.current === activeId) {
+        setTimeout(() => {
+          scrollRef.current?.scrollToEnd({ animated: true });
+        }, 100);
+      }
     }
   };
 
   const handleReferToNutritionist = async (msgId: string, aiMessage: string) => {
-    if (referringId) return;
+    if (referringId || referredIds[msgId]) return;
     try {
       setReferringId(msgId);
       const pesanRujukan = `Pasien membutuhkan konsultasi terkait riwayat percakapan NutriCoach AI. Konteks: "${aiMessage.substring(0, 70)}..."`;
       const res = await apiCreateConsultation(pesanRujukan);
       if (res.ok && res.data?.id) {
         const consulId = res.data.id;
-        // Kirim salam pembuka otomatis dari pasien
+        setReferredIds((prev) => ({ ...prev, [msgId]: true }));
+
         await apiSendChat(
           consulId,
-          'Halo Ahli Gizi, saya diarahkan oleh NutriCoach AI untuk berkonsultasi mengenai kondisi nutrisi saya.',
-          'user'
-        );
+          'Halo Ahli Gizi, saya diarahkan oleh NutriCoach AI untuk berkonsultasi mengenai kondisi nutrisi saya.'
+        ).catch(() => {});
 
-        // Ambil update konsultasi
         const consulRes = await apiListConsultations();
         if (consulRes.ok && Array.isArray(consulRes.data)) {
           setConsultations(consulRes.data);
-          const targetConsul = consulRes.data.find((c: any) => c.id === consulId) || res.data;
-          setViewMode('consultation');
-          handleOpenConsultation(targetConsul);
+        } else {
+          setConsultations((prev) => [res.data, ...prev]);
         }
+
+        setViewMode('consultation');
+        setSelectedConsultationId(consulId);
 
         Alert.alert(
           'Konsultasi Terhubung!',
           'Permintaan Anda telah diteruskan ke Ahli Gizi klinis dan ruang obrolan langsung telah dibuka.'
         );
       } else {
-        Alert.alert('Error', 'Gagal membuat permintaan konsultasi.');
+        Alert.alert('Error', res.data?.error || 'Gagal membuat permintaan konsultasi.');
       }
     } catch {
       Alert.alert('Error', 'Gagal mengajukan rujukan konsultasi.');
     } finally {
       setReferringId(null);
-    }
-  };
-
-  // Open Direct Consultation Chat Room
-  const handleOpenConsultation = async (consul: ConsultationItem) => {
-    setSelectedConsultation(consul);
-    setConsultationLoading(true);
-    setConsultationChats([]);
-
-    try {
-      const { ok, data } = await apiListChat(consul.id);
-      if (ok && Array.isArray(data)) {
-        setConsultationChats(data);
-      }
-    } catch {
-      console.warn('Failed to load consultation chats');
-    } finally {
-      setConsultationLoading(false);
-      setTimeout(() => {
-        consulScrollRef.current?.scrollToEnd({ animated: true });
-      }, 100);
-    }
-  };
-
-  // Send Direct Message to Nutritionist
-  const handleSendConsultationMessage = async () => {
-    if (!consultationInput.trim() || !selectedConsultation || consultationSending) return;
-
-    const textToSend = consultationInput.trim();
-    const consulId = selectedConsultation.id;
-    setConsultationInput('');
-    setConsultationSending(true);
-
-    try {
-      const { ok, data } = await apiSendChat(consulId, textToSend, 'user');
-      if (ok) {
-        const realId = data?.id || `local-${Date.now()}`;
-        setConsultationChats((prev) => {
-          if (prev.some((m) => m.id === realId)) return prev;
-          return [
-            ...prev,
-            {
-              id: realId,
-              consultation_id: consulId,
-              sender: 'user',
-              message: data?.message || textToSend,
-              sent_at: data?.sent_at || new Date().toISOString(),
-            },
-          ];
-        });
-        setTimeout(() => {
-          consulScrollRef.current?.scrollToEnd({ animated: true });
-        }, 100);
-      } else {
-        setConsultationInput(textToSend);
-        Alert.alert('Error', data?.error || 'Gagal mengirim pesan ke ahli gizi.');
-      }
-    } catch {
-      setConsultationInput(textToSend);
-      Alert.alert('Koneksi Error', 'Terjadi gangguan jaringan.');
-    } finally {
-      setConsultationSending(false);
     }
   };
 
@@ -658,12 +473,11 @@ export default function CoachScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 70 : 0}
     >
-      {/* ── Header ── */}
+      {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerTopRow}>
           <Text style={styles.headerTitle}>NutriCoach AI</Text>
 
-          {/* Action Buttons: Riwayat & Chat Baru */}
           {viewMode === 'coach' && (
             <View style={styles.headerActions}>
               <TouchableOpacity
@@ -700,9 +514,11 @@ export default function CoachScreen() {
             style={[styles.modeTab, viewMode === 'coach' && styles.modeTabActive]}
             onPress={() => {
               setViewMode('coach');
-              setSelectedConsultation(null);
+              setSelectedConsultationId(null);
             }}
             activeOpacity={0.8}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: viewMode === 'coach' }}
           >
             <Text style={[styles.modeTabText, viewMode === 'coach' && styles.modeTabTextActive]}>Chat AI</Text>
           </TouchableOpacity>
@@ -710,6 +526,8 @@ export default function CoachScreen() {
             style={[styles.modeTab, viewMode === 'consultation' && styles.modeTabActive]}
             onPress={() => setViewMode('consultation')}
             activeOpacity={0.8}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: viewMode === 'consultation' }}
           >
             <Text style={[styles.modeTabText, viewMode === 'consultation' && styles.modeTabTextActive]}>
               Konsultasi Ahli Gizi ({consultations.length})
@@ -718,9 +536,6 @@ export default function CoachScreen() {
         </View>
       </View>
 
-      {/* ═══════════════════════════════════════════ */}
-      {/* TAB 1: CHAT AI                              */}
-      {/* ═══════════════════════════════════════════ */}
       {viewMode === 'coach' ? (
         <>
           <ScrollView
@@ -731,7 +546,7 @@ export default function CoachScreen() {
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
-                onRefresh={onRefresh}
+                onRefresh={onRefreshChat}
                 colors={['#0d631b']}
                 tintColor="#0d631b"
               />
@@ -744,6 +559,8 @@ export default function CoachScreen() {
             ) : (
               messages.map((item) => {
                 const isUser = item.sender === 'user';
+                const alreadyReferred = Boolean(referredIds[item.id]);
+                const isReferring = referringId === item.id;
                 return (
                   <View
                     key={item.id}
@@ -762,33 +579,51 @@ export default function CoachScreen() {
                       {item.needs_consultation && !isUser && (
                         <View style={styles.referralCard}>
                           <View style={styles.referralTop}>
-                            <Feather name="alert-triangle" size={16} color="#d97706" />
+                            <Feather name="alert-triangle" size={16} color="#b45309" />
                             <Text style={styles.referralTitle}>Rujukan Ahli Gizi Diperlukan</Text>
                           </View>
                           <Text style={styles.referralText}>
                             Berdasarkan analisis keluhan klinis Anda, disarankan konsultasi langsung dengan Ahli Gizi.
                           </Text>
                           <TouchableOpacity
-                            style={[styles.referButton, referringId !== null && styles.referButtonDisabled]}
+                            style={[
+                              styles.referButton,
+                              alreadyReferred && styles.referButtonDone,
+                              (referringId !== null || alreadyReferred) && styles.referButtonDisabled,
+                            ]}
                             onPress={() => handleReferToNutritionist(item.id, item.message)}
                             activeOpacity={0.85}
-                            disabled={referringId !== null}
+                            disabled={referringId !== null || alreadyReferred}
                             accessibilityRole="button"
-                            accessibilityLabel="Hubungkan ke Ahli Gizi"
+                            accessibilityLabel={
+                              alreadyReferred ? 'Sudah dirujuk ke Ahli Gizi' : 'Hubungkan ke Ahli Gizi'
+                            }
                           >
-                            {referringId === item.id ? (
+                            {isReferring ? (
                               <ActivityIndicator size="small" color="#fff" />
                             ) : (
-                              <Feather name="user-check" size={15} color="#fff" />
+                              <Feather
+                                name={alreadyReferred ? 'check-circle' : 'user-check'}
+                                size={15}
+                                color={alreadyReferred ? '#1b6d24' : '#fff'}
+                              />
                             )}
-                            <Text style={styles.referButtonText}>
-                              {referringId === item.id ? 'Menghubungkan...' : 'Hubungkan ke Ahli Gizi'}
+                            <Text
+                              style={[
+                                styles.referButtonText,
+                                alreadyReferred && styles.referButtonTextDone,
+                              ]}
+                            >
+                              {isReferring
+                                ? 'Menghubungkan...'
+                                : alreadyReferred
+                                ? 'Sudah Dirujuk ke Ahli Gizi'
+                                : 'Hubungkan ke Ahli Gizi'}
                             </Text>
                           </TouchableOpacity>
                         </View>
                       )}
 
-                      {/* Timestamp */}
                       <Text style={[styles.bubbleTime, isUser ? styles.bubbleTimeUser : styles.bubbleTimeAi]}>
                         {formatTime(item.sent_at)}
                       </Text>
@@ -801,9 +636,12 @@ export default function CoachScreen() {
             {sending && <TypingBubble />}
           </ScrollView>
 
-          {/* Quick Replies Chips */}
           <View style={styles.quickRepliesContainer}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickRepliesScroll}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.quickRepliesScroll}
+            >
               {quickReplies.map((reply) => (
                 <TouchableOpacity
                   key={reply}
@@ -818,12 +656,11 @@ export default function CoachScreen() {
             </ScrollView>
           </View>
 
-          {/* Input Bar */}
           <View style={styles.inputBar}>
             <TextInput
               style={styles.textInput}
               placeholder="Tanyakan pola makan, kalori, atau diet..."
-              placeholderTextColor="#707a6c"
+              placeholderTextColor="#525b50"
               value={input}
               onChangeText={setInput}
               multiline
@@ -833,283 +670,102 @@ export default function CoachScreen() {
               onPress={() => handleSend()}
               disabled={!input.trim() || sending}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Kirim pesan ke NutriCoach AI"
             >
               <Feather name="send" size={18} color="#fff" />
             </TouchableOpacity>
           </View>
         </>
+      ) : selectedConsultation ? (
+        <ConsultationRoom
+          key={selectedConsultation.id}
+          consultation={selectedConsultation}
+          onBack={() => setSelectedConsultationId(null)}
+          onRefreshStatus={loadConsultations}
+        />
       ) : (
-        /* ═══════════════════════════════════════════ */
-        /* TAB 2: KONSULTASI AHLI GIZI (INTERAKTIF)   */
-        /* ═══════════════════════════════════════════ */
-        selectedConsultation ? (
-          /* Sub-view: Chat Room Pasien ↔ Ahli Gizi */
-          <View style={{ flex: 1 }}>
-            {/* Room Header with Back Button */}
-            <View style={styles.roomHeader}>
-              <TouchableOpacity
-                style={styles.backBtn}
-                onPress={() => setSelectedConsultation(null)}
-                activeOpacity={0.8}
-              >
-                <Feather name="arrow-left" size={18} color="#1a1c1c" />
-                <Text style={styles.backBtnText}>Kembali</Text>
-              </TouchableOpacity>
-              <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                <View style={styles.roomBadge}>
-                  <Text style={[styles.roomBadgeText, { color: selectedConsultation.status === 'completed' ? '#2e7d32' : '#ff9800' }]}>
-                    {selectedConsultation.status === 'completed' ? 'Selesai' : 'Sedang Berlangsung'}
-                  </Text>
-                </View>
-                {selectedConsultation.handled_by ? (
-                  <Text style={styles.roomDoctorSub}>🩺 {selectedConsultation.handled_by}</Text>
-                ) : null}
-              </View>
-            </View>
-
-            <ScrollView
-              ref={consulScrollRef}
-              style={styles.chatScroll}
-              contentContainerStyle={styles.chatContent}
-              showsVerticalScrollIndicator={false}
-            >
-              {/* Initial Referral Case Box */}
-              <View style={styles.initialCaseBox}>
-                <View style={styles.initialCaseTop}>
-                  <Text style={styles.initialCaseEmoji}>🩺</Text>
-                  <Text style={styles.initialCaseTitle}>Catatan Rujukan Awal</Text>
-                </View>
-                <Text style={styles.initialCaseMsg}>{selectedConsultation.coach_message}</Text>
-              </View>
-
-              {consultationLoading ? (
-                <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-                  <ActivityIndicator size="small" color="#0d631b" />
-                </View>
-              ) : consultationChats.length > 0 ? (
-                consultationChats.map((msg, index) => {
-                  const isUser = msg.sender === 'user';
-                  return (
-                    <View
-                      key={msg.id || index}
-                      style={[styles.messageRow, isUser ? styles.messageRowUser : styles.messageRowAi]}
-                    >
-                      {!isUser && (
-                        <View style={styles.avatarDoctor}>
-                          <Text style={{ fontSize: 13 }}>🩺</Text>
-                        </View>
-                      )}
-
-                      <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleDoctor]}>
-                        {!isUser && (
-                          <Text style={styles.bubbleDoctorAuthor}>
-                            {selectedConsultation.handled_by || 'Ahli Gizi Klinis'}
-                          </Text>
-                        )}
-                        <Text style={[styles.bubbleText, isUser ? styles.bubbleTextUser : styles.bubbleTextAi]}>
-                          {msg.message}
-                        </Text>
-                        <Text style={[styles.bubbleTime, isUser ? styles.bubbleTimeUser : styles.bubbleTimeAi]}>
-                          {formatTime(msg.sent_at)}
-                        </Text>
-                      </View>
-                    </View>
-                  );
-                })
-              ) : (
-                <View style={styles.waitingDoctorBox}>
-                  <Text style={styles.waitingDoctorTitle}>Menunggu Balasan Ahli Gizi 🩺</Text>
-                  <Text style={styles.waitingDoctorSubtitle}>
-                    Tim Ahli Gizi kami sedang meninjau data nutrisi dan keluhan Anda. Pesan balasan akan muncul secara otomatis.
-                  </Text>
-                </View>
-              )}
-            </ScrollView>
-
-            {/* Consultation Reply Bar */}
-            {selectedConsultation.status === 'completed' ? (
-              <View style={styles.completedNotice}>
-                <Feather name="check-circle" size={15} color="#2e7d32" />
-                <Text style={styles.completedNoticeText}>Konsultasi ini telah diselesaikan oleh Ahli Gizi.</Text>
-              </View>
-            ) : (
-              <View style={styles.inputBar}>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="Balas pesan ahli gizi..."
-                  placeholderTextColor="#707a6c"
-                  value={consultationInput}
-                  onChangeText={setConsultationInput}
-                  multiline
-                />
+        <ScrollView
+          style={styles.chatScroll}
+          contentContainerStyle={styles.consultationContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefreshConsultations}
+              colors={['#0d631b']}
+              tintColor="#0d631b"
+            />
+          }
+        >
+          {consultations.length > 0 ? (
+            consultations.map((c) => {
+              const statusMeta = getConsultationStatusMeta(c);
+              return (
                 <TouchableOpacity
-                  style={[styles.sendButton, (!consultationInput.trim() || consultationSending) && styles.sendButtonDisabled]}
-                  onPress={handleSendConsultationMessage}
-                  disabled={!consultationInput.trim() || consultationSending}
-                  activeOpacity={0.85}
+                  key={c.id}
+                  style={styles.consultationCard}
+                  onPress={() => setSelectedConsultationId(c.id)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Buka konsultasi ${statusMeta.label}`}
                 >
-                  <Feather name="send" size={18} color="#fff" />
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-        ) : (
-          /* Consultation Cards List */
-          <ScrollView
-            style={styles.chatScroll}
-            contentContainerStyle={styles.consultationContent}
-            showsVerticalScrollIndicator={false}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={onRefresh}
-                colors={['#0d631b']}
-                tintColor="#0d631b"
-              />
-            }
-          >
-            {consultations.length > 0 ? (
-              consultations.map((c) => {
-                const statusColor = c.status === 'completed' ? '#2e7d32' : c.status === 'pending' ? '#ff9800' : '#707a6c';
-                const statusLabel = c.status === 'completed' ? 'Selesai' : c.status === 'pending' ? 'Menunggu Balasan' : 'Dibatalkan';
-
-                return (
-                  <TouchableOpacity
-                    key={c.id}
-                    style={styles.consultationCard}
-                    onPress={() => handleOpenConsultation(c)}
-                    activeOpacity={0.8}
-                  >
-                    <View style={styles.consultationTop}>
-                      <Text style={styles.consultationDate}>
-                        {new Date(c.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  <View style={styles.consultationTop}>
+                    <Text style={styles.consultationDate}>
+                      {new Date(c.created_at).toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </Text>
+                    <View style={[styles.statusBadge, { backgroundColor: statusMeta.bg }]}>
+                      <Text style={[styles.statusText, { color: statusMeta.color }]}>
+                        {statusMeta.label}
                       </Text>
-                      <View style={[styles.statusBadge, { backgroundColor: `${statusColor}15` }]}>
-                        <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
-                      </View>
                     </View>
+                  </View>
 
-                    {c.handled_by ? (
-                      <View style={styles.handledByBadge}>
-                        <Feather name="user-check" size={13} color="#0d631b" />
-                        <Text style={styles.handledByText}>Ditangani oleh: {c.handled_by}</Text>
-                      </View>
-                    ) : null}
-
-                    <Text style={styles.consultationMsg} numberOfLines={3}>{c.coach_message}</Text>
-
-                    <View style={styles.consultationCardFooter}>
-                      <Text style={styles.openChatHint}>Ketuk untuk buka obrolan</Text>
-                      <Feather name="chevron-right" size={15} color="#0d631b" />
+                  {c.handled_by ? (
+                    <View style={styles.handledByBadge}>
+                      <Feather name="user-check" size={13} color="#0d631b" />
+                      <Text style={styles.handledByText}>Ditangani oleh: {c.handled_by}</Text>
                     </View>
-                  </TouchableOpacity>
-                );
-              })
-            ) : (
-              <View style={styles.emptyConsultationCard}>
-                <Feather name="user-check" size={36} color="#707a6c" />
-                <Text style={styles.emptyConsultationTitle}>Belum Ada Rujukan Konsultasi</Text>
-                <Text style={styles.emptyConsultationSubtitle}>
-                  Jika hasil chat Anda memerlukan tindak lanjut medis, tombol rujukan ke Ahli Gizi akan muncul di sini.
-                </Text>
-              </View>
-            )}
-          </ScrollView>
-        )
+                  ) : null}
+
+                  <Text style={styles.consultationMsg} numberOfLines={3}>
+                    {c.coach_message}
+                  </Text>
+
+                  <View style={styles.consultationCardFooter}>
+                    <Text style={styles.openChatHint}>Ketuk untuk buka obrolan</Text>
+                    <Feather name="chevron-right" size={15} color="#0d631b" />
+                  </View>
+                </TouchableOpacity>
+              );
+            })
+          ) : (
+            <View style={styles.emptyConsultationCard}>
+              <Feather name="user-check" size={36} color="#525b50" />
+              <Text style={styles.emptyConsultationTitle}>Belum Ada Rujukan Konsultasi</Text>
+              <Text style={styles.emptyConsultationSubtitle}>
+                Jika hasil chat Anda memerlukan tindak lanjut medis, tombol rujukan ke Ahli Gizi akan muncul di sini.
+              </Text>
+            </View>
+          )}
+        </ScrollView>
       )}
 
-      {/* ═══════════════════════════════════════════ */}
-      {/* MODAL: RIWAYAT SESI CHAT AI (DRAWER-STYLE) */}
-      {/* ═══════════════════════════════════════════ */}
-      <Modal
+      <SessionHistoryModal
         visible={historyModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setHistoryModalVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setHistoryModalVisible(false)}
-          />
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Feather name="clock" size={18} color="#0d631b" />
-                <Text style={styles.modalTitle}>Riwayat Sesi Chat AI</Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setHistoryModalVisible(false)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Feather name="x" size={20} color="#707a6c" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-              {sessions.length === 0 ? (
-                <Text style={styles.emptySessionText}>Belum ada riwayat sesi.</Text>
-              ) : (
-                sessions.map((s) => {
-                  const isActive = s.id === sessionId;
-                  const isDeleting = deletingSessionId === s.id;
-                  return (
-                    <TouchableOpacity
-                      key={s.id}
-                      style={[styles.sessionItem, isActive && styles.sessionItemActive]}
-                      onPress={() => selectSession(s.id)}
-                      activeOpacity={0.7}
-                      disabled={isDeleting || creatingSession}
-                    >
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <View style={styles.sessionTitleRow}>
-                          <Feather name="message-square" size={13} color={isActive ? '#0d631b' : '#707a6c'} />
-                          <Text style={[styles.sessionItemTitle, isActive && styles.sessionItemTitleActive]} numberOfLines={1}>
-                            {s.title || 'Sesi NutriCoach'}
-                          </Text>
-                        </View>
-                        <Text style={styles.sessionItemTime}>
-                          {formatRelativeTime(s.updated_at || s.created_at)}
-                        </Text>
-                      </View>
-
-                      <TouchableOpacity
-                        style={styles.deleteSessionBtn}
-                        onPress={() => handleDeleteSession(s.id)}
-                        disabled={deletingSessionId !== null}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        {isDeleting ? (
-                          <ActivityIndicator size="small" color="#c62828" />
-                        ) : (
-                          <Feather name="trash-2" size={16} color="#c62828" />
-                        )}
-                      </TouchableOpacity>
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </ScrollView>
-
-            <TouchableOpacity
-              style={[styles.modalNewChatBtn, creatingSession && { opacity: 0.6 }]}
-              onPress={() => createNewSession(false)}
-              disabled={creatingSession}
-              activeOpacity={0.8}
-            >
-              {creatingSession ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Feather name="plus-circle" size={16} color="#fff" />
-              )}
-              <Text style={styles.modalNewChatText}>
-                {creatingSession ? 'Membuat Sesi...' : 'Mulai Sesi Baru'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+        sessions={sessions}
+        activeSessionId={sessionId}
+        deletingSessionId={deletingSessionId}
+        creatingSession={creatingSession}
+        onClose={() => setHistoryModalVisible(false)}
+        onSelectSession={selectSession}
+        onDeleteSession={handleDeleteSession}
+        onCreateNewSession={() => createNewSession(false)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -1156,6 +812,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#40493d',
   },
+  historyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#f3f3f3',
+    paddingHorizontal: 12,
+    minHeight: 44,
+    borderRadius: 10,
+  },
+  historyBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#40493d',
+  },
   newChatBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1195,13 +865,11 @@ const styles = StyleSheet.create({
   modeTabText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#707a6c',
+    color: '#525b50',
   },
   modeTabTextActive: {
     color: '#0d631b',
   },
-
-  /* Chat Messages */
   chatScroll: {
     flex: 1,
   },
@@ -1227,16 +895,6 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 16,
     backgroundColor: '#cbffc2',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 8,
-    marginTop: 2,
-  },
-  avatarDoctor: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#e8f5e9',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
@@ -1290,26 +948,10 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 1,
   },
-  bubbleDoctor: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1.5,
-    borderColor: '#2e7d32',
-    borderBottomLeftRadius: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
   bubbleAuthor: {
     fontSize: 11,
     fontWeight: '700',
     color: '#0d631b',
-  },
-  bubbleDoctorAuthor: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#2e7d32',
   },
   bubbleText: {
     fontSize: 14,
@@ -1327,13 +969,11 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
   },
   bubbleTimeUser: {
-    color: 'rgba(255,255,255,0.7)',
+    color: 'rgba(255,255,255,0.75)',
   },
   bubbleTimeAi: {
-    color: '#707a6c',
+    color: '#525b50',
   },
-
-  /* Referral Alert Box */
   referralCard: {
     marginTop: 8,
     padding: 12,
@@ -1370,8 +1010,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderRadius: 10,
   },
+  referButtonDone: {
+    backgroundColor: '#e8f5e9',
+    borderWidth: 1,
+    borderColor: '#c8e6c9',
+  },
   referButtonDisabled: {
-    opacity: 0.6,
+    opacity: 0.75,
   },
   referButtonText: {
     flexShrink: 1,
@@ -1380,8 +1025,9 @@ const styles = StyleSheet.create({
     color: '#fff',
     textAlign: 'center',
   },
-
-  /* Quick Replies */
+  referButtonTextDone: {
+    color: '#1b6d24',
+  },
   quickRepliesContainer: {
     paddingVertical: 8,
     backgroundColor: '#ffffff',
@@ -1405,8 +1051,6 @@ const styles = StyleSheet.create({
     color: '#40493d',
     fontWeight: '500',
   },
-
-  /* Input Bar */
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1430,9 +1074,9 @@ const styles = StyleSheet.create({
     maxHeight: 100,
   },
   sendButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#0d631b',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1440,97 +1084,6 @@ const styles = StyleSheet.create({
   sendButtonDisabled: {
     opacity: 0.5,
   },
-
-  /* Consultation Tab: Room */
-  roomHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: '#ffffff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e8e8e8',
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  backBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1a1c1c',
-  },
-  roomBadge: {
-    backgroundColor: '#f3f3f3',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  roomBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  initialCaseBox: {
-    backgroundColor: '#e8f5e9',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 16,
-    gap: 6,
-  },
-  initialCaseTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  initialCaseEmoji: {
-    fontSize: 16,
-  },
-  initialCaseTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#2e7d32',
-  },
-  initialCaseMsg: {
-    fontSize: 12,
-    color: '#1b6d24',
-    lineHeight: 17,
-  },
-  waitingDoctorBox: {
-    paddingVertical: 28,
-    alignItems: 'center',
-    gap: 8,
-  },
-  waitingDoctorTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1a1c1c',
-  },
-  waitingDoctorSubtitle: {
-    fontSize: 12,
-    color: '#707a6c',
-    textAlign: 'center',
-    paddingHorizontal: 24,
-    lineHeight: 18,
-  },
-  completedNotice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    padding: 14,
-    backgroundColor: '#e8f5e9',
-    borderTopWidth: 1,
-    borderTopColor: '#c8e6c9',
-  },
-  completedNoticeText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#2e7d32',
-  },
-
-  /* Consultation Tab: List */
   consultationContent: {
     padding: 16,
     gap: 12,
@@ -1556,7 +1109,7 @@ const styles = StyleSheet.create({
   consultationDate: {
     fontSize: 12,
     fontWeight: '500',
-    color: '#707a6c',
+    color: '#525b50',
   },
   statusBadge: {
     paddingHorizontal: 8,
@@ -1566,6 +1119,21 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 11,
     fontWeight: '700',
+  },
+  handledByBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(13,99,27,0.06)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+  handledByText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#0d631b',
   },
   consultationMsg: {
     fontSize: 13,
@@ -1601,133 +1169,7 @@ const styles = StyleSheet.create({
   },
   emptyConsultationSubtitle: {
     fontSize: 13,
-    color: '#707a6c',
+    color: '#525b50',
     textAlign: 'center',
-  },
-
-  /* Header buttons & session items */
-  historyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#f3f3f3',
-    paddingHorizontal: 12,
-    minHeight: 44,
-    borderRadius: 10,
-  },
-  historyBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#40493d',
-  },
-  sessionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  handledByBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(13,99,27,0.06)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    alignSelf: 'flex-start',
-  },
-  handledByText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#0d631b',
-  },
-  roomDoctorSub: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#0d631b',
-  },
-
-  /* Session History Modal */
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalContent: {
-    width: '100%',
-    maxWidth: 400,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 18,
-    maxHeight: '80%',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1a1c1c',
-  },
-  modalScroll: {
-    marginTop: 10,
-    maxHeight: 360,
-  },
-  emptySessionText: {
-    textAlign: 'center',
-    color: '#707a6c',
-    fontSize: 13,
-    paddingVertical: 24,
-  },
-  sessionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#f0f0f0',
-    marginBottom: 8,
-  },
-  sessionItemActive: {
-    backgroundColor: 'rgba(13,99,27,0.05)',
-    borderColor: '#0d631b',
-  },
-  sessionItemTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#1a1c1c',
-  },
-  sessionItemTitleActive: {
-    color: '#0d631b',
-    fontWeight: '700',
-  },
-  sessionItemTime: {
-    fontSize: 11,
-    color: '#707a6c',
-  },
-  deleteSessionBtn: {
-    padding: 6,
-  },
-  modalNewChatBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#0d631b',
-    paddingVertical: 12,
-    borderRadius: 12,
-    marginTop: 12,
-  },
-  modalNewChatText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#ffffff',
   },
 });

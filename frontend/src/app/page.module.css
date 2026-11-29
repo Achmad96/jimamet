@@ -41,17 +41,6 @@
   color: var(--on-surface);
 }
 
-.logoIcon {
-  width: 36px;
-  height: 36px;
-  flex-shrink: 0;
-}
-
-.logoIcon svg {
-  width: 100%;
-  height: 100%;
-}
-
 .logoText {
   font-family: var(--font-headline);
   font-weight: 700;
