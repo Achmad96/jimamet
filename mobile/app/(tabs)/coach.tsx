@@ -13,6 +13,7 @@ import {
   RefreshControl,
   Animated,
   AccessibilityInfo,
+  Keyboard,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -23,6 +24,7 @@ import {
   apiDeleteCoachSession,
   apiSendCoachMessage,
   apiCreateConsultation,
+  apiDeleteConsultation,
   apiListConsultations,
   apiSendChat,
 } from '@/lib/api';
@@ -30,6 +32,9 @@ import {
   CoachSessionItem,
   MessageItem,
   ConsultationItem,
+  buildReferralMessage,
+  formatConsultationPreview,
+  formatDateTimeWib,
   formatTime,
   getConsultationStatusMeta,
 } from '@/components/coach/types';
@@ -137,6 +142,8 @@ export default function CoachScreen() {
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [consultations, setConsultations] = useState<ConsultationItem[]>([]);
+  const [consultationError, setConsultationError] = useState<string | null>(null);
+  const [deletingConsultationId, setDeletingConsultationId] = useState<string | null>(null);
   const [selectedConsultationId, setSelectedConsultationId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(true);
@@ -160,9 +167,12 @@ export default function CoachScreen() {
       const res = await apiListConsultations();
       if (res.ok && Array.isArray(res.data)) {
         setConsultations(res.data);
+        setConsultationError(null);
+      } else {
+        setConsultationError(res.data?.error || 'Gagal memuat daftar konsultasi Ahli Gizi.');
       }
     } catch {
-      // Keep previous list on transient network error
+      setConsultationError('Tidak dapat terhubung ke server untuk memuat konsultasi.');
     }
   }, []);
 
@@ -216,6 +226,15 @@ export default function CoachScreen() {
       loadConsultations();
     }
   }, [viewMode, loadConsultations]);
+
+  useEffect(() => {
+    if (viewMode !== 'coach') return;
+    const event = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const sub = Keyboard.addListener(event, () => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    });
+    return () => sub.remove();
+  }, [viewMode]);
 
   const onRefreshChat = async () => {
     setRefreshing(true);
@@ -424,7 +443,15 @@ export default function CoachScreen() {
     if (referringId || referredIds[msgId]) return;
     try {
       setReferringId(msgId);
-      const pesanRujukan = `Pasien membutuhkan konsultasi terkait riwayat percakapan NutriCoach AI. Konteks: "${aiMessage.substring(0, 70)}..."`;
+      const msgIndex = messages.findIndex((m) => m.id === msgId);
+      let userComplaint: string | undefined;
+      for (let i = msgIndex - 1; i >= 0; i -= 1) {
+        if (messages[i].sender === 'user') {
+          userComplaint = messages[i].message;
+          break;
+        }
+      }
+      const pesanRujukan = buildReferralMessage(userComplaint, aiMessage);
       const res = await apiCreateConsultation(pesanRujukan);
       if (res.ok && res.data?.id) {
         const consulId = res.data.id;
@@ -459,6 +486,35 @@ export default function CoachScreen() {
     }
   };
 
+  const handleDeleteConsultation = (consultationId: string) => {
+    if (deletingConsultationId) return;
+    Alert.alert('Hapus Riwayat Konsultasi?', 'Riwayat konsultasi ini akan dihapus permanen.', [
+      { text: 'Batal', style: 'cancel' },
+      {
+        text: 'Hapus',
+        style: 'destructive',
+        onPress: async () => {
+          setDeletingConsultationId(consultationId);
+          try {
+            const { ok, data } = await apiDeleteConsultation(consultationId);
+            if (!ok) {
+              Alert.alert('Error', data?.error || 'Gagal menghapus riwayat konsultasi.');
+              return;
+            }
+            setConsultations((prev) => prev.filter((c) => c.id !== consultationId));
+            if (selectedConsultationId === consultationId) {
+              setSelectedConsultationId(null);
+            }
+          } catch {
+            Alert.alert('Error', 'Gagal terhubung ke server saat menghapus konsultasi.');
+          } finally {
+            setDeletingConsultationId(null);
+          }
+        },
+      },
+    ]);
+  };
+
   if (loading) {
     return (
       <View style={styles.centerContainer}>
@@ -471,7 +527,6 @@ export default function CoachScreen() {
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 70 : 0}
     >
       {/* Header */}
       <View style={styles.header}>
@@ -543,6 +598,9 @@ export default function CoachScreen() {
             style={styles.chatScroll}
             contentContainerStyle={styles.chatContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -636,25 +694,29 @@ export default function CoachScreen() {
             {sending && <TypingBubble />}
           </ScrollView>
 
-          <View style={styles.quickRepliesContainer}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.quickRepliesScroll}
-            >
-              {quickReplies.map((reply) => (
-                <TouchableOpacity
-                  key={reply}
-                  style={[styles.quickReplyChip, sending && { opacity: 0.5 }]}
-                  onPress={() => handleSend(reply)}
-                  activeOpacity={0.8}
-                  disabled={sending}
-                >
-                  <Text style={styles.quickReplyText}>{reply}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
+          {!input.trim() && (
+            <View style={styles.quickRepliesContainer}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.quickRepliesScroll}
+              >
+                {quickReplies.map((reply) => (
+                  <TouchableOpacity
+                    key={reply}
+                    style={[styles.quickReplyChip, sending && { opacity: 0.5 }]}
+                    onPress={() => handleSend(reply)}
+                    activeOpacity={0.8}
+                    disabled={sending}
+                    hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
+                  >
+                    <Text style={styles.quickReplyText}>{reply}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
 
           <View style={styles.inputBar}>
             <TextInput
@@ -663,6 +725,8 @@ export default function CoachScreen() {
               placeholderTextColor="#525b50"
               value={input}
               onChangeText={setInput}
+              autoCapitalize="sentences"
+              maxLength={4000}
               multiline
             />
             <TouchableOpacity
@@ -698,52 +762,109 @@ export default function CoachScreen() {
             />
           }
         >
+          {consultationError && (
+            <View style={styles.consultationErrorBanner} accessibilityRole="alert">
+              <Text style={styles.consultationErrorText}>{consultationError}</Text>
+              <TouchableOpacity
+                style={styles.consultationRetryBtn}
+                onPress={loadConsultations}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Coba muat ulang daftar konsultasi"
+              >
+                <Text style={styles.consultationRetryText}>Coba Lagi</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {consultations.length > 0 ? (
             consultations.map((c) => {
               const statusMeta = getConsultationStatusMeta(c);
+              const isDeleting = deletingConsultationId === c.id;
               return (
-                <TouchableOpacity
-                  key={c.id}
-                  style={styles.consultationCard}
-                  onPress={() => setSelectedConsultationId(c.id)}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Buka konsultasi ${statusMeta.label}`}
-                >
-                  <View style={styles.consultationTop}>
-                    <Text style={styles.consultationDate}>
-                      {new Date(c.created_at).toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
+                <View key={c.id} style={styles.consultationCard}>
+                  <TouchableOpacity
+                    style={styles.consultationCardBody}
+                    onPress={() => setSelectedConsultationId(c.id)}
+                    activeOpacity={0.8}
+                    disabled={isDeleting}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Buka konsultasi ${statusMeta.label}`}
+                  >
+                    <View style={styles.consultationTop}>
+                      <Text style={styles.consultationDate}>{formatDateTimeWib(c.created_at)}</Text>
+                      <View style={[styles.statusBadge, { backgroundColor: statusMeta.bg }]}>
+                        <Text style={[styles.statusText, { color: statusMeta.color }]}>
+                          {statusMeta.label}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {c.handled_by ? (
+                      <View style={styles.handledByBadge}>
+                        <Feather name="user-check" size={13} color="#40493d" />
+                        <Text style={styles.handledByText}>Ditangani oleh: {c.handled_by}</Text>
+                      </View>
+                    ) : null}
+
+                    <Text style={styles.consultationMsg} numberOfLines={3}>
+                      {formatConsultationPreview(c.coach_message)}
                     </Text>
-                    <View style={[styles.statusBadge, { backgroundColor: statusMeta.bg }]}>
-                      <Text style={[styles.statusText, { color: statusMeta.color }]}>
-                        {statusMeta.label}
-                      </Text>
-                    </View>
-                  </View>
 
-                  {c.handled_by ? (
-                    <View style={styles.handledByBadge}>
-                      <Feather name="user-check" size={13} color="#0d631b" />
-                      <Text style={styles.handledByText}>Ditangani oleh: {c.handled_by}</Text>
-                    </View>
-                  ) : null}
-
-                  <Text style={styles.consultationMsg} numberOfLines={3}>
-                    {c.coach_message}
-                  </Text>
+                    {c.nutritionist_notes?.trim() ? (
+                      <View style={styles.notesPreviewBox}>
+                        <Feather name="file-text" size={13} color="#1565c0" />
+                        <Text style={styles.notesPreviewText} numberOfLines={2}>
+                          Catatan Ahli Gizi: {c.nutritionist_notes.trim()}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
 
                   <View style={styles.consultationCardFooter}>
-                    <Text style={styles.openChatHint}>Ketuk untuk buka obrolan</Text>
-                    <Feather name="chevron-right" size={15} color="#0d631b" />
+                    <TouchableOpacity
+                      style={styles.openChatBtn}
+                      onPress={() => setSelectedConsultationId(c.id)}
+                      activeOpacity={0.8}
+                      disabled={isDeleting}
+                      accessibilityRole="button"
+                    >
+                      <Text
+                        style={[
+                          styles.openChatHint,
+                          statusMeta.isClosed && styles.openChatHintClosed,
+                        ]}
+                      >
+                        {statusMeta.isClosed ? 'Lihat ringkasan & riwayat' : 'Lanjutkan obrolan'}
+                      </Text>
+                      <Feather
+                        name="chevron-right"
+                        size={15}
+                        color={statusMeta.isClosed ? '#525b50' : '#0d631b'}
+                      />
+                    </TouchableOpacity>
+
+                    {statusMeta.isClosed && (
+                      <TouchableOpacity
+                        style={styles.deleteConsultBtn}
+                        onPress={() => handleDeleteConsultation(c.id)}
+                        disabled={deletingConsultationId !== null}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Hapus riwayat konsultasi"
+                      >
+                        {isDeleting ? (
+                          <ActivityIndicator size="small" color="#ba1a1a" />
+                        ) : (
+                          <Feather name="trash-2" size={16} color="#ba1a1a" />
+                        )}
+                      </TouchableOpacity>
+                    )}
                   </View>
-                </TouchableOpacity>
+                </View>
               );
             })
-          ) : (
+          ) : !consultationError ? (
             <View style={styles.emptyConsultationCard}>
               <Feather name="user-check" size={36} color="#525b50" />
               <Text style={styles.emptyConsultationTitle}>Belum Ada Rujukan Konsultasi</Text>
@@ -751,7 +872,7 @@ export default function CoachScreen() {
                 Jika hasil chat Anda memerlukan tindak lanjut medis, tombol rujukan ke Ahli Gizi akan muncul di sini.
               </Text>
             </View>
-          )}
+          ) : null}
         </ScrollView>
       )}
 
@@ -848,7 +969,7 @@ const styles = StyleSheet.create({
   },
   modeTab: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     paddingVertical: 8,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1040,8 +1161,10 @@ const styles = StyleSheet.create({
   },
   quickReplyChip: {
     backgroundColor: '#f3f3f3',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 38,
+    justifyContent: 'center',
     borderRadius: 9999,
     borderWidth: 1,
     borderColor: '#e8e8e8',
@@ -1088,6 +1211,38 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
+  consultationErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  consultationErrorText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#991b1b',
+  },
+  consultationRetryBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#991b1b',
+    backgroundColor: '#ffffff',
+  },
+  consultationRetryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#991b1b',
+  },
   consultationCard: {
     backgroundColor: '#ffffff',
     borderWidth: 1,
@@ -1100,6 +1255,9 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.03,
     shadowRadius: 4,
     elevation: 1,
+  },
+  consultationCardBody: {
+    gap: 10,
   },
   consultationTop: {
     flexDirection: 'row',
@@ -1124,7 +1282,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(13,99,27,0.06)',
+    backgroundColor: '#f3f4f6',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
@@ -1133,25 +1291,61 @@ const styles = StyleSheet.create({
   handledByText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#0d631b',
+    color: '#40493d',
   },
   consultationMsg: {
     fontSize: 13,
     color: '#1a1c1c',
-    lineHeight: 18,
+    lineHeight: 19,
+  },
+  notesPreviewBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  notesPreviewText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#1e3a8a',
+    lineHeight: 17,
   },
   consultationCardFooter: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 8,
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 6,
     borderTopWidth: 1,
     borderTopColor: '#f3f3f3',
+  },
+  openChatBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 44,
   },
   openChatHint: {
     fontSize: 12,
     fontWeight: '600',
     color: '#0d631b',
+  },
+  openChatHintClosed: {
+    color: '#525b50',
+  },
+  deleteConsultBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#fef2f2',
   },
   emptyConsultationCard: {
     backgroundColor: '#ffffff',

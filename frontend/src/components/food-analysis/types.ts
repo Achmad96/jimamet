@@ -28,23 +28,25 @@ export interface AnalysisResult {
   nutritionUnavailable: boolean;
 }
 
+interface NutritionInfo {
+  calories?: number;
+  protein?: number;
+  carbs?: number;
+  fat?: number;
+  fiber?: number;
+  sugar?: number;
+  serving_size?: number;
+  serving_unit?: string;
+  source?: string;
+}
+
 export interface DetectionBox {
   class_id: number;
   raw_label: string;
   food_name: string;
   confidence: number;
   bbox_normalized: [number, number, number, number];
-  nutrition: {
-    calories?: number;
-    protein?: number;
-    carbs?: number;
-    fat?: number;
-    fiber?: number;
-    sugar?: number;
-    serving_size?: number;
-    serving_unit?: string;
-    source?: string;
-  };
+  nutrition: NutritionInfo;
 }
 
 export interface VideoSummaryItem {
@@ -54,17 +56,7 @@ export interface VideoSummaryItem {
   first_seen: number;
   last_seen: number;
   appearances: number;
-  nutrition: {
-    calories?: number;
-    protein?: number;
-    carbs?: number;
-    fat?: number;
-    fiber?: number;
-    sugar?: number;
-    serving_size?: number;
-    serving_unit?: string;
-    source?: string;
-  };
+  nutrition: NutritionInfo;
 }
 
 export interface VideoReport {

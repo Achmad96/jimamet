@@ -107,7 +107,6 @@ else:
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
 SUPABASE_REST_URL = os.getenv("SUPABASE_REST_URL", "")
-SUPABASE_WEBHOOK_SECRET = os.getenv("SUPABASE_WEBHOOK_SECRET", "")
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [

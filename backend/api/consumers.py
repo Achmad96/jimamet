@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class ConsultationChatConsumer(AsyncWebsocketConsumer):
     """
     Authenticated WebSocket consumer for consultation chat rooms.
-    URL: ws://localhost:8000/ws/consultation/<consultation_id>/?ws_token=<ticket> (or ?token=<token>)
+    URL: ws://localhost:8000/ws/consultation/<consultation_id>/?ws_token=<ticket>
     """
 
     async def connect(self):
@@ -79,6 +79,22 @@ class ConsultationChatConsumer(AsyncWebsocketConsumer):
             "message": event["message"],
             "sender": event["sender"],
             "sent_at": event["sent_at"],
+        }))
+
+    async def chat_deleted(self, event):
+        """Notify connected clients when a chat message is deleted."""
+        await self.send(text_data=json.dumps({
+            "type": "chat_deleted",
+            "id": event.get("id", ""),
+        }))
+
+    async def consultation_updated(self, event):
+        """Notify connected clients when consultation status, handler, or notes change."""
+        await self.send(text_data=json.dumps({
+            "type": "consultation_updated",
+            "status": event.get("status", ""),
+            "handled_by": event.get("handled_by", ""),
+            "nutritionist_notes": event.get("nutritionist_notes", ""),
         }))
 
 

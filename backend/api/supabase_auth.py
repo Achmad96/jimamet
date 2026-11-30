@@ -74,8 +74,8 @@ def sign_ws_token(user) -> str:
     return _WS_SIGNER.sign(f"{role}|{user.id}|{nonce}")
 
 
-def verify_ws_token(ws_token: str, consume: bool = True) -> dict | None:
-    """Verify a signed single-use WebSocket ticket and return {'id', 'role'}, or None."""
+def verify_ws_token(ws_token: str) -> dict | None:
+    """Verify and consume a signed single-use WebSocket ticket, returning {'id', 'role'} or None."""
     if not ws_token:
         return None
     try:
@@ -89,8 +89,7 @@ def verify_ws_token(ws_token: str, consume: bool = True) -> dict | None:
         used_key = app_cache.key_used_ws_token(nonce)
         if app_cache.get(used_key):
             return None
-        if consume:
-            app_cache.set(used_key, True, WS_TOKEN_MAX_AGE)
+        app_cache.set(used_key, True, WS_TOKEN_MAX_AGE)
         return {"id": user_id, "role": role}
     except (BadSignature, SignatureExpired, ValueError):
         return None

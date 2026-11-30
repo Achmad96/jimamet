@@ -2,7 +2,7 @@
  * Shared proxy path allowlist & traversal guard for /api/proxy/[...path].
  */
 
-export const ALLOWED_API_PREFIXES = new Set([
+const ALLOWED_API_PREFIXES = new Set([
   "health",
   "ready",
   "auth",

@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { isAllowedProxyPath } from "@/lib/proxy-guard.mjs";
-
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+import {
+  clearAuthCookies,
+  DJANGO_API,
+  readPortalToken,
+  resolvePortalRole,
+} from "@/app/api/auth/_cookies";
 
 /**
  * Catch-all proxy route.
@@ -20,7 +24,8 @@ async function handler(
     }
 
     const cookieStore = await cookies();
-    const token = cookieStore.get("auth_token")?.value;
+    const portal = resolvePortalRole(request);
+    const token = readPortalToken(cookieStore, portal);
 
     const djangoPath = path.join("/");
     const url = new URL(request.url);
@@ -71,24 +76,7 @@ async function handler(
 
     if (djangoRes.status === 401) {
       const response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      response.cookies.set({
-        name: "auth_token",
-        value: "",
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 0,
-      });
-      response.cookies.set({
-        name: "auth_role",
-        value: "",
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 0,
-      });
+      clearAuthCookies(response, portal);
       return response;
     }
 

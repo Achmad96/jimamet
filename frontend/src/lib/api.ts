@@ -53,13 +53,25 @@ function clearApiCache() {
 }
 
 // ── Base Fetch Helper ──
-// All requests go through the Next.js proxy which adds the auth header
+// All requests go through the Next.js proxy with explicit portal role isolation
+function getPortalRole(): "ahli_gizi" | "user" {
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/ahli-gizi")) {
+    return "ahli_gizi";
+  }
+  return "user";
+}
+
+function getPortalHeaders(): Record<string, string> {
+  return { "X-Portal-Role": getPortalRole() };
+}
+
 async function apiFetch(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<Response> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    ...getPortalHeaders(),
     ...(options.headers as Record<string, string>),
   };
 
@@ -104,18 +116,23 @@ export async function apiLogin(data: { username: string; password: string }) {
 }
 
 export async function apiLogout() {
-  const res = await fetch("/api/auth/logout", { method: "POST" });
+  const res = await fetch("/api/auth/logout", {
+    method: "POST",
+    headers: getPortalHeaders(),
+  });
   clearApiCache();
   return { ok: res.ok };
 }
 
 export async function apiGetMe() {
-  const cacheKey = "me";
+  const cacheKey = `me:${getPortalRole()}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cached = cacheGet<{ ok: boolean; data: any }>(cacheKey);
   if (cached) return cached;
 
-  const res = await fetch("/api/auth/me");
+  const res = await fetch("/api/auth/me", {
+    headers: getPortalHeaders(),
+  });
   const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
   if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.dashboard);
@@ -410,6 +427,7 @@ async function safeJson(res: Response) {
 export async function apiDetectFood(formData: FormData, fast = false) {
   const res = await fetch(`/api/proxy/detect-food?fast=${fast ? "1" : "0"}`, {
     method: "POST",
+    headers: getPortalHeaders(),
     body: formData,
   });
   const json = await safeJson(res);
@@ -433,6 +451,7 @@ export async function apiDetectFrame(payload: {
 export async function apiDetectVideo(formData: FormData) {
   const res = await fetch("/api/proxy/detect-video", {
     method: "POST",
+    headers: getPortalHeaders(),
     body: formData,
   });
   const json = await safeJson(res);

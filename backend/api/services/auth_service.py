@@ -1,9 +1,8 @@
 """
-Business logic for authentication: register, login, logout, webhook.
+Business logic for authentication: register, login, logout.
 Supports simultaneous multi-device sessions via signed, individually revocable tokens.
 """
 
-import hmac
 import logging
 import re
 
@@ -197,20 +196,4 @@ class AuthService:
             "full_name": user.get_full_name(),
             "role": getattr(user, "role", "user"),
             "specialization": getattr(user, "specialization", ""),
-            "spesialisasi": getattr(user, "specialization", ""),
         }
-
-    @classmethod
-    def handle_webhook(cls, payload: dict, webhook_secret: str = "", incoming_secret: str = "") -> dict:
-        """
-        Process Supabase webhook events.
-        Fails closed when webhook_secret is not configured or mismatched.
-        """
-        if not webhook_secret or not hmac.compare_digest(incoming_secret, webhook_secret):
-            raise PermissionError("Unauthorized.")
-
-        if payload.get("type") == "DELETE" and payload.get("table") == "users":
-            id_user = payload.get("old_record", {}).get("id")
-            return {"message": f"User {id_user} telah dihapus dari Supabase."}
-
-        return {"message": "Event diabaikan."}

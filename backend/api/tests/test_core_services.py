@@ -137,18 +137,36 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(patient_rows[0]["full_name"], "Alice")
         self.assertEqual(len(doc_rows), 2)
 
+    @patch("api.services.consultation_service.ConsultationMessageModel.create")
     @patch("api.services.consultation_service.ConsultationModel.update")
     @patch("api.services.consultation_service.ConsultationModel.find_by_id")
-    def test_update_consultation_derives_handled_by_from_authenticated_nutritionist(self, mock_find, mock_update):
+    def test_update_consultation_derives_handled_by_from_authenticated_nutritionist(
+        self, mock_find, mock_update, mock_closing_create
+    ):
         mock_find.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending"}
         mock_update.side_effect = lambda cid, payload: {"id": cid, **payload}
         res = ConsultationService.update_consultation("c-a", {"handled_by": "Fake Doctor"}, self.nutritionist)
         self.assertEqual(res["handled_by"], "Dr. Sarah")
 
-    @patch("api.supabase_client.supabase.select", return_value=[])
+        # Second nutritionist cannot hijack an already-claimed consultation
+        other_doc = AhliGiziUser({"id": "doc-2", "username": "drbudi", "email": "b@test.id", "full_name": "Dr. Budi"})
+        mock_find.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending", "handled_by": "Dr. Sarah"}
+        with self.assertRaises(PermissionError):
+            ConsultationService.update_consultation("c-a", {"handled_by": "auto"}, other_doc)
+
+        # Completing an open consultation emits closing message once; re-completing does not duplicate
+        mock_closing_create.return_value = {"id": "m-close", "message": "ok", "sent_at": "2026-11-30T12:00:00Z"}
+        ConsultationService.update_consultation("c-a", {"status": "completed", "nutritionist_notes": "Baik"}, self.nutritionist)
+        self.assertEqual(mock_closing_create.call_count, 1)
+
+        mock_find.return_value = {"id": "c-a", "user_id": "user-a", "status": "completed", "handled_by": "Dr. Sarah"}
+        ConsultationService.update_consultation("c-a", {"status": "completed", "nutritionist_notes": "Revisi"}, self.nutritionist)
+        self.assertEqual(mock_closing_create.call_count, 1)
+
+    @patch("api.services.consultation_service.FoodRecordModel.find_by_user", return_value=[])
     @patch("api.services.profile_service.UserModel.find_by_id")
     @patch("api.services.consultation_service.ConsultationModel.find_by_id")
-    def test_patient_details_strips_token_and_blocks_other_patient(self, mock_find_c, mock_find_u, _mock_food):
+    def test_patient_details_strips_token_and_blocks_other_patient(self, mock_find_c, mock_find_u, mock_food):
         mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending"}
         mock_find_u.return_value = {"id": "user-a", "password": "secret-hash", "token": "live-session-token", "full_name": "Alice"}
 
@@ -157,8 +175,15 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
 
         details = ConsultationService.get_patient_details("c-a", self.nutritionist)
         self.assertEqual(details["profile"]["user_id"], "user-a")
+        self.assertFalse(details["food_history_error"])
         self.assertNotIn("password", details["profile"])
         self.assertNotIn("token", details["profile"])
+
+        # Food query failure must surface food_history_error=True instead of pretending 0 kcal
+        mock_food.side_effect = RuntimeError("Supabase timeout")
+        degraded = ConsultationService.get_patient_details("c-a", self.nutritionist)
+        self.assertTrue(degraded["food_history_error"])
+        self.assertEqual(degraded["food_history"], [])
 
     @patch("api.services.coach_chat_service.ConsultationMessageModel.create")
     @patch("api.services.coach_chat_service.ConsultationModel.find_by_id")
@@ -182,6 +207,34 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
                 CoachChatService.send_chat("c-a", self.patient_a, "Masih bisa kirim?")
             with self.assertRaises(ValueError):
                 CoachChatService.send_chat("c-a", self.nutritionist, "Balasan telat")
+
+    @patch("api.services.coach_chat_service.ConsultationMessageModel.delete", return_value=True)
+    @patch("api.services.coach_chat_service.ConsultationModel.find_by_id")
+    @patch("api.services.coach_chat_service.ConsultationMessageModel.find_by_id")
+    def test_delete_chat_enforces_sender_ownership_and_blocks_closed_consultations(
+        self, mock_find_m, mock_find_c, mock_del
+    ):
+        mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending"}
+        mock_find_m.return_value = {"id": "m1", "consultation_id": "c-a", "sender": "nutritionist"}
+
+        # Patient must NOT delete nutritionist's message
+        with self.assertRaises(PermissionError):
+            CoachChatService.delete_chat("m1", self.patient_a)
+
+        # Nutritionist CAN delete own message while consultation is pending
+        self.assertTrue(CoachChatService.delete_chat("m1", self.nutritionist))
+        mock_del.assert_called_once_with("m1")
+
+        # Nutritionist must NOT delete patient's message
+        mock_find_m.return_value = {"id": "m2", "consultation_id": "c-a", "sender": "user"}
+        with self.assertRaises(PermissionError):
+            CoachChatService.delete_chat("m2", self.nutritionist)
+
+        # Nobody can delete messages once consultation is completed or cancelled
+        for closed_status in ("completed", "cancelled"):
+            mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": closed_status}
+            with self.assertRaises(ValueError):
+                CoachChatService.delete_chat("m2", self.patient_a)
 
     def test_message_models_fetch_latest_rows_and_return_chronological_order(self):
         from api.models import CoachMessageModel, ConsultationMessageModel
@@ -554,6 +607,51 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(mock_session.post.call_args_list[0].kwargs["json"]["reasoning_effort"], "minimal")
         self.assertNotIn("reasoning_effort", mock_session.post.call_args_list[1].kwargs["json"])
 
+    def test_ai_router_retries_on_length_truncation_and_discards_stub(self):
+        from unittest.mock import MagicMock
+        from api.services.ai_router import call_openai_chat
+
+        trunc_resp = MagicMock()
+        trunc_resp.raise_for_status.return_value = None
+        trunc_resp.json.return_value = {
+            "choices": [{"finish_reason": "length", "message": {"content": "Halo"}}]
+        }
+        full_resp = MagicMock()
+        full_resp.raise_for_status.return_value = None
+        full_resp.json.return_value = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "Kalori Anda hari ini 650 dari target 2400 kkal."}}]
+        }
+
+        mock_session = MagicMock()
+        mock_session.post.side_effect = [trunc_resp, full_resp]
+        with patch("api.services.ai_router._get_session", return_value=mock_session):
+            out = call_openai_chat(
+                "http://127.0.0.1:20128/v1",
+                "nr-test",
+                "jimamet-ai",
+                [{"role": "user", "content": "Analisis nutrisi hari ini"}],
+                max_tokens=600,
+                reasoning_effort="none",
+                temperature=0.35,
+            )
+
+        self.assertEqual(out, "Kalori Anda hari ini 650 dari target 2400 kkal.")
+        self.assertEqual(mock_session.post.call_count, 2)
+        self.assertEqual(mock_session.post.call_args_list[0].kwargs["json"]["temperature"], 0.35)
+        self.assertGreaterEqual(mock_session.post.call_args_list[1].kwargs["json"]["max_tokens"], 2048)
+
+        # If retry is still severely truncated ("Halo"), discard and return None for fallback
+        mock_session.post.side_effect = [trunc_resp, trunc_resp]
+        with patch("api.services.ai_router._get_session", return_value=mock_session):
+            dropped = call_openai_chat(
+                "http://127.0.0.1:20128/v1",
+                "nr-test",
+                "jimamet-ai",
+                [{"role": "user", "content": "Analisis nutrisi hari ini"}],
+                max_tokens=600,
+            )
+        self.assertIsNone(dropped)
+
     def test_consultation_trigger_blocks_substring_false_positives_and_catches_clinical_terms(self):
         # Ordinary & off-topic chats (including -asi / hati substrings) must NOT trigger medical referral
         for non_medical in [
@@ -659,11 +757,14 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             out = PredictionService.chat("user-a", "s1", "Bagaimana menu makan malam untuk diet saya?")
 
         sent_messages = mock_9r.call_args[0][0]
-        self.assertGreaterEqual(mock_9r.call_args.kwargs["max_tokens"], 500)
-        # System prompt must hold goal & TDEE label, never raw user history or "(BMR)"
+        self.assertGreaterEqual(mock_9r.call_args.kwargs["max_tokens"], 1500)
+        self.assertEqual(mock_9r.call_args.kwargs["reasoning_effort"], "none")
+        self.assertEqual(mock_9r.call_args.kwargs["temperature"], 0.35)
+        # System prompt must hold goal, calorie delta & TDEE label, never raw user history or "(BMR)"
         self.assertEqual(sent_messages[0]["role"], "system")
         self.assertIn("Menurunkan berat badan", sent_messages[0]["content"])
         self.assertIn("Target Kalori Harian", sent_messages[0]["content"])
+        self.assertIn("Kurang 1700 kkal dari target", sent_messages[0]["content"])
         self.assertNotIn("(BMR)", sent_messages[0]["content"])
         self.assertNotIn("Halo kawan", sent_messages[0]["content"])
         # History must use proper multi-turn roles with legacy disclaimer stripped
@@ -673,6 +774,21 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         # Saved reply must not glue redundant disclaimer text
         self.assertEqual(out["reply"], "Fokus defisit kalori sehat ya!")
         self.assertFalse(out["needs_consultation"])
+
+        # Corrupted legacy turns ("Halo" stub / "Nak," truncated fragment) must be excluded from prompt history
+        poisoned = [
+            {"sender": "user", "message": "Analisis nutrisi hari ini"},
+            {"sender": "ai", "message": "Halo"},
+            {"sender": "user", "message": "Rekomendasi makan malam"},
+            {"sender": "ai", "message": "Nak, untuk makan malam:\n- 1 porsi nasi"},
+            {"sender": "user", "message": "Halo kawan"},
+            {"sender": "ai", "message": "Halo!"},
+        ]
+        filtered_msgs, _ = PredictionService._build_chat_prompts(mock_nut.return_value, poisoned, "Tips sarapan")
+        self.assertEqual(len(filtered_msgs), 4)  # system + clean greeting pair + current user message
+        self.assertEqual(filtered_msgs[1], {"role": "user", "content": "Halo kawan"})
+        self.assertEqual(filtered_msgs[2], {"role": "assistant", "content": "Halo!"})
+        self.assertEqual(filtered_msgs[3], {"role": "user", "content": "Tips sarapan"})
 
     # ── Profile Update Strips Password/Token, Validates Bounds & Invalidates Cache ──
     def test_profile_update_strips_secrets_validates_bounds_and_invalidates_cache(self):
@@ -785,11 +901,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
                 AuthService.register("newuser2", "new2@test.id", "StrongPass1!", extra_data={"weight": "65,5"})
                 self.assertEqual(mock_create.call_args[0][0]["weight"], 65.5)
 
-    # ── Webhook Fails Closed & Readiness Check ──
-    def test_webhook_fails_closed_without_secret(self):
-        with self.assertRaises(PermissionError):
-            AuthService.handle_webhook({"type": "DELETE", "table": "users"}, webhook_secret="", incoming_secret="")
-
+    # ── Readiness Check ──
     @patch("api.controllers.auth_controller.os.path.exists", return_value=True)
     @patch("api.controllers.auth_controller.supabase.select", return_value=[{"id": SAMPLE_UUID}])
     def test_readiness_check_returns_200_when_healthy(self, _mock_sb, _mock_exists):

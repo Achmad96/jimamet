@@ -14,6 +14,7 @@ import { Feather } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
 import { apiDashboardSummary, apiGetMe, apiDeleteFoodRecord, registerCacheReset } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
+import { formatTime } from '@/components/coach/types';
 
 interface MealItem {
   id: string;
@@ -70,13 +71,6 @@ function formatCalendarWeekday(isoDate: string, isToday: boolean): string {
   const [y, m, day] = isoDate.split('-').map(Number);
   if (!y || !m || !day) return isoDate;
   return new Date(y, m - 1, day).toLocaleDateString('id-ID', { weekday: 'short' });
-}
-
-function formatTime(iso?: string): string {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
 function formatNumber(val: number): string {
@@ -445,7 +439,7 @@ export default function DashboardScreen() {
           {summary.meals && summary.meals.length > 0 ? (
             summary.meals.map((meal: MealItem, index: number) => {
               const foodName = formatFoodLabel(meal.food_name || 'Makanan');
-              const time = formatTime(meal.recorded_at);
+              const time = formatTime(meal.recorded_at) || '-';
               const isDeleting = deletingId === meal.id;
 
               return (

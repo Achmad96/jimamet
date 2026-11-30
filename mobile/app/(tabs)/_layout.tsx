@@ -16,6 +16,7 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        tabBarHideOnKeyboard: Platform.OS === 'android',
         tabBarActiveTintColor: '#0d631b',
         tabBarInactiveTintColor: '#525b50',
         tabBarStyle: styles.tabBar,

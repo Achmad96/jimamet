@@ -3,7 +3,16 @@
 import { useState, useEffect, useRef, FormEvent, useCallback } from "react";
 import styles from "@/app/dashboard/coach/coach.module.css";
 import { apiListChat, apiSendChat, apiGetWsToken, getWsConsultationUrl } from "@/lib/api";
-import { Consultation, ConsultationChat, formatTime, getConsultationStatusMeta } from "./types";
+import {
+  Consultation,
+  ConsultationChat,
+  MAX_CONSULTATION_CHAT_LENGTH,
+  POLLING_FALLBACK_INTERVAL_MS,
+  WS_HEARTBEAT_INTERVAL_MS,
+  formatConsultationPreview,
+  formatTime,
+  getConsultationStatusMeta,
+} from "./types";
 
 interface ConsultationChatViewProps {
   consultation: Consultation;
@@ -63,11 +72,25 @@ export function ConsultationChatView({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chats]);
 
-  // WebSocket real-time connection with try/catch and exponential backoff reconnect
+  // WebSocket real-time connection with heartbeat and exponential backoff reconnect
   useEffect(() => {
+    if (statusMeta.isClosed) {
+      setWsConnected(false);
+      onWsStatusChange(false);
+      return;
+    }
+
     let cancelled = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let attempt = 0;
+
+    const clearHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+    };
 
     const scheduleReconnect = () => {
       if (cancelled) return;
@@ -91,6 +114,14 @@ export function ConsultationChatView({
           setWsConnected(true);
           onWsStatusChange(true);
           onRefreshConsultations();
+          clearHeartbeat();
+          heartbeatTimer = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+              } catch {}
+            }
+          }, WS_HEARTBEAT_INTERVAL_MS);
         };
 
         ws.onmessage = (event) => {
@@ -108,11 +139,16 @@ export function ConsultationChatView({
                 if (prev.some((m) => m.id === newMsg.id && newMsg.id !== "")) return prev;
                 return [...prev, newMsg];
               });
+            } else if (data.type === "chat_deleted" && data.id) {
+              setChats((prev) => prev.filter((m) => m.id !== data.id));
+            } else if (data.type === "consultation_updated") {
+              onRefreshConsultations();
             }
           } catch {}
         };
 
         ws.onclose = () => {
+          clearHeartbeat();
           if (cancelled) return;
           setWsConnected(false);
           onWsStatusChange(false);
@@ -139,6 +175,7 @@ export function ConsultationChatView({
 
     return () => {
       cancelled = true;
+      clearHeartbeat();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (wsRef.current) {
         wsRef.current.onclose = null;
@@ -151,10 +188,11 @@ export function ConsultationChatView({
       setWsConnected(false);
       onWsStatusChange(false);
     };
-  }, [consultation.id, onRefreshConsultations, onWsStatusChange]);
+  }, [consultation.id, statusMeta.isClosed, onRefreshConsultations, onWsStatusChange]);
 
-  // Fallback polling every 4s while WS disconnected, plus periodic status refresh every 12s
+  // Fallback polling while WS disconnected, plus periodic status refresh on open sessions
   useEffect(() => {
+    if (statusMeta.isClosed) return;
     let ticks = 0;
     const timer = setInterval(async () => {
       ticks += 1;
@@ -173,9 +211,9 @@ export function ConsultationChatView({
       if (ticks % 3 === 0) {
         onRefreshConsultations();
       }
-    }, 4000);
+    }, POLLING_FALLBACK_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [consultation.id, wsConnected, onRefreshConsultations]);
+  }, [consultation.id, statusMeta.isClosed, wsConnected, onRefreshConsultations]);
 
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
@@ -194,7 +232,7 @@ export function ConsultationChatView({
             ...prev,
             {
               id,
-              sender: "user",
+              sender: data?.sender === "nutritionist" ? "nutritionist" : "user",
               message: data?.message || text,
               sent_at: data?.sent_at || new Date().toISOString(),
             },
@@ -216,6 +254,22 @@ export function ConsultationChatView({
   return (
     <>
       <div className={styles.messagesContainer}>
+        {consultation.coach_message && (
+          <div className={styles.referralSummaryBox}>
+            <div className={styles.referralSummaryTitle}>Ringkasan Rujukan Awal</div>
+            <p className={styles.referralSummaryText}>
+              {formatConsultationPreview(consultation.coach_message)}
+            </p>
+          </div>
+        )}
+
+        {consultation.nutritionist_notes?.trim() && (
+          <div className={styles.nutritionistNotesBox}>
+            <div className={styles.nutritionistNotesTitle}>Catatan Ahli Gizi</div>
+            <p className={styles.nutritionistNotesText}>{consultation.nutritionist_notes.trim()}</p>
+          </div>
+        )}
+
         {error && (
           <div className={styles.errorBanner} role="alert">
             <span>{error}</span>
@@ -265,6 +319,7 @@ export function ConsultationChatView({
             type="text"
             placeholder="Balas pesan ahli gizi..."
             aria-label="Balas pesan ahli gizi"
+            maxLength={MAX_CONSULTATION_CHAT_LENGTH}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             className={styles.inputField}

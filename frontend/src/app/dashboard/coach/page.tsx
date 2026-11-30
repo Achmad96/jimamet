@@ -9,13 +9,14 @@ import {
   apiDeleteCoachSession,
   apiSendCoachMessage,
   apiCreateConsultation,
+  apiDeleteConsultation,
   apiSendChat,
   apiListConsultations,
 } from "@/lib/api";
 import { CoachSidebar } from "@/components/coach/CoachSidebar";
 import { CoachChatView } from "@/components/coach/CoachChatView";
 import { ConsultationChatView } from "@/components/coach/ConsultationChatView";
-import { ChatMessage, CoachSession, Consultation, ViewMode } from "@/components/coach/types";
+import { ChatMessage, CoachSession, Consultation, ViewMode, buildReferralMessage } from "@/components/coach/types";
 
 export default function NutriCoachPage() {
   const [sessions, setSessions] = useState<CoachSession[]>([]);
@@ -27,6 +28,7 @@ export default function NutriCoachPage() {
 
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [activeConsultationId, setActiveConsultationId] = useState<string | null>(null);
+  const [deletingConsultationId, setDeletingConsultationId] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>("coach");
@@ -236,7 +238,15 @@ export default function NutriCoachPage() {
   const handleKirimKonsultasi = async (msgId: string, contextMsgText: string) => {
     if (konsultasiStatus[msgId] === "loading" || konsultasiStatus[msgId] === "sent") return;
     setKonsultasiStatus((prev) => ({ ...prev, [msgId]: "loading" }));
-    const pesanCoachbot = `Pasien membutuhkan konsultasi terkait riwayat percakapan. Sistem NutriCoach AI menyarankan penanganan langsung dari ahli gizi untuk kondisi ini. Konteks: "${contextMsgText.substring(0, 70)}..."`;
+    const msgIndex = messages.findIndex((m) => m.id === msgId);
+    let userComplaint: string | undefined;
+    for (let i = msgIndex - 1; i >= 0; i -= 1) {
+      if (messages[i].sender === "user") {
+        userComplaint = messages[i].message;
+        break;
+      }
+    }
+    const pesanCoachbot = buildReferralMessage(userComplaint, contextMsgText);
 
     try {
       const { ok, data } = await apiCreateConsultation(pesanCoachbot);
@@ -278,6 +288,28 @@ export default function NutriCoachPage() {
     setSidebarOpen(false);
   }, []);
 
+  const handleDeleteConsultation = async (consultationId: string) => {
+    if (deletingConsultationId) return;
+    if (!window.confirm("Hapus riwayat konsultasi ini?")) return;
+
+    setDeletingConsultationId(consultationId);
+    try {
+      const { ok, data } = await apiDeleteConsultation(consultationId);
+      if (!ok) {
+        alert(data?.error || "Gagal menghapus riwayat konsultasi.");
+        return;
+      }
+      setConsultations((prev) => prev.filter((c) => c.id !== consultationId));
+      if (activeConsultationId === consultationId) {
+        setActiveConsultationId(null);
+      }
+    } catch {
+      alert("Gagal terhubung ke server saat menghapus konsultasi.");
+    } finally {
+      setDeletingConsultationId(null);
+    }
+  };
+
   const selectedConsultation = consultations.find((c) => c.id === activeConsultationId) || null;
   const consultationTitle =
     selectedConsultation?.handled_by && selectedConsultation.status === "pending"
@@ -294,12 +326,14 @@ export default function NutriCoachPage() {
         deletingSessionId={deletingSessionId}
         consultations={consultations}
         activeConsultation={activeConsultationId}
+        deletingConsultationId={deletingConsultationId}
         onClose={() => setSidebarOpen(false)}
         onNewSession={handleNewSession}
         onSelectSession={selectSession}
         onDeleteSession={handleDeleteSession}
         onRefreshConsultations={loadConsultations}
         onSelectConsultation={handleSelectConsultation}
+        onDeleteConsultation={handleDeleteConsultation}
       />
 
       <main className={styles.main}>

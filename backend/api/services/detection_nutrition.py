@@ -103,7 +103,7 @@ def estimate_portion_and_extras(food_name: str, pil_image=None) -> dict:
             logger.error("Failed to encode image for AI: %s", e)
 
     if is_ninerouter_configured():
-        raw = call_ninerouter([{"role": "user", "content": prompt_text}], timeout=20, image_bytes=image_bytes, reasoning_effort="minimal")
+        raw = call_ninerouter([{"role": "user", "content": prompt_text}], timeout=20, image_bytes=image_bytes, reasoning_effort="none")
         parsed = parse_portion_response(raw) if raw else None
         if parsed:
             return parsed
@@ -224,7 +224,7 @@ def get_nutrition_from_ai(food_name: str) -> dict:
     )
 
     if is_ninerouter_configured():
-        raw = call_ninerouter([{"role": "user", "content": system_prompt}], timeout=20, reasoning_effort="minimal")
+        raw = call_ninerouter([{"role": "user", "content": system_prompt}], timeout=20, reasoning_effort="none")
         parsed = parse_ai_nutrition_response(raw, "ai_9router") if raw else None
         if parsed:
             return parsed

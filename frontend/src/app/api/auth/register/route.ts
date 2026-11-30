@@ -1,16 +1,5 @@
 import { NextResponse } from "next/server";
-
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
-
-async function parseJsonSafe(res: Response) {
-  const text = await res.text();
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
+import { DJANGO_API, parseJsonSafe, setAuthCookies } from "../_cookies";
 
 export async function POST(request: Request) {
   try {
@@ -39,25 +28,7 @@ export async function POST(request: Request) {
     });
 
     if (data.token) {
-      response.cookies.set({
-        name: "auth_token",
-        value: data.token,
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 7,
-      });
-
-      response.cookies.set({
-        name: "auth_role",
-        value: data.role || "user",
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 7,
-      });
+      setAuthCookies(response, data.token, data.role);
     }
 
     return response;

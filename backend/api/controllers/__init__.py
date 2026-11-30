@@ -10,7 +10,6 @@ from api.controllers.auth_controller import (
     logout_user,
     get_current_user,
     get_ws_token,
-    supabase_webhook,
 )
 from api.controllers.profile_controller import (
     get_profile,
@@ -49,7 +48,7 @@ from api.controllers.detection_controller import (
 
 __all__ = [
     'health_check', 'readiness_check',
-    'register_user', 'login_user', 'logout_user', 'get_current_user', 'get_ws_token', 'supabase_webhook',
+    'register_user', 'login_user', 'logout_user', 'get_current_user', 'get_ws_token',
     'get_profile', 'update_profile',
     'list_food_records', 'create_food_record', 'delete_food_record',
     'dashboard_summary',

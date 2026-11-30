@@ -1,19 +1,42 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import styles from "./ahli-gizi.module.css";
 import { apiGetMe, apiLogout } from "@/lib/api";
 
+const NAV_ITEMS = [
+  { href: "/ahli-gizi", icon: "dashboard", label: "Ringkasan" },
+  { href: "/ahli-gizi/pasien", icon: "medical_services", label: "Konsultasi Pasien" },
+];
+
 export default function AhliGiziLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [user, setUser] = useState<{ full_name?: string; spesialisasi?: string } | null>(null);
+  const [user, setUser] = useState<{ full_name?: string; specialization?: string } | null>(null);
+  const [ready, setReady] = useState(false);
+  const [authError, setAuthError] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const checkSession = useCallback(() => {
+    setAuthError(false);
+    apiGetMe()
+      .then(({ ok, data }) => {
+        if (!ok || (data?.role !== "nutritionist" && data?.role !== "ahli_gizi")) {
+          router.replace("/login");
+          return;
+        }
+        setUser(data);
+        setReady(true);
+      })
+      .catch(() => {
+        setAuthError(true);
+      });
+  }, [router]);
 
   useEffect(() => {
-    // Load Material Symbols font only for the Nutritionist portal instead of globally
     if (!document.getElementById("jimamet-material-symbols")) {
       const link = document.createElement("link");
       link.id = "jimamet-material-symbols";
@@ -23,32 +46,47 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
       document.head.appendChild(link);
     }
 
-    apiGetMe().then(({ ok, data }) => {
-      if (!ok || (data?.role !== "nutritionist" && data?.role !== "ahli_gizi")) {
-        router.replace("/login");
-        return;
-      }
-      setUser(data);
-    });
-  }, [router]);
+    checkSession();
+  }, [checkSession]);
 
   const handleLogout = async () => {
     await apiLogout();
     router.replace("/login");
   };
 
-  const navItems = [
-    { href: "/ahli-gizi", icon: "dashboard", label: "Ringkasan" },
-    { href: "/ahli-gizi/pasien", icon: "medical_services", label: "Konsultasi Pasien" },
-  ];
+  if (authError) {
+    return (
+      <div className={styles.authGuardState}>
+        <p style={{ fontWeight: 600, margin: 0 }}>Gagal terhubung ke server.</p>
+        <button type="button" className={styles.btnSecondary} onClick={checkSession}>
+          Coba Lagi
+        </button>
+      </div>
+    );
+  }
+
+  if (!ready) {
+    return (
+      <div className={styles.authGuardState}>
+        <p style={{ color: "#525b50", margin: 0 }}>Memuat Portal Ahli Gizi...</p>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.shell}>
-      {/* ── Sidebar ── */}
-      <aside className={styles.sidebar}>
+      {mobileMenuOpen && (
+        <div
+          className={styles.sidebarOverlay}
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside className={`${styles.sidebar} ${mobileMenuOpen ? styles.sidebarOpen : ""}`}>
         <div className={styles.brand}>
           <span className={styles.brandIcon}>
-            <Image src="/jimamet_logo.webp" alt="Jimamet Logo" width={48} height={48} style={{ objectFit: 'contain' }} />
+            <Image src="/jimamet_logo.webp" alt="Jimamet Logo" width={48} height={48} style={{ objectFit: "contain" }} />
           </span>
           <div>
             <div className={styles.brandName}>Jimamet Expert</div>
@@ -56,16 +94,20 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
           </div>
         </div>
 
-        <nav className={styles.nav}>
-          {navItems.map((item) => {
-            const active = pathname === item.href;
+        <nav className={styles.nav} aria-label="Navigasi Portal Ahli Gizi">
+          {NAV_ITEMS.map((item) => {
+            const active =
+              item.href === "/ahli-gizi"
+                ? pathname === item.href
+                : pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={() => setMobileMenuOpen(false)}
                 className={`${styles.navItem} ${active ? styles.navActive : ""}`}
               >
-                <span className="material-symbols-outlined">{item.icon}</span>
+                <span className="material-symbols-outlined" aria-hidden="true">{item.icon}</span>
                 <span>{item.label}</span>
               </Link>
             );
@@ -79,18 +121,34 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
             </div>
             <div>
               <div className={styles.agName}>{user?.full_name ?? "Ahli Gizi"}</div>
-              <div className={styles.agSpec}>{user?.spesialisasi ?? "Gizi Klinik"}</div>
+              <div className={styles.agSpec}>{user?.specialization || "Gizi Klinik"}</div>
             </div>
           </div>
-          <button className={styles.logoutBtn} onClick={handleLogout}>
-            <span className="material-symbols-outlined">logout</span>
+          <button type="button" className={styles.logoutBtn} onClick={handleLogout}>
+            <span className="material-symbols-outlined" aria-hidden="true">logout</span>
             Keluar
           </button>
         </div>
       </aside>
 
-      {/* ── Main Content ── */}
-      <main className={styles.main}>{children}</main>
+      <div className={styles.mainWrap}>
+        <div className={styles.mobileBar}>
+          <button
+            type="button"
+            className={styles.mobileMenuBtn}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label="Buka menu navigasi"
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">menu</span>
+          </button>
+          <span className={styles.brandName}>Jimamet Expert</span>
+        </div>
+        <main
+          className={`${styles.main} ${pathname.startsWith("/ahli-gizi/pasien/") ? styles.mainFlush : ""}`}
+        >
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

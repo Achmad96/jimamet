@@ -13,7 +13,7 @@ export interface ProfileForm {
   goal: string;
 }
 
-export type FeatherIconName = ComponentProps<typeof Feather>['name'];
+type FeatherIconName = ComponentProps<typeof Feather>['name'];
 
 export const EMPTY_FORM: ProfileForm = {
   fullName: '',
@@ -27,7 +27,7 @@ export const EMPTY_FORM: ProfileForm = {
   goal: 'maintain',
 };
 
-export const MIN_SAFE_CALORIES = 1200;
+const MIN_SAFE_CALORIES = 1200;
 
 export const ACTIVITY_OPTIONS = [
   { key: 'sedentary', label: 'Tidak aktif (banyak duduk)' },
@@ -56,7 +56,7 @@ const ACTIVITY_FACTORS: Record<string, number> = {
   veryActive: 1.9,
 };
 
-export function parseNumeric(raw: string): number {
+function parseNumeric(raw: string): number {
   const cleaned = raw.trim().replace(',', '.');
   if (!cleaned) return NaN;
   return Number(cleaned);

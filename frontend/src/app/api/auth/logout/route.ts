@@ -1,14 +1,18 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import {
+  clearAuthCookies,
+  DJANGO_API,
+  readPortalToken,
+  resolvePortalRole,
+} from "../_cookies";
 
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
-
-export async function POST() {
+export async function POST(request: Request) {
   try {
     const cookieStore = await cookies();
-    const token = cookieStore.get("auth_token")?.value;
+    const portal = resolvePortalRole(request);
+    const token = readPortalToken(cookieStore, portal);
 
-    // Call Django logout if we have a token
     if (token) {
       await fetch(`${DJANGO_API}/auth/logout/`, {
         method: "POST",
@@ -17,38 +21,14 @@ export async function POST() {
           Authorization: `Token ${token}`,
         },
       }).catch(() => {
-        // Ignore errors — we still want to clear cookies
+        // Ignore upstream errors so browser cookies are always cleared
       });
     }
 
-    // Clear both cookies
     const response = NextResponse.json({ success: true });
-
-    response.cookies.set({
-      name: "auth_token",
-      value: "",
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 0, // Expire immediately
-    });
-
-    response.cookies.set({
-      name: "auth_role",
-      value: "",
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 0,
-    });
-
+    clearAuthCookies(response, portal);
     return response;
   } catch {
-    return NextResponse.json(
-      { error: "Logout gagal." },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Logout gagal." }, { status: 500 });
   }
 }

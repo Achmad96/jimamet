@@ -1,18 +1,21 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import {
+  clearAuthCookies,
+  DJANGO_API,
+  parseJsonSafe,
+  readPortalToken,
+  resolvePortalRole,
+} from "../_cookies";
 
-const DJANGO_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
-
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const cookieStore = await cookies();
-    const token = cookieStore.get("auth_token")?.value;
+    const portal = resolvePortalRole(request);
+    const token = readPortalToken(cookieStore, portal);
 
     if (!token) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const djangoRes = await fetch(`${DJANGO_API}/auth/me/`, {
@@ -24,39 +27,22 @@ export async function GET() {
     });
 
     if (!djangoRes.ok) {
-      // Token invalid/expired — clear cookies
       const response = NextResponse.json(
         { error: "Token tidak valid." },
         { status: 401 }
       );
-      response.cookies.set({
-        name: "auth_token",
-        value: "",
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 0,
-      });
-      response.cookies.set({
-        name: "auth_role",
-        value: "",
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 0,
-      });
+      clearAuthCookies(response, portal);
       return response;
     }
 
-    const rawText = await djangoRes.text();
-    try {
-      const data = JSON.parse(rawText);
-      return NextResponse.json(data);
-    } catch {
-      return NextResponse.json({ error: "Respons server tidak valid." }, { status: 502 });
+    const data = await parseJsonSafe(djangoRes);
+    if (!data) {
+      return NextResponse.json(
+        { error: "Respons server tidak valid." },
+        { status: 502 }
+      );
     }
+    return NextResponse.json(data);
   } catch {
     return NextResponse.json(
       { error: "Gagal mengambil data user." },

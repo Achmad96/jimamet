@@ -10,6 +10,26 @@ logger = logging.getLogger(__name__)
 MAX_CHAT_LENGTH = 4000
 
 
+def broadcast_consultation_event(consultation_id: str, payload: dict) -> None:
+    """Broadcast a real-time consultation room event via Django Channels."""
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+
+        channel_layer = get_channel_layer()
+        if channel_layer:
+            async_to_sync(channel_layer.group_send)(
+                f"consultation_{consultation_id}",
+                payload,
+            )
+    except Exception:
+        logger.warning(
+            "Failed to broadcast consultation event (%s) via channel layer",
+            payload.get("type"),
+            exc_info=True,
+        )
+
+
 class CoachChatService:
     """Chat consultation business logic."""
 
@@ -54,31 +74,39 @@ class CoachChatService:
             }
         )
 
-        try:
-            from channels.layers import get_channel_layer
-            from asgiref.sync import async_to_sync
-            channel_layer = get_channel_layer()
-            if channel_layer:
-                async_to_sync(channel_layer.group_send)(
-                    f"consultation_{consultation_id}",
-                    {
-                        "type": "chat_message",
-                        "id": result.get("id", ""),
-                        "message": message,
-                        "sender": sender,
-                        "sent_at": result.get("sent_at", ""),
-                    },
-                )
-        except Exception:
-            logger.warning("Failed to broadcast chat message via channel layer", exc_info=True)
+        broadcast_consultation_event(
+            str(consultation_id),
+            {
+                "type": "chat_message",
+                "id": result.get("id", ""),
+                "message": message,
+                "sender": sender,
+                "sent_at": result.get("sent_at", ""),
+            },
+        )
 
         return result
 
     @classmethod
     def delete_chat(cls, message_id, user) -> bool:
-        """Delete a chat message (nutritionist or owning patient)."""
+        """Delete own chat message while consultation is still open and notify live listeners."""
         msg = ConsultationMessageModel.find_by_id(message_id)
         if not msg:
             raise ValueError("Chat message not found.")
-        cls._assert_consultation_access(msg["consultation_id"], user)
-        return ConsultationMessageModel.delete(message_id)
+        k = cls._assert_consultation_access(msg["consultation_id"], user)
+        if k.get("status") in ("completed", "cancelled"):
+            raise ValueError("Konsultasi sudah selesai atau dibatalkan; pesan tidak dapat dihapus.")
+        expected_sender = "nutritionist" if getattr(user, "role", "") == "nutritionist" else "user"
+        if msg.get("sender") != expected_sender:
+            raise PermissionError("Anda hanya dapat menghapus pesan Anda sendiri.")
+
+        deleted = ConsultationMessageModel.delete(message_id)
+        if deleted:
+            broadcast_consultation_event(
+                str(msg["consultation_id"]),
+                {
+                    "type": "chat_deleted",
+                    "id": str(message_id),
+                },
+            )
+        return deleted

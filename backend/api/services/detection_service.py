@@ -45,7 +45,6 @@ class DetectionService:
                         os.path.join(cls.BASE_DIR, "ml_models", "JIMAMET_MODEL.onnx"),
                         cls.MODEL_PATH,
                         os.path.join(cls.BASE_DIR, "ml_models", "best.pt"),
-                        os.path.join(os.path.dirname(cls.BASE_DIR), "deep_learning", "JIMAMET_MODEL.pt"),
                     ]
                     active_path = next((p for p in candidates if os.path.exists(p)), None)
                     if not active_path:

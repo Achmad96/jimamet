@@ -413,6 +413,14 @@ export async function apiCreateConsultation(coach_message: string) {
   return { ok: res.ok, data: json };
 }
 
+export async function apiDeleteConsultation(consultationId: string) {
+  const res = await apiFetch(`/consultations/${consultationId}/delete/`, {
+    method: 'DELETE',
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
 export async function apiListChat(consultationId: string) {
   const res = await apiFetch(`/consultations/${consultationId}/chat/`);
   const json = await safeJson(res);
@@ -432,7 +440,7 @@ async function apiGetWsToken(): Promise<string | null> {
   try {
     const res = await apiFetch('/auth/ws-token/');
     if (!res.ok) return null;
-    const json = await res.json();
+    const json = await safeJson(res);
     return json?.ws_token || null;
   } catch {
     return null;

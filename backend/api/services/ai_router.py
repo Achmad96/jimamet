@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 _thread_local = threading.local()
 
 DEFAULT_NINEROUTER_BASE_URL = "http://127.0.0.1:20128/v1"
-DEFAULT_NINEROUTER_MODEL = "jimamet-ai"
+DEFAULT_NINEROUTER_MODEL = "oc/nemotron-3.5-super-vl-free"
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash"
 
@@ -34,14 +34,16 @@ def _resolve_completions_url(base_url: str) -> str:
     return f"{cleaned}/chat/completions"
 
 
-def _extract_text(payload: dict) -> str | None:
+def _extract_result(payload: dict) -> tuple[str | None, str | None]:
     choices = payload.get("choices") or []
     if not choices:
-        return None
-    content = (choices[0].get("message") or {}).get("content")
+        return None, None
+    first = choices[0]
+    finish_reason = first.get("finish_reason")
+    content = (first.get("message") or {}).get("content")
     if isinstance(content, str):
         text = content.strip()
-        return text or None
+        return (text or None), finish_reason
     if isinstance(content, list):
         parts = [
             part.get("text", "")
@@ -49,8 +51,8 @@ def _extract_text(payload: dict) -> str | None:
             if isinstance(part, dict) and part.get("type") == "text"
         ]
         text = "".join(parts).strip()
-        return text or None
-    return None
+        return (text or None), finish_reason
+    return None, finish_reason
 
 
 def _attach_image(messages: list[dict], image_bytes: bytes) -> list[dict]:
@@ -79,35 +81,66 @@ def call_openai_chat(
     timeout: int = 20,
     image_bytes: bytes | None = None,
     reasoning_effort: str | None = None,
+    temperature: float | None = None,
     provider_name: str = "9Router",
 ) -> str | None:
-    """Call an OpenAI-compatible chat completions endpoint with text-only fallback."""
+    """Call an OpenAI-compatible chat completions endpoint with text-only and truncation fallbacks."""
     url = _resolve_completions_url(base_url)
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
 
-    def _post(req_messages: list[dict], effort: str | None) -> str | None:
+    def _post(req_messages: list[dict], effort: str | None, tokens: int | None) -> tuple[str | None, str | None]:
         body: dict = {"model": model, "messages": req_messages, "stream": False}
-        if max_tokens is not None:
-            body["max_tokens"] = max_tokens
+        if tokens is not None:
+            body["max_tokens"] = tokens
         if effort:
             body["reasoning_effort"] = effort
+        if temperature is not None:
+            body["temperature"] = temperature
         resp = _get_session().post(url, headers=headers, json=body, timeout=timeout)
         resp.raise_for_status()
-        return _extract_text(resp.json())
+        return _extract_result(resp.json())
 
     def _send(req_messages: list[dict]) -> str | None:
+        used_effort = reasoning_effort
+        used_tokens = max_tokens
         try:
-            return _post(req_messages, reasoning_effort)
+            text, finish_reason = _post(req_messages, used_effort, used_tokens)
         except requests.HTTPError as e:
             # Some providers/models reject reasoning_effort with 400/422; retry once without it.
             status = getattr(e.response, "status_code", None)
-            if reasoning_effort and status in (400, 422):
-                logger.warning("[%s] Rejected reasoning_effort=%s (%s), retrying default.", provider_name, reasoning_effort, status)
-                return _post(req_messages, None)
-            raise
+            if used_effort and status in (400, 422):
+                logger.warning("[%s] Rejected reasoning_effort=%s (%s), retrying default.", provider_name, used_effort, status)
+                used_effort = None
+                if used_tokens is not None:
+                    used_tokens = max(2048, used_tokens)
+                text, finish_reason = _post(req_messages, used_effort, used_tokens)
+            else:
+                raise
+
+        # Retry once with a larger token budget if a reasoning model hits max_tokens mid-reply.
+        is_cut_off = finish_reason == "length" and (
+            not text or len(text) < 60 or not text.endswith((".", "!", "?", '"', "'", ")", "}"))
+        )
+        if is_cut_off:
+            retry_tokens = min(4096, max(2048, (used_tokens or 1024) * 2))
+            if used_tokens is None or retry_tokens > used_tokens:
+                logger.warning(
+                    "[%s] Truncated response (len=%s, max_tokens=%s), retrying with max_tokens=%s.",
+                    provider_name,
+                    len(text or ""),
+                    used_tokens,
+                    retry_tokens,
+                )
+                text, finish_reason = _post(req_messages, used_effort, retry_tokens)
+
+        if finish_reason == "length" and (not text or len(text) < 40):
+            logger.warning("[%s] Discarding severely truncated response (len=%s).", provider_name, len(text or ""))
+            return None
+
+        return text
 
     if image_bytes:
         try:
@@ -136,6 +169,7 @@ def call_ninerouter(
     timeout: int = 25,
     image_bytes: bytes | None = None,
     reasoning_effort: str | None = None,
+    temperature: float | None = None,
 ) -> str | None:
     """Call local 9Router gateway if NINEROUTER_API_KEY is configured."""
     api_key = os.environ.get("NINEROUTER_API_KEY", "").strip()
@@ -152,6 +186,7 @@ def call_ninerouter(
         timeout=timeout,
         image_bytes=image_bytes,
         reasoning_effort=reasoning_effort,
+        temperature=temperature,
         provider_name="9Router",
     )
 
@@ -162,6 +197,7 @@ def call_openrouter(
     max_tokens: int | None = None,
     timeout: int = 15,
     image_bytes: bytes | None = None,
+    temperature: float | None = None,
 ) -> str | None:
     """Call OpenRouter fallback endpoint if OPENROUTER_API_KEY is configured."""
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
@@ -177,5 +213,6 @@ def call_openrouter(
         max_tokens=max_tokens,
         timeout=timeout,
         image_bytes=image_bytes,
+        temperature=temperature,
         provider_name="OpenRouter",
     )

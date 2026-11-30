@@ -6,6 +6,7 @@ import styles from "./dashboard.module.css";
 import { apiDashboardSummary, apiGetMe } from "@/lib/api";
 import { SkeletonDashboard } from "@/components/Skeleton";
 import { formatFoodLabel } from "@/lib/food-labels";
+import { formatTime } from "@/components/coach/types";
 
 interface MealItem {
   id: string;
@@ -35,13 +36,6 @@ function getGreetingByHour(h: number): string {
   if (h >= 11 && h < 15) return "Selamat Siang";
   if (h >= 15 && h < 18) return "Selamat Sore";
   return "Selamat Malam";
-}
-
-function formatTime(iso?: string): string {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
 }
 
 function formatCalendarWeekday(isoDate: string, isToday: boolean): string {
@@ -454,7 +448,7 @@ export default function DashboardPage() {
                   </span>
                   <div className={styles.mealInfo}>
                     <span className={styles.mealName}>{formatFoodLabel(meal.food_name || "Makanan")}</span>
-                    <span className={styles.mealTime}>{formatTime(meal.recorded_at)}</span>
+                    <span className={styles.mealTime}>{formatTime(meal.recorded_at) || "-"}</span>
                   </div>
                   <span className={styles.mealCal}>{Math.round(Number(meal.calories ?? 0))} kkal</span>
                 </div>

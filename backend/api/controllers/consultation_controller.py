@@ -30,7 +30,10 @@ def create_consultation(request):
         )
         return Response(result, status=status.HTTP_201_CREATED)
     except ValueError as e:
-        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        error_msg = str(e)
+        if "not found" in error_msg.lower():
+            return Response({"error": error_msg}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"error": error_msg}, status=status.HTTP_400_BAD_REQUEST)
     except Exception:
         logger.exception("create_consultation failed")
         return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -62,7 +65,10 @@ def update_consultation(request, consultation_id):
     except PermissionError as e:
         return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
     except ValueError as e:
-        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        error_msg = str(e)
+        if "not found" in error_msg.lower():
+            return Response({"error": error_msg}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"error": error_msg}, status=status.HTTP_400_BAD_REQUEST)
     except Exception:
         logger.exception("update_consultation failed")
         return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

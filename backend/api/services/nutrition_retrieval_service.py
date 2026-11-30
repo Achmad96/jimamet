@@ -90,9 +90,8 @@ class NutritionRetrievalService:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     _CANDIDATE_PATHS = [
-        os.path.join(os.path.dirname(BASE_DIR), "indonesian_foods_nutrition.csv"),
         os.path.join(BASE_DIR, "indonesian_foods_nutrition.csv"),
-        os.path.join(os.path.dirname(os.path.dirname(BASE_DIR)), "indonesian_foods_nutrition.csv"),
+        os.path.join(os.path.dirname(BASE_DIR), "indonesian_foods_nutrition.csv"),
     ]
 
     _STOP_DESCRIPTORS = {

@@ -9,13 +9,19 @@ import {
   ActivityIndicator,
   Alert,
   RefreshControl,
+  Keyboard,
+  Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { apiListChat, apiSendChat, getWsConsultationUrl } from '@/lib/api';
 import {
   ConsultationItem,
   ConsultationChatMessage,
+  MAX_CONSULTATION_CHAT_LENGTH,
+  POLLING_FALLBACK_INTERVAL_MS,
+  WS_HEARTBEAT_INTERVAL_MS,
   formatTime,
+  formatConsultationPreview,
   getConsultationStatusMeta,
 } from './types';
 
@@ -70,11 +76,32 @@ export function ConsultationRoom({
     };
   }, [consultation.id]);
 
-  // WebSocket real-time connection with exponential-backoff reconnect
   useEffect(() => {
+    const event = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const sub = Keyboard.addListener(event, () => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    });
+    return () => sub.remove();
+  }, []);
+
+  // WebSocket real-time connection with heartbeat and exponential-backoff reconnect
+  useEffect(() => {
+    if (statusMeta.isClosed) {
+      setWsConnected(false);
+      return;
+    }
+
     let cancelled = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let attempt = 0;
+
+    const clearHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+    };
 
     const connect = async () => {
       try {
@@ -87,6 +114,14 @@ export function ConsultationRoom({
           if (!cancelled) {
             setWsConnected(true);
             onRefreshStatus();
+            clearHeartbeat();
+            heartbeatTimer = setInterval(() => {
+              if (ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+                } catch {}
+              }
+            }, WS_HEARTBEAT_INTERVAL_MS);
           }
         };
 
@@ -108,11 +143,16 @@ export function ConsultationRoom({
                 ];
               });
               setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
+            } else if (data.type === 'chat_deleted' && data.id) {
+              setChats((prev) => prev.filter((m) => m.id !== data.id));
+            } else if (data.type === 'consultation_updated') {
+              onRefreshStatus();
             }
           } catch {}
         };
 
         ws.onclose = () => {
+          clearHeartbeat();
           if (cancelled) return;
           setWsConnected(false);
           const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
@@ -138,6 +178,7 @@ export function ConsultationRoom({
 
     return () => {
       cancelled = true;
+      clearHeartbeat();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (wsRef.current) {
         wsRef.current.onclose = null;
@@ -146,10 +187,11 @@ export function ConsultationRoom({
       }
       setWsConnected(false);
     };
-  }, [consultation.id]);
+  }, [consultation.id, statusMeta.isClosed]);
 
-  // Fallback polling every 4s while WS disconnected, plus periodic status refresh every 12s
+  // Fallback polling while WS disconnected, plus periodic status refresh on open sessions
   useEffect(() => {
+    if (statusMeta.isClosed) return;
     let ticks = 0;
     const timer = setInterval(async () => {
       ticks += 1;
@@ -168,9 +210,9 @@ export function ConsultationRoom({
       if (ticks % 3 === 0) {
         onRefreshStatus();
       }
-    }, 4000);
+    }, POLLING_FALLBACK_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [consultation.id, wsConnected, onRefreshStatus]);
+  }, [consultation.id, statusMeta.isClosed, wsConnected, onRefreshStatus]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -194,7 +236,7 @@ export function ConsultationRoom({
             ...prev,
             {
               id: realId,
-              sender: 'user',
+              sender: data?.sender === 'nutritionist' ? 'nutritionist' : 'user',
               message: data?.message || textToSend,
               sent_at: data?.sent_at || new Date().toISOString(),
             },
@@ -227,11 +269,19 @@ export function ConsultationRoom({
           <Feather name="arrow-left" size={18} color="#1a1c1c" />
           <Text style={styles.backBtnText}>Kembali</Text>
         </TouchableOpacity>
-        <View style={{ alignItems: 'flex-end', gap: 2 }}>
-          <View style={[styles.roomBadge, { backgroundColor: statusMeta.bg }]}>
-            <Text style={[styles.roomBadgeText, { color: statusMeta.color }]}>
-              {statusMeta.label}
-            </Text>
+        <View style={{ alignItems: 'flex-end', gap: 3 }}>
+          <View style={styles.roomStatusRow}>
+            {!statusMeta.isClosed && (
+              <View style={styles.wsStatusPill}>
+                <View style={[styles.wsDot, { backgroundColor: wsConnected ? '#1b6d24' : '#b45309' }]} />
+                <Text style={styles.wsStatusText}>{wsConnected ? 'Real-time' : 'Sinkronisasi'}</Text>
+              </View>
+            )}
+            <View style={[styles.roomBadge, { backgroundColor: statusMeta.bg }]}>
+              <Text style={[styles.roomBadgeText, { color: statusMeta.color }]}>
+                {statusMeta.label}
+              </Text>
+            </View>
           </View>
           {consultation.handled_by ? (
             <Text style={styles.roomDoctorSub}>{consultation.handled_by}</Text>
@@ -244,6 +294,9 @@ export function ConsultationRoom({
         style={styles.chatScroll}
         contentContainerStyle={styles.chatContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -256,10 +309,20 @@ export function ConsultationRoom({
         <View style={styles.initialCaseBox}>
           <View style={styles.initialCaseTop}>
             <Feather name="clipboard" size={14} color="#2e7d32" />
-            <Text style={styles.initialCaseTitle}>Catatan Rujukan Awal</Text>
+            <Text style={styles.initialCaseTitle}>Ringkasan Rujukan Awal</Text>
           </View>
-          <Text style={styles.initialCaseMsg}>{consultation.coach_message}</Text>
+          <Text style={styles.initialCaseMsg}>{formatConsultationPreview(consultation.coach_message)}</Text>
         </View>
+
+        {consultation.nutritionist_notes?.trim() ? (
+          <View style={styles.notesBox}>
+            <View style={styles.initialCaseTop}>
+              <Feather name="file-text" size={14} color="#1565c0" />
+              <Text style={styles.notesTitle}>Catatan Ahli Gizi</Text>
+            </View>
+            <Text style={styles.notesMsg}>{consultation.nutritionist_notes.trim()}</Text>
+          </View>
+        ) : null}
 
         {error && (
           <View style={styles.errorBanner}>
@@ -348,6 +411,8 @@ export function ConsultationRoom({
             placeholderTextColor="#525b50"
             value={input}
             onChangeText={setInput}
+            autoCapitalize="sentences"
+            maxLength={MAX_CONSULTATION_CHAT_LENGTH}
             multiline
           />
           <TouchableOpacity
@@ -380,13 +445,37 @@ const styles = StyleSheet.create({
   backBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 40,
+    minHeight: 44,
     gap: 6,
   },
   backBtnText: {
     fontSize: 14,
     fontWeight: '600',
     color: '#1a1c1c',
+  },
+  roomStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  wsStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#f3f3f3',
+  },
+  wsDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  wsStatusText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#40493d',
   },
   roomBadge: {
     paddingHorizontal: 8,
@@ -430,6 +519,25 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#1b6d24',
     lineHeight: 17,
+  },
+  notesBox: {
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    gap: 6,
+  },
+  notesTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1565c0',
+  },
+  notesMsg: {
+    fontSize: 13,
+    color: '#1e3a8a',
+    lineHeight: 19,
   },
   messageRow: {
     flexDirection: 'row',
@@ -525,8 +633,9 @@ const styles = StyleSheet.create({
   },
   retryBtn: {
     backgroundColor: '#ba1a1a',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    minHeight: 44,
+    justifyContent: 'center',
     borderRadius: 8,
   },
   retryBtnText: {

@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 from django.core.cache import cache
@@ -78,6 +78,80 @@ class TestWebSocketConsumers(unittest.TestCase):
             self.assertFalse(connected2)
             self.assertEqual(close_code2, 4401)
             await replay.disconnect()
+
+        async_to_sync(run)()
+
+    @patch("api.models.ConsultationModel.update")
+    @patch("api.models.ConsultationMessageModel.delete", return_value=True)
+    @patch("api.models.ConsultationMessageModel.find_by_id")
+    @patch("api.models.ConsultationMessageModel.create")
+    @patch("api.models.ConsultationModel.find_by_id")
+    def test_consultation_ws_receives_chat_delete_and_update_broadcasts(
+        self,
+        mock_consult_find,
+        mock_msg_create,
+        mock_msg_find,
+        _mock_msg_del,
+        mock_consult_update,
+    ):
+        from api.services.coach_chat_service import CoachChatService
+        from api.services.consultation_service import ConsultationService
+
+        open_c = {"id": SAMPLE_CID, "user_id": "user-a", "status": "pending", "handled_by": "Dr. Sarah"}
+        mock_consult_find.return_value = open_c
+        mock_msg_create.side_effect = [
+            {
+                "id": "msg-1",
+                "consultation_id": SAMPLE_CID,
+                "sender": "nutritionist",
+                "message": "Halo Alice",
+                "sent_at": "2026-11-30T12:00:00Z",
+            },
+            {
+                "id": "msg-close",
+                "consultation_id": SAMPLE_CID,
+                "sender": "nutritionist",
+                "message": "Konsultasi selesai",
+                "sent_at": "2026-11-30T12:05:00Z",
+            },
+        ]
+        mock_msg_find.return_value = {
+            "id": "msg-1",
+            "consultation_id": SAMPLE_CID,
+            "sender": "nutritionist",
+        }
+        mock_consult_update.side_effect = lambda cid, payload: {**open_c, **payload}
+
+        ticket_a = sign_ws_token(self.patient_a)
+
+        async def run():
+            comm = WebsocketCommunicator(self.app, f"/ws/consultation/{SAMPLE_CID}/?ws_token={ticket_a}")
+            connected, _ = await comm.connect()
+            self.assertTrue(connected)
+
+            await sync_to_async(CoachChatService.send_chat)(SAMPLE_CID, self.nutritionist, "Halo Alice")
+            ev1 = await comm.receive_json_from()
+            self.assertEqual(ev1["type"], "chat_message")
+            self.assertEqual(ev1["id"], "msg-1")
+
+            await sync_to_async(CoachChatService.delete_chat)("msg-1", self.nutritionist)
+            ev2 = await comm.receive_json_from()
+            self.assertEqual(ev2, {"type": "chat_deleted", "id": "msg-1"})
+
+            await sync_to_async(ConsultationService.update_consultation)(
+                SAMPLE_CID,
+                {"status": "completed", "nutritionist_notes": "Kurangi gula tambahan."},
+                self.nutritionist,
+            )
+            ev3 = await comm.receive_json_from()
+            ev4 = await comm.receive_json_from()
+            types = {ev3["type"], ev4["type"]}
+            self.assertEqual(types, {"chat_message", "consultation_updated"})
+            update_ev = ev4 if ev4["type"] == "consultation_updated" else ev3
+            self.assertEqual(update_ev["status"], "completed")
+            self.assertEqual(update_ev["nutritionist_notes"], "Kurangi gula tambahan.")
+
+            await comm.disconnect()
 
         async_to_sync(run)()
 

@@ -1,76 +1,163 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import styles from "./ahli-gizi.module.css";
-import { apiGetMe } from "@/lib/api";
-
+import { apiGetMe, apiListConsultations } from "@/lib/api";
+import {
+  type Consultation,
+  classifyConsultation,
+  formatConsultationPreview,
+  formatDateTimeWib,
+} from "@/components/coach/types";
 
 export default function AhliGiziDashboard() {
-  const [user, setUser] = useState<{ full_name?: string; spesialisasi?: string } | null>(null);
+  const router = useRouter();
+  const [user, setUser] = useState<{ full_name?: string } | null>(null);
+  const [items, setItems] = useState<Consultation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [today, setToday] = useState("");
+  const reqIdRef = useRef(0);
+
+  const loadOverview = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
+    setLoading(true);
+    setError("");
+    try {
+      const [meRes, listRes] = await Promise.all([apiGetMe(), apiListConsultations()]);
+      if (reqId !== reqIdRef.current) return;
+      if (meRes.ok && meRes.data) setUser(meRes.data);
+      if (listRes.ok && Array.isArray(listRes.data)) {
+        setItems(listRes.data);
+      } else {
+        setError(listRes.data?.error || "Gagal memuat ringkasan konsultasi.");
+      }
+    } catch {
+      if (reqId === reqIdRef.current) {
+        setError("Tidak dapat terhubung ke server.");
+      }
+    } finally {
+      if (reqId === reqIdRef.current) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    apiGetMe().then(({ ok, data }) => {
-      if (ok) setUser(data);
-    });
+    loadOverview();
     const rafId = requestAnimationFrame(() => {
-      setToday(new Date().toLocaleDateString("id-ID", {
-        weekday: "long", day: "numeric", month: "long", year: "numeric"
-      }));
+      setToday(
+        new Date().toLocaleDateString("id-ID", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          timeZone: "Asia/Jakarta",
+        })
+      );
     });
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+    return () => {
+      reqIdRef.current += 1;
+      cancelAnimationFrame(rafId);
+    };
+  }, [loadOverview]);
 
   let firstName = "Ahli Gizi";
   if (user?.full_name) {
-    const parts = user.full_name.split(" ");
+    const parts = user.full_name.trim().split(/\s+/);
     firstName = parts.length > 1 && parts[0].toLowerCase().includes("dr") ? `${parts[0]} ${parts[1]}` : parts[0];
   }
 
+  const waitingItems = items.filter((i) => classifyConsultation(i) === "waiting");
+  const countActive = items.filter((i) => classifyConsultation(i) === "active").length;
+  const countCompleted = items.filter((i) => classifyConsultation(i) === "completed").length;
+
   return (
     <div>
-      {/* ── Page Header ── */}
       <div className={styles.pageHeader}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+        <div className={styles.pageHeaderRow}>
           <div>
-            <h1>Halo, {firstName}! 👋</h1>
-            <p>Selamat datang di Portal Ahli Gizi Jimamet.</p>
+            <h1>Halo, {firstName}!</h1>
+            <p>Ringkasan antrean konsultasi pasien Jimamet hari ini.</p>
           </div>
-          <span style={{
-            fontSize: 13, color: "var(--ag-outline)", background: "var(--ag-surface-low)",
-            padding: "6px 14px", borderRadius: "var(--ag-radius)", border: "1px solid var(--ag-border)"
-          }}>
-            📅 {today}
-          </span>
+          {today && <span className={styles.datePill}>{today}</span>}
         </div>
       </div>
 
-      {/* ── Quick Actions ── */}
-      <div style={{ marginBottom: 24 }}>
-        <div className={styles.sectionHeader}>
-          <h2>Aksi Cepat</h2>
+      {error && (
+        <div className={styles.errorBanner} role="alert">
+          <span>{error}</span>
+          <button type="button" className={styles.retryBtn} onClick={loadOverview}>
+            Coba Lagi
+          </button>
         </div>
-        <div className={styles.actionGrid}>
-          <Link href="/ahli-gizi/pasien" className={styles.actionCard}>
-            <div className={styles.actionIcon}>
-              <span className="material-symbols-outlined">medical_services</span>
-            </div>
-            <div>
-              <div className={styles.actionTitle}>Konsultasi Pasien</div>
-              <div className={styles.actionDesc}>Tinjau permintaan konsultasi dan balas pesan pasien.</div>
-            </div>
-          </Link>
-          <div className={styles.actionCard} style={{ cursor: "default", opacity: 0.7 }}>
-            <div className={styles.actionIcon}>
-              <span className="material-symbols-outlined">analytics</span>
-            </div>
-            <div>
-              <div className={styles.actionTitle}>Laporan Klinikal (Segera)</div>
-              <div className={styles.actionDesc}>Lihat statistik dan tren konsumsi pasien.</div>
+      )}
+
+      <div className={styles.statGrid}>
+        {[
+          { label: "Total Masuk", count: items.length, color: "#0d631b" },
+          { label: "Menunggu", count: waitingItems.length, color: "#b45309" },
+          { label: "Ditangani", count: countActive, color: "#1565c0" },
+          { label: "Selesai", count: countCompleted, color: "#1b6d24" },
+        ].map(({ label, count, color }) => (
+          <div key={label} className={styles.statCard}>
+            <div className={styles.statLabel}>{label}</div>
+            <div className={styles.statValue} style={{ color }}>
+              {loading ? "-" : count}
             </div>
           </div>
+        ))}
+      </div>
+
+      <div className={styles.card}>
+        <div className={styles.sectionHeader}>
+          <h2>Antrean Menunggu Penanganan ({waitingItems.length})</h2>
+          <Link href="/ahli-gizi/pasien" className={styles.btnSecondary}>
+            Lihat Semua Konsultasi
+          </Link>
         </div>
+
+        {loading ? (
+          <div className={styles.emptyBox}>Memuat antrean konsultasi...</div>
+        ) : waitingItems.length === 0 ? (
+          <div className={styles.emptyBox}>
+            <p>Tidak ada pasien yang sedang menunggu penanganan saat ini.</p>
+          </div>
+        ) : (
+          <div className={styles.listWrap}>
+            {waitingItems.slice(0, 5).map((item) => (
+              <div key={item.id} className={styles.listRow}>
+                <button
+                  type="button"
+                  className={styles.listRowMain}
+                  onClick={() => router.push(`/ahli-gizi/pasien/${item.id}`)}
+                >
+                  <div className={styles.rowAvatar}>
+                    {item.full_name?.[0]?.toUpperCase() ?? "?"}
+                  </div>
+                  <div className={styles.rowBody}>
+                    <div className={styles.rowHeader}>
+                      <span className={styles.rowName}>{item.full_name || "Pasien"}</span>
+                      <span className={styles.rowDate}>{formatDateTimeWib(item.created_at)}</span>
+                    </div>
+                    <div className={styles.rowPreview}>
+                      {formatConsultationPreview(item.coach_message)}
+                    </div>
+                    <span
+                      className={styles.statusPill}
+                      style={{ background: "#fffbeb", color: "#b45309" }}
+                    >
+                      Menunggu
+                    </span>
+                  </div>
+                </button>
+                <span className={`material-symbols-outlined ${styles.chevronIcon}`} aria-hidden="true">
+                  chevron_right
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

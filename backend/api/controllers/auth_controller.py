@@ -1,12 +1,11 @@
 """
-Auth controller: health, readiness, register, login, logout, me, ws-token, webhook.
-Thin HTTP layer — delegates to AuthService.
+Auth controller: health, readiness, register, login, logout, me, ws-token.
+Thin HTTP layer - delegates to AuthService.
 """
 
 import logging
 import os
 
-from django.conf import settings
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -137,23 +136,3 @@ def get_current_user(request):
 def get_ws_token(request):
     """Issue a short-lived single-use signed WebSocket ticket."""
     return Response({"ws_token": sign_ws_token(request.user)})
-
-
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def supabase_webhook(request):
-    """Webhook dari Supabase — dipanggil otomatis saat user dihapus."""
-    try:
-        webhook_secret = getattr(settings, "SUPABASE_WEBHOOK_SECRET", "")
-        incoming_secret = request.headers.get("x-webhook-secret", "")
-        result = AuthService.handle_webhook(
-            request.data,
-            webhook_secret,
-            incoming_secret,
-        )
-        return Response(result)
-    except PermissionError:
-        return Response({"error": "Unauthorized."}, status=status.HTTP_401_UNAUTHORIZED)
-    except Exception:
-        logger.exception("supabase_webhook failed")
-        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

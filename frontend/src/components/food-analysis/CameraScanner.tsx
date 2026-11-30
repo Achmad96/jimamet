@@ -97,7 +97,7 @@ export function CameraScanner({
             ? "Kamera Real-Time Membutuhkan Koneksi Aman (HTTPS)"
             : "Kamera Real-Time Tidak Tersedia di Browser Ini",
           message: isInsecure
-            ? `Browser memblokir streaming kamera pada alamat HTTP jaringan lokal (${window.location.origin}). Jalankan mode HTTPS (run-https.bat) lalu buka ${httpsUrl}, atau ambil foto langsung di bawah.`
+            ? `Browser memblokir streaming kamera pada alamat HTTP jaringan lokal (${window.location.origin}). Jalankan mode HTTPS (start-all.bat https) lalu buka ${httpsUrl}, atau ambil foto langsung di bawah.`
             : "Browser pada perangkat ini tidak menyediakan akses streaming kamera. Anda tetap dapat memotret makanan secara langsung menggunakan tombol di bawah.",
           showNativeCapture: true,
         });

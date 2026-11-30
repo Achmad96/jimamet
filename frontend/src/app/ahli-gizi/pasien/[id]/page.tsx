@@ -10,11 +10,20 @@ import {
   apiSendChat,
   apiDeleteChat,
   apiUpdateConsultation,
-  apiGetMe,
   apiGetWsToken,
   getWsConsultationUrl,
 } from "@/lib/api";
 import { formatFoodLabel } from "@/lib/food-labels";
+import {
+  ConsultationBucket,
+  MAX_CONSULTATION_CHAT_LENGTH,
+  MAX_NUTRITIONIST_NOTES_LENGTH,
+  POLLING_FALLBACK_INTERVAL_MS,
+  WS_HEARTBEAT_INTERVAL_MS,
+  classifyConsultation,
+  formatConsultationPreview,
+  formatDateTimeWib,
+} from "@/components/coach/types";
 
 interface ChatMsg {
   id: string;
@@ -42,18 +51,10 @@ interface FoodRecord {
   protein?: number;
   carbs?: number;
   fat?: number;
+  fiber?: number;
+  sugar?: number;
   recorded_at: string;
   emoji?: string;
-}
-
-function formatDateShort(iso: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("id-ID", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 const activityLabels: Record<string, string> = {
@@ -77,68 +78,129 @@ export default function ConsultationChatPage() {
 
   const [profile, setProfile] = useState<PatientProfile | null>(null);
   const [foodHistory, setFoodHistory] = useState<FoodRecord[]>([]);
+  const [foodHistoryError, setFoodHistoryError] = useState(false);
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatSending, setChatSending] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<"profile" | "food">("profile");
-  const [consultationStatus, setConsultationStatus] = useState<string>("pending");
+  const [consultationStatus, setConsultationStatus] =
+    useState<ConsultationBucket>("waiting");
+  const [coachMessage, setCoachMessage] = useState("");
   const [catatan, setCatatan] = useState("");
+  const [savedCatatan, setSavedCatatan] = useState("");
+  const [notesFeedback, setNotesFeedback] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [savingCatatan, setSavingCatatan] = useState(false);
+  const [claiming, setClaiming] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const reqIdRef = useRef(0);
+  const prevLastMsgIdRef = useRef<string | null>(null);
+  const catatanDirtyRef = useRef(false);
 
-  // Load patient details
+  const isClosed =
+    consultationStatus === "completed" || consultationStatus === "cancelled";
+  const hasUnsavedNotes = catatan !== savedCatatan;
+
   useEffect(() => {
-    async function load() {
-      setLoading(true);
-      try {
-        const { ok, data } = await apiGetPatientDetails(consultationId);
-        if (ok) {
-          setProfile(data.profile || null);
-          setFoodHistory(data.food_history || []);
-          if (data.consultation) {
-            let st = data.consultation.status || "pending";
-            if (data.consultation.handled_by && st === "pending") {
-              st = "active";
-            }
-            setConsultationStatus(st);
-            setCatatan(data.consultation.nutritionist_notes || "");
-          }
-        }
-      } catch (e) {
-        console.error("Failed to load patient details", e);
+    catatanDirtyRef.current = hasUnsavedNotes;
+  }, [hasUnsavedNotes]);
+
+  // Warn before closing tab if clinical notes have unsaved edits
+  useEffect(() => {
+    if (!hasUnsavedNotes) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasUnsavedNotes]);
+
+  // Load patient & consultation details
+  const loadDetails = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const { ok, data } = await apiGetPatientDetails(consultationId);
+      if (reqId !== reqIdRef.current) return;
+      if (!ok) {
+        setLoadError(data?.error || "Gagal memuat data konsultasi pasien.");
+        return;
       }
-      setLoading(false);
+      setProfile(data.profile || null);
+      setFoodHistory(Array.isArray(data.food_history) ? data.food_history : []);
+      setFoodHistoryError(Boolean(data.food_history_error));
+      if (data.consultation) {
+        setConsultationStatus(classifyConsultation(data.consultation));
+        const initialNotes = data.consultation.nutritionist_notes || "";
+        setCatatan(initialNotes);
+        setSavedCatatan(initialNotes);
+        setNotesFeedback(null);
+        setCoachMessage(data.consultation.coach_message || "");
+      }
+    } catch {
+      if (reqId !== reqIdRef.current) return;
+      setLoadError("Tidak dapat terhubung ke server.");
+    } finally {
+      if (reqId === reqIdRef.current) setLoading(false);
     }
-    load();
   }, [consultationId]);
 
-  // Load chat history
+  useEffect(() => {
+    loadDetails();
+  }, [loadDetails]);
+
+  // Load chat history without replacing state reference if unchanged (prevents scroll yank)
   const loadChat = useCallback(async () => {
-    const { ok, data } = await apiListChat(consultationId);
-    if (ok && Array.isArray(data)) {
-      setChatMsgs(data);
+    try {
+      const { ok, data } = await apiListChat(consultationId);
+      if (ok && Array.isArray(data)) {
+        setChatMsgs((prev) => {
+          const sameLength = prev.length === data.length;
+          const sameEnds =
+            prev[0]?.id === data[0]?.id &&
+            prev[prev.length - 1]?.id === data[data.length - 1]?.id;
+          return sameLength && sameEnds ? prev : data;
+        });
+      }
+    } catch {
+      // Polling/initial chat load retries automatically on next cycle
     }
   }, [consultationId]);
 
   useEffect(() => {
-    let active = true;
-    apiListChat(consultationId).then(({ ok, data }) => {
-      if (active && ok && Array.isArray(data)) {
-        setChatMsgs(data);
-      }
-    });
-    return () => { active = false; };
-  }, [consultationId]);
+    if (loading || loadError) return;
+    loadChat();
+  }, [loading, loadError, loadChat]);
 
-  // WebSocket with exponential-backoff auto-reconnect
+  // WebSocket with heartbeat ping and exponential-backoff auto-reconnect (open consultations only)
   useEffect(() => {
+    if (loading || loadError || isClosed) {
+      setWsConnected(false);
+      return;
+    }
+
     let active = true;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let attempt = 0;
+
+    const clearHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+    };
 
     const connect = async () => {
       if (wsRef.current) {
@@ -151,7 +213,16 @@ export default function ConsultationChatPage() {
 
       ws.onopen = () => {
         attempt = 0;
-        if (active) setWsConnected(true);
+        if (!active) return;
+        setWsConnected(true);
+        clearHeartbeat();
+        heartbeatTimer = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+            } catch {}
+          }
+        }, WS_HEARTBEAT_INTERVAL_MS);
       };
 
       ws.onmessage = (event) => {
@@ -170,11 +241,27 @@ export default function ConsultationChatPage() {
                 },
               ];
             });
+          } else if (data.type === "chat_deleted" && data.id) {
+            setChatMsgs((prev) => prev.filter((m) => m.id !== data.id));
+          } else if (data.type === "consultation_updated") {
+            setConsultationStatus(
+              classifyConsultation({
+                status: data.status || "pending",
+                handled_by: data.handled_by || "",
+              })
+            );
+            if (typeof data.nutritionist_notes === "string") {
+              setSavedCatatan(data.nutritionist_notes);
+              if (!catatanDirtyRef.current) {
+                setCatatan(data.nutritionist_notes);
+              }
+            }
           }
         } catch {}
       };
 
       ws.onclose = () => {
+        clearHeartbeat();
         if (!active) return;
         setWsConnected(false);
         const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
@@ -193,6 +280,7 @@ export default function ConsultationChatPage() {
 
     return () => {
       active = false;
+      clearHeartbeat();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (wsRef.current) {
         wsRef.current.onclose = null;
@@ -200,26 +288,41 @@ export default function ConsultationChatPage() {
         wsRef.current = null;
       }
     };
-  }, [consultationId]);
+  }, [consultationId, loading, loadError, isClosed]);
 
-  // Fallback polling 4 detik HANYA saat WebSocket terputus
+  // Fallback polling only when WebSocket is disconnected on open sessions
   useEffect(() => {
-    if (wsConnected) return;
+    if (wsConnected || loading || loadError || isClosed) return;
     const timer = setInterval(() => {
       loadChat();
-    }, 4000);
+    }, POLLING_FALLBACK_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [wsConnected, loadChat]);
+  }, [wsConnected, loading, loadError, isClosed, loadChat]);
 
-  // Scroll to bottom
+  // Scroll to bottom only when a new message is appended (not on delete or identical polls)
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const lastId = chatMsgs[chatMsgs.length - 1]?.id ?? null;
+    if (lastId && lastId !== prevLastMsgIdRef.current) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    prevLastMsgIdRef.current = lastId;
   }, [chatMsgs]);
+
+  // Navigate back with unsaved clinical notes guard
+  const handleBack = () => {
+    if (
+      hasUnsavedNotes &&
+      !confirm("Catatan ahli gizi belum disimpan. Tetap keluar dari halaman ini?")
+    ) {
+      return;
+    }
+    router.push("/ahli-gizi/pasien");
+  };
 
   // Send message
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim() || chatSending) return;
+    if (!chatInput.trim() || chatSending || isClosed) return;
 
     setChatSending(true);
     const text = chatInput.trim();
@@ -235,7 +338,7 @@ export default function ConsultationChatPage() {
             ...prev,
             {
               id,
-              sender: "nutritionist",
+              sender: data?.sender === "user" ? "user" : "nutritionist",
               message: data?.message || text,
               sent_at: data?.sent_at || new Date().toISOString(),
             },
@@ -254,78 +357,126 @@ export default function ConsultationChatPage() {
   };
 
   const handleDeleteMsg = async (chatId: string) => {
+    if (deletingMsgId || isClosed) return;
     if (!confirm("Hapus pesan ini?")) return;
-    const { ok } = await apiDeleteChat(chatId);
-    if (ok) await loadChat();
-    else alert("Gagal menghapus pesan.");
-  };
-
-
-  const handleSelesai = async () => {
-    if (!confirm("Tandai konsultasi ini sebagai selesai?")) return;
-    
-    // Kirim pesan penutup ke user (server otomatis broadcast ke WebSocket)
-    const closingText = "✅ Konsultasi ini telah diselesaikan oleh Ahli Gizi. Terima kasih telah menggunakan layanan NutriCoach! Jaga kesehatan selalu ya. 😊";
-    await apiSendChat(consultationId, closingText);
-    
-    // Update status menjadi completed
-    await apiUpdateConsultation(consultationId, { status: "completed" });
-    setConsultationStatus("completed");
-    
-    router.push("/ahli-gizi/pasien");
+    setDeletingMsgId(chatId);
+    try {
+      const { ok, data } = await apiDeleteChat(chatId);
+      if (ok) {
+        setChatMsgs((prev) => prev.filter((m) => m.id !== chatId));
+      } else {
+        alert(data?.error || "Gagal menghapus pesan.");
+      }
+    } catch {
+      alert("Gagal terhubung ke server.");
+    } finally {
+      setDeletingMsgId(null);
+    }
   };
 
   const handleSaveNotes = async () => {
+    if (savingCatatan || completing) return;
     setSavingCatatan(true);
-    const { ok } = await apiUpdateConsultation(consultationId, { nutritionist_notes: catatan });
-    setSavingCatatan(false);
-    if (ok) {
-      alert("Catatan berhasil disimpan!");
-    } else {
-      alert("Gagal menyimpan catatan.");
+    setNotesFeedback(null);
+    try {
+      const { ok, data } = await apiUpdateConsultation(consultationId, {
+        nutritionist_notes: catatan,
+      });
+      if (ok) {
+        setSavedCatatan(catatan);
+        setNotesFeedback({ type: "ok", text: "Catatan tersimpan." });
+      } else {
+        setNotesFeedback({
+          type: "err",
+          text: data?.error || "Gagal menyimpan catatan.",
+        });
+      }
+    } catch {
+      setNotesFeedback({ type: "err", text: "Gagal terhubung ke server." });
+    } finally {
+      setSavingCatatan(false);
+    }
+  };
+
+  // Single atomic PATCH: persists notes + status + handler and emits closing chat once server-side
+  const handleSelesai = async () => {
+    if (completing || isClosed) return;
+    if (!confirm("Tandai konsultasi ini sebagai selesai?")) return;
+
+    setCompleting(true);
+    setNotesFeedback(null);
+    try {
+      const closeRes = await apiUpdateConsultation(consultationId, {
+        status: "completed",
+        nutritionist_notes: catatan,
+      });
+      if (!closeRes.ok) {
+        alert(closeRes.data?.error || "Gagal menandai konsultasi selesai.");
+        return;
+      }
+
+      setSavedCatatan(catatan);
+      setConsultationStatus("completed");
+      router.push("/ahli-gizi/pasien");
+    } catch {
+      alert("Gagal terhubung ke server.");
+    } finally {
+      setCompleting(false);
     }
   };
 
   const handleTangani = async () => {
-    let nama = "Ahli Gizi";
+    if (claiming || completing) return;
+    setClaiming(true);
     try {
-      const { ok, data } = await apiGetMe();
-      if (ok) {
-        nama = data.full_name || data.username || "Ahli Gizi";
-      }
-    } catch {}
-    const updateRes = await apiUpdateConsultation(consultationId, { handled_by: nama.trim() });
-    if (!updateRes.ok) {
-      alert(updateRes.data?.error || "Gagal mengambil alih konsultasi.");
-      return;
-    }
-
-    setConsultationStatus("active");
-
-    // Kirim pesan pembuka ke user (server otomatis broadcast ke WebSocket)
-    const welcomeText = `Halo! Saya Ahli Gizi ${nama.trim()} yang akan membantu Anda hari ini. Ada keluhan atau pertanyaan apa yang bisa saya bantu?`;
-    const { ok, data } = await apiSendChat(consultationId, welcomeText);
-
-    if (ok) {
-      setChatMsgs((prev) => {
-        const id = data?.id || `local-${Date.now()}`;
-        if (prev.some((m) => m.id === id)) return prev;
-        return [
-          ...prev,
-          {
-            id,
-            sender: "nutritionist",
-            message: data?.message || welcomeText,
-            sent_at: data?.sent_at || new Date().toISOString(),
-          },
-        ];
+      // Backend derives handled_by from the authenticated nutritionist account
+      const updateRes = await apiUpdateConsultation(consultationId, {
+        handled_by: "",
       });
+      if (!updateRes.ok) {
+        alert(updateRes.data?.error || "Gagal mengambil alih konsultasi.");
+        return;
+      }
+
+      const doctorName = (updateRes.data?.handled_by || "Ahli Gizi").trim();
+      setConsultationStatus("active");
+
+      const welcomeText = `Halo! Saya ${doctorName} yang akan membantu Anda hari ini. Ada keluhan atau pertanyaan apa yang bisa saya bantu?`;
+      const { ok, data } = await apiSendChat(consultationId, welcomeText);
+
+      if (ok) {
+        setChatMsgs((prev) => {
+          const id = data?.id || `local-${Date.now()}`;
+          if (prev.some((m) => m.id === id)) return prev;
+          return [
+            ...prev,
+            {
+              id,
+              sender: data?.sender === "user" ? "user" : "nutritionist",
+              message: data?.message || welcomeText,
+              sent_at: data?.sent_at || new Date().toISOString(),
+            },
+          ];
+        });
+      } else {
+        alert(
+          data?.error ||
+            "Konsultasi berhasil diambil alih, tetapi pesan sapaan pembuka gagal terkirim."
+        );
+      }
+    } catch {
+      alert("Gagal terhubung ke server.");
+    } finally {
+      setClaiming(false);
     }
   };
 
-  // Calculate BMI
+  // Calculate BMI safely
   const bmi =
-    profile?.weight && profile?.height
+    profile?.weight &&
+    profile?.height &&
+    profile.weight > 0 &&
+    profile.height > 0
       ? (
           profile.weight /
           ((profile.height / 100) * (profile.height / 100))
@@ -342,12 +493,11 @@ export default function ConsultationChatPage() {
     return !Number.isNaN(parsed.getTime()) && toWibDate(parsed) === todayWib;
   });
   const todayCal = todayFoods.reduce((sum, f) => sum + (f.calories || 0), 0);
-  const todayProtein = todayFoods.reduce(
-    (sum, f) => sum + (f.protein || 0),
-    0
-  );
+  const todayProtein = todayFoods.reduce((sum, f) => sum + (f.protein || 0), 0);
   const todayCarbs = todayFoods.reduce((sum, f) => sum + (f.carbs || 0), 0);
   const todayFat = todayFoods.reduce((sum, f) => sum + (f.fat || 0), 0);
+  const todayFiber = todayFoods.reduce((sum, f) => sum + (f.fiber || 0), 0);
+  const todaySugar = todayFoods.reduce((sum, f) => sum + (f.sugar || 0), 0);
 
   if (loading) {
     return (
@@ -358,26 +508,80 @@ export default function ConsultationChatPage() {
     );
   }
 
+  if (loadError) {
+    return (
+      <div className={styles.errorPage}>
+        <p>{loadError}</p>
+        <div className={styles.errorActions}>
+          <button
+            type="button"
+            className={styles.retryBtn}
+            onClick={loadDetails}
+          >
+            Coba Lagi
+          </button>
+          <Link href="/ahli-gizi/pasien" className={styles.backLinkBtn}>
+            Kembali ke Daftar Pasien
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const chatPlaceholder =
+    consultationStatus === "completed"
+      ? "Sesi konsultasi telah selesai"
+      : consultationStatus === "cancelled"
+        ? "Sesi konsultasi telah dibatalkan"
+        : "Ketik balasan untuk pasien...";
+
+  const statusText =
+    consultationStatus === "completed"
+      ? "Sesi selesai"
+      : consultationStatus === "cancelled"
+        ? "Sesi dibatalkan"
+        : wsConnected
+          ? "Real-time"
+          : "Terhubung (sinkronisasi berkala)";
+
   return (
     <div className={styles.chatPage}>
-      {/* ── Left: Patient Info Panel ── */}
+      {/* Left: Patient Info Panel */}
       <aside className={styles.infoPanel}>
         <div className={styles.infoPanelHeader}>
-          <Link href="/ahli-gizi/pasien" className={styles.backBtn}>
-            ← Kembali
-          </Link>
+          <button
+            type="button"
+            onClick={handleBack}
+            className={styles.backBtn}
+          >
+            <span
+              className={`material-symbols-outlined ${styles.inlineIcon}`}
+              aria-hidden="true"
+            >
+              arrow_back
+            </span>
+            Kembali
+          </button>
           <h2>{profile?.full_name || "Pasien"}</h2>
-          <p className={styles.infoEmail}>{profile?.email}</p>
+          {profile?.email && (
+            <p className={styles.infoEmail}>{profile.email}</p>
+          )}
         </div>
 
-        <div className={styles.tabBar}>
+        <div className={styles.tabBar} role="tablist" aria-label="Detail pasien">
           <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === "profile"}
             className={`${styles.tab} ${sidebarTab === "profile" ? styles.tabActive : ""}`}
             onClick={() => setSidebarTab("profile")}
           >
             Profil
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === "food"}
             className={`${styles.tab} ${sidebarTab === "food" ? styles.tabActive : ""}`}
             onClick={() => setSidebarTab("food")}
           >
@@ -391,91 +595,165 @@ export default function ConsultationChatPage() {
               <div className={styles.profileGrid}>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>Usia</span>
-                  <span className={styles.profileValue}>{profile?.age ?? "—"} tahun</span>
+                  <span className={styles.profileValue}>
+                    {profile?.age ? `${profile.age} tahun` : "-"}
+                  </span>
                 </div>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>Berat</span>
-                  <span className={styles.profileValue}>{profile?.weight ?? "—"} kg</span>
+                  <span className={styles.profileValue}>
+                    {profile?.weight ? `${profile.weight} kg` : "-"}
+                  </span>
                 </div>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>Tinggi</span>
-                  <span className={styles.profileValue}>{profile?.height ?? "—"} cm</span>
+                  <span className={styles.profileValue}>
+                    {profile?.height ? `${profile.height} cm` : "-"}
+                  </span>
                 </div>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>BMI</span>
-                  <span className={styles.profileValue}>{bmi ?? "—"}</span>
+                  <span className={styles.profileValue}>{bmi ?? "-"}</span>
                 </div>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>Gender</span>
                   <span className={styles.profileValue}>
-                    {profile?.gender === "male" ? "Laki-laki" : profile?.gender === "female" ? "Perempuan" : "—"}
+                    {profile?.gender === "male"
+                      ? "Laki-laki"
+                      : profile?.gender === "female"
+                        ? "Perempuan"
+                        : "-"}
                   </span>
                 </div>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>Aktivitas</span>
                   <span className={styles.profileValue}>
-                    {activityLabels[profile?.activity_level || ""] || "—"}
+                    {activityLabels[profile?.activity_level || ""] || "-"}
                   </span>
                 </div>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>Goal</span>
                   <span className={styles.profileValue}>
-                    {goalLabels[profile?.goal || ""] || "—"}
+                    {goalLabels[profile?.goal || ""] || "-"}
                   </span>
                 </div>
                 <div className={styles.profileItem}>
                   <span className={styles.profileLabel}>Target Kalori</span>
                   <span className={styles.profileValue}>
-                    {profile?.daily_calorie_target ?? "—"} kkal
+                    {profile?.daily_calorie_target
+                      ? `${Math.round(profile.daily_calorie_target).toLocaleString("id-ID")} kkal`
+                      : "-"}
                   </span>
                 </div>
               </div>
 
-              {/* Today's Summary */}
+              {/* Today's Clinical Nutrition Summary */}
               <div className={styles.todaySummary}>
-                <h4>📊 Konsumsi Hari Ini</h4>
-                <div className={styles.nutriGrid}>
-                  <div className={styles.nutriItem}>
-                    <span className={styles.nutriVal}>{Math.round(todayCal)}</span>
-                    <span className={styles.nutriLabel}>kkal</span>
+                <h4>Konsumsi Hari Ini</h4>
+                {foodHistoryError ? (
+                  <div className={styles.foodErrorBox} role="alert">
+                    <span>Data konsumsi gagal dimuat.</span>
+                    <button
+                      type="button"
+                      className={styles.foodRetryBtn}
+                      onClick={loadDetails}
+                    >
+                      Muat Ulang
+                    </button>
                   </div>
-                  <div className={styles.nutriItem}>
-                    <span className={styles.nutriVal}>{Math.round(todayProtein)}g</span>
-                    <span className={styles.nutriLabel}>Protein</span>
+                ) : (
+                  <div className={styles.nutriGrid}>
+                    <div className={styles.nutriItem}>
+                      <span className={styles.nutriVal}>
+                        {Math.round(todayCal)}
+                      </span>
+                      <span className={styles.nutriLabel}>kkal</span>
+                    </div>
+                    <div className={styles.nutriItem}>
+                      <span className={styles.nutriVal}>
+                        {Math.round(todayProtein)}g
+                      </span>
+                      <span className={styles.nutriLabel}>Protein</span>
+                    </div>
+                    <div className={styles.nutriItem}>
+                      <span className={styles.nutriVal}>
+                        {Math.round(todayCarbs)}g
+                      </span>
+                      <span className={styles.nutriLabel}>Karbo</span>
+                    </div>
+                    <div className={styles.nutriItem}>
+                      <span className={styles.nutriVal}>
+                        {Math.round(todayFat)}g
+                      </span>
+                      <span className={styles.nutriLabel}>Lemak</span>
+                    </div>
+                    <div className={styles.nutriItem}>
+                      <span className={styles.nutriVal}>
+                        {Math.round(todayFiber)}g
+                      </span>
+                      <span className={styles.nutriLabel}>Serat</span>
+                    </div>
+                    <div className={styles.nutriItem}>
+                      <span className={styles.nutriVal}>
+                        {Math.round(todaySugar)}g
+                      </span>
+                      <span className={styles.nutriLabel}>Gula</span>
+                    </div>
                   </div>
-                  <div className={styles.nutriItem}>
-                    <span className={styles.nutriVal}>{Math.round(todayCarbs)}g</span>
-                    <span className={styles.nutriLabel}>Karbo</span>
-                  </div>
-                  <div className={styles.nutriItem}>
-                    <span className={styles.nutriVal}>{Math.round(todayFat)}g</span>
-                    <span className={styles.nutriLabel}>Lemak</span>
-                  </div>
-                </div>
+                )}
               </div>
 
-
-              <div className={styles.notesSection} style={{ marginBottom: "20px" }}>
-                <h4>📝 Catatan Ahli Gizi</h4>
+              <div className={styles.notesSection}>
+                <div className={styles.notesHeader}>
+                  <label htmlFor="nutritionist-notes" className={styles.notesLabel}>
+                    Catatan Ahli Gizi
+                  </label>
+                  {hasUnsavedNotes && (
+                    <span className={styles.notesDirtyBadge}>Belum disimpan</span>
+                  )}
+                </div>
                 <textarea
+                  id="nutritionist-notes"
                   value={catatan}
-                  onChange={(e) => setCatatan(e.target.value)}
+                  onChange={(e) => {
+                    setCatatan(e.target.value);
+                    if (notesFeedback) setNotesFeedback(null);
+                  }}
                   placeholder="Tambahkan catatan khusus untuk pasien ini..."
                   className={styles.notesInput}
-                  rows={4}
+                  rows={3}
+                  maxLength={MAX_NUTRITIONIST_NOTES_LENGTH}
                 />
-                <button 
-                  className={styles.saveNotesBtn} 
+                {notesFeedback && (
+                  <p
+                    role="status"
+                    className={
+                      notesFeedback.type === "ok"
+                        ? styles.notesFeedbackOk
+                        : styles.notesFeedbackErr
+                    }
+                  >
+                    {notesFeedback.text}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className={styles.saveNotesBtn}
                   onClick={handleSaveNotes}
-                  disabled={savingCatatan}
+                  disabled={savingCatatan || completing || !hasUnsavedNotes}
                 >
                   {savingCatatan ? "Menyimpan..." : "Simpan Catatan"}
                 </button>
               </div>
 
-              {consultationStatus !== "completed" && (
-                <button className={styles.selesaiBtn} onClick={handleSelesai}>
-                  ✅ Tandai Selesai
+              {!isClosed && (
+                <button
+                  type="button"
+                  className={styles.selesaiBtn}
+                  onClick={handleSelesai}
+                  disabled={completing || savingCatatan || claiming}
+                >
+                  {completing ? "Menyelesaikan..." : "Tandai Selesai"}
                 </button>
               )}
             </div>
@@ -483,19 +761,41 @@ export default function ConsultationChatPage() {
 
           {sidebarTab === "food" && (
             <div className={styles.foodSection}>
-              {foodHistory.length === 0 ? (
+              {foodHistoryError ? (
+                <div className={styles.foodErrorBox} role="alert">
+                  <span>Riwayat konsumsi pasien gagal dimuat dari server.</span>
+                  <button
+                    type="button"
+                    className={styles.foodRetryBtn}
+                    onClick={loadDetails}
+                  >
+                    Muat Ulang
+                  </button>
+                </div>
+              ) : foodHistory.length === 0 ? (
                 <p className={styles.emptyFood}>Belum ada data konsumsi.</p>
               ) : (
                 <div className={styles.foodList}>
                   {foodHistory.map((f) => (
                     <div key={f.id} className={styles.foodItem}>
-                      <div className={styles.foodEmoji}>{f.emoji || "🍽️"}</div>
+                      <div className={styles.foodEmoji} aria-hidden="true">
+                        {f.emoji || (
+                          <span className="material-symbols-outlined">
+                            restaurant
+                          </span>
+                        )}
+                      </div>
                       <div className={styles.foodInfo}>
-                        <span className={styles.foodName}>{formatFoodLabel(f.food_name)}</span>
-                        <span className={styles.foodMeta}>
-                          {f.calories} kkal · P{f.protein || 0}g · K{f.carbs || 0}g · L{f.fat || 0}g
+                        <span className={styles.foodName}>
+                          {formatFoodLabel(f.food_name)}
                         </span>
-                        <span className={styles.foodDate}>{formatDateShort(f.recorded_at)}</span>
+                        <span className={styles.foodMeta}>
+                          {f.calories} kkal · P{f.protein || 0}g · K
+                          {f.carbs || 0}g · L{f.fat || 0}g · Serat {f.fiber || 0}g · Gula {f.sugar || 0}g
+                        </span>
+                        <span className={styles.foodDate}>
+                          {formatDateTimeWib(f.recorded_at)}
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -506,26 +806,41 @@ export default function ConsultationChatPage() {
         </div>
       </aside>
 
-      {/* ── Right: Chat Area ── */}
+      {/* Right: Chat Area */}
       <main className={styles.chatMain}>
         <header className={styles.chatHeader}>
           <div className={styles.chatHeaderLeft}>
-            <span className={styles.chatAvatar}>💬</span>
+            <span className={styles.chatAvatar} aria-hidden="true">
+              <span className="material-symbols-outlined">chat</span>
+            </span>
             <div>
               <h3>Chat dengan {profile?.full_name || "Pasien"}</h3>
               <span className={styles.wsStatus}>
                 <span
                   className={
-                    wsConnected ? styles.wsDotGreen : styles.wsDotRed
+                    isClosed
+                      ? styles.wsDotMuted
+                      : wsConnected
+                        ? styles.wsDotGreen
+                        : styles.wsDotRed
                   }
                 />
-                {wsConnected ? "Real-time" : "Offline"}
+                {statusText}
               </span>
             </div>
           </div>
         </header>
 
         <div className={styles.chatMessages}>
+          {coachMessage.trim() && (
+            <div className={styles.referralBox}>
+              <div className={styles.referralTitle}>Ringkasan Rujukan Awal</div>
+              <p className={styles.referralText}>
+                {formatConsultationPreview(coachMessage)}
+              </p>
+            </div>
+          )}
+
           {chatMsgs.length === 0 && (
             <div className={styles.chatEmpty}>
               <p>Belum ada pesan. Mulai percakapan dengan pasien.</p>
@@ -542,14 +857,30 @@ export default function ConsultationChatPage() {
               >
                 <p>{msg.message}</p>
                 <div className={styles.msgFooter}>
-                  <span className={styles.msgTime}>{formatDateShort(msg.sent_at)}</span>
-                  {msg.sender === "nutritionist" && (
+                  <span
+                    className={
+                      msg.sender === "nutritionist"
+                        ? styles.msgTimeRight
+                        : styles.msgTimeLeft
+                    }
+                  >
+                    {formatDateTimeWib(msg.sent_at)}
+                  </span>
+                  {msg.sender === "nutritionist" && !isClosed && (
                     <button
+                      type="button"
                       className={styles.msgDeleteBtn}
                       onClick={() => handleDeleteMsg(msg.id)}
+                      disabled={deletingMsgId === msg.id}
+                      aria-label="Hapus pesan"
                       title="Hapus pesan"
                     >
-                      🗑️
+                      <span
+                        className={`material-symbols-outlined ${styles.inlineIcon}`}
+                        aria-hidden="true"
+                      >
+                        delete
+                      </span>
                     </button>
                   )}
                 </div>
@@ -559,22 +890,15 @@ export default function ConsultationChatPage() {
           <div ref={chatEndRef} />
         </div>
 
-        {consultationStatus === "pending" ? (
-          <div className={styles.chatInputBar} style={{ justifyContent: "center", padding: "20px" }}>
+        {consultationStatus === "waiting" ? (
+          <div className={styles.tanganiBar}>
             <button
+              type="button"
               onClick={handleTangani}
-              style={{
-                background: "var(--ag-primary)",
-                color: "#fff",
-                border: "none",
-                padding: "12px 24px",
-                borderRadius: "8px",
-                fontSize: "15px",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
+              className={styles.tanganiBtn}
+              disabled={claiming || completing}
             >
-              Mulai Tangani Pasien
+              {claiming ? "Mengambil alih..." : "Mulai Tangani Pasien"}
             </button>
           </div>
         ) : (
@@ -583,14 +907,16 @@ export default function ConsultationChatPage() {
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
-              placeholder={consultationStatus === "completed" ? "Sesi konsultasi telah selesai" : "Ketik balasan untuk pasien..."}
+              placeholder={chatPlaceholder}
+              aria-label="Ketik balasan untuk pasien"
               className={styles.chatInput}
-              disabled={chatSending || consultationStatus === "completed"}
+              maxLength={MAX_CONSULTATION_CHAT_LENGTH}
+              disabled={chatSending || isClosed}
             />
             <button
               type="submit"
               className={styles.chatSendBtn}
-              disabled={chatSending || !chatInput.trim() || consultationStatus === "completed"}
+              disabled={chatSending || !chatInput.trim() || isClosed}
             >
               {chatSending ? "..." : "Kirim"}
             </button>

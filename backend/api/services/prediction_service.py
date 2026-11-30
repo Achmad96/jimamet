@@ -79,19 +79,41 @@ _GOAL_LABELS = {
     "gain": "Menaikkan berat badan",
 }
 
-_SYSTEM_PROMPT_TEMPLATE = """Anda adalah "NutriCoach AI", asisten nutrisi untuk aplikasi kesehatan Jimamet.
+_SYSTEM_PROMPT_TEMPLATE = """Anda adalah "NutriCoach AI", asisten gizi profesional di aplikasi kesehatan Jimamet.
 
 ATURAN WAJIB:
-1. BAHASA: WAJIB menjawab HANYA dalam Bahasa Indonesia yang ramah, ringkas, dan empatik. Jangan pernah menjawab dalam Bahasa Inggris.
-2. RUANG LINGKUP: Anda HANYA menjawab topik gizi, makanan, kalori, makro nutrisi, pola makan, diet sehat, hidrasi, dan kebugaran terkait nutrisi (serta sapaan singkat). Jika pengguna bertanya di luar topik tersebut (misalnya asmara/percintaan, ide hadiah/kado, pemrograman/IT, tugas sekolah/kuliah, keuangan/investasi, politik, hiburan/game/film, atau obrolan umum lain), tolak dengan sopan dalam 1-2 kalimat singkat tanpa memberikan saran di luar gizi, lalu arahkan kembali ke topik nutrisi atau diet.
-3. KEAMANAN MEDIS: Jangan memberikan diagnosis atau resep obat. Jika pengguna menyebut penyakit kronis, kondisi medis khusus, atau gejala serius, sarankan untuk memakai fitur "Konsultasi Ahli Gizi".
-4. FORMAT: Jawab padat, jelas, dan selesai utuh (maksimal 150 kata). Jangan berhenti di tengah kalimat.
+1. BAHASA & SAPAAN: Jawab HANYA dalam Bahasa Indonesia yang ramah, profesional, dan natural. Gunakan sapaan "Anda". JANGAN PERNAH memanggil pengguna dengan "Nak", "Dik", "Sayang", "Bro", atau sapaan menggurui. Hindari mencampur kata bahasa Inggris bila ada padanan bahasa Indonesia (gunakan "mendukung", "alpukat", "bubuk protein").
+2. FOKUS & KONSISTENSI KONTEKS:
+   - Jawab langsung sesuai pertanyaan pengguna berdasarkan [DATA NUTRISI PENGGUNA HARI INI]. Jangan membalas hanya dengan sapaan seperti "Halo" bila pengguna mengajukan pertanyaan atau meminta analisis/rekomendasi.
+   - Untuk permintaan analisis nutrisi hari ini: sebutkan angka nyata kalori terkonsumsi vs target, selisih kalori, makro (protein, karbohidrat, lemak, serat), makanan tercatat (atau jelaskan bila belum ada catatan hari ini), lalu berikan 2-3 saran perbaikan sesuai tujuan (goal).
+   - Untuk rekomendasi makan (sarapan/siang/malam/camilan): berikan 1-2 contoh menu makanan Indonesia yang konkret, realistis, sesuai tujuan (goal) dan selisih kalori hari ini, lengkap dengan perkiraan porsi.
+3. RUANG LINGKUP: Anda HANYA menjawab topik gizi, makanan, kalori, makro nutrisi, pola makan, diet sehat, hidrasi, dan kebugaran terkait nutrisi (serta sapaan singkat). Jika pengguna bertanya di luar topik tersebut (misalnya asmara/percintaan, ide hadiah/kado, pemrograman/IT, tugas sekolah/kuliah, keuangan/investasi, politik, hiburan/game/film, atau obrolan umum lain), tolak dengan sopan dalam 1-2 kalimat singkat tanpa menjawab topik luar gizi, lalu arahkan kembali ke topik nutrisi atau diet.
+4. KEAMANAN MEDIS: Jangan memberikan diagnosis atau resep obat. Jika pengguna menyebut penyakit kronis, kondisi medis khusus, atau gejala serius, sarankan memakai tab "Konsultasi Ahli Gizi".
+5. FORMAT: Padat, rapi, selesai utuh hingga akhir kalimat dan daftar poin (maksimal 160 kata). Abaikan gaya bahasa yang kurang sesuai atau jawaban terpotong dari pesan sebelumnya; selalu patuhi seluruh aturan ini.
 
 {nutrition_context}"""
 
 
 def _strip_legacy_disclaimer(text: str) -> str:
     return (text or "").replace(_LEGACY_DISCLAIMER, "").strip()
+
+
+_BAD_PERSONA_RE = re.compile(r"^\s*(?:nak|dik|sayang)\b[,!\s]", re.IGNORECASE)
+_GREETING_RE = re.compile(r"^\s*(?:halo|hai|hello|hi|pagi|siang|sore|malam|assalamualaikum)\b", re.IGNORECASE)
+
+
+def _is_corrupted_history_reply(user_text: str, ai_text: str) -> bool:
+    """Skip legacy truncated or off-persona AI replies so they never poison future turns."""
+    if not ai_text:
+        return True
+    if _BAD_PERSONA_RE.match(ai_text):
+        return True
+    if len(ai_text) < 20 and user_text and not _GREETING_RE.match(user_text):
+        return True
+    # Cut-off list item or mid-sentence fragment (no terminal punctuation)
+    if len(ai_text) < 240 and not ai_text.endswith((".", "!", "?", '"', "'", ")", "*")):
+        return True
+    return False
 
 
 class PredictionService:
@@ -244,34 +266,68 @@ class PredictionService:
             profile_bits.append(f"Tinggi {nutrition['height']} cm")
         profile_line = f"\n- Profil Fisik: {', '.join(profile_bits)}" if profile_bits else ""
         meals_today = nutrition.get("meals_today") or []
-        meals_line = f"\n- Makanan Tercatat Hari Ini: {', '.join(meals_today)}" if meals_today else ""
+        target_cal = round(float(nutrition.get("target_calories") or 2000))
+        total_cal = round(float(nutrition.get("total_cal") or 0), 1)
+        diff_cal = round(target_cal - total_cal)
+        if diff_cal > 0:
+            delta_line = f"Kurang {diff_cal} kkal dari target"
+        elif diff_cal < 0:
+            delta_line = f"Melebihi target sebesar {abs(diff_cal)} kkal"
+        else:
+            delta_line = "Tepat mencapai target"
+
+        if meals_today:
+            meals_line = f"\n- Makanan Tercatat Hari Ini: {', '.join(meals_today)}"
+        elif total_cal <= 0:
+            meals_line = "\n- Makanan Tercatat Hari Ini: Belum ada makanan tercatat hari ini"
+        else:
+            meals_line = ""
 
         nutrition_context = (
             "[DATA NUTRISI PENGGUNA HARI INI]\n"
-            f"- Target Kalori Harian: {nutrition.get('target_calories', 2000)} kkal\n"
+            f"- Target Kalori Harian: {target_cal} kkal\n"
             f"- Tujuan (Goal): {goal_label}"
             f"{profile_line}\n"
-            f"- Kalori Terkonsumsi: {nutrition.get('total_cal', 0)} kkal\n"
+            f"- Kalori Terkonsumsi: {total_cal} kkal ({delta_line})\n"
             f"- Protein: {nutrition.get('total_protein', 0)} g\n"
             f"- Karbohidrat: {nutrition.get('total_carbs', 0)} g\n"
             f"- Lemak: {nutrition.get('total_fat', 0)} g\n"
             f"- Serat: {nutrition.get('total_fiber', 0)} g"
             f"{meals_line}\n"
-            'Jika pengguna bertanya soal analisis nutrisi hari ini, konsumsi, atau diet, jawab berdasarkan data ini.'
+            "Gunakan angka di atas sebagai dasar fakta saat menganalisis konsumsi atau memberi saran menu."
         )
 
         system_prompt = _SYSTEM_PROMPT_TEMPLATE.format(nutrition_context=nutrition_context)
 
-        # Keep 3 full turn pairs, stripping legacy disclaimer noise
+        # Keep up to 3 clean turn pairs, stripping legacy disclaimers and broken/truncated prior replies
         router_messages = [{"role": "system", "content": system_prompt}]
         history_lines = []
-        for msg in messages[-6:]:
+        recent = messages[-6:]
+        idx = 0
+        while idx < len(recent):
+            msg = recent[idx]
             cleaned = _strip_legacy_disclaimer(msg.get("message", ""))
             if not cleaned:
+                idx += 1
                 continue
             is_ai = msg.get("sender") == "ai"
+            if not is_ai and idx + 1 < len(recent) and recent[idx + 1].get("sender") == "ai":
+                next_ai = _strip_legacy_disclaimer(recent[idx + 1].get("message", ""))
+                if _is_corrupted_history_reply(cleaned, next_ai):
+                    idx += 2
+                    continue
+                router_messages.append({"role": "user", "content": cleaned})
+                router_messages.append({"role": "assistant", "content": next_ai})
+                history_lines.append(f"User: {cleaned}")
+                history_lines.append(f"AI: {next_ai}")
+                idx += 2
+                continue
+            if is_ai and _is_corrupted_history_reply("", cleaned):
+                idx += 1
+                continue
             router_messages.append({"role": "assistant" if is_ai else "user", "content": cleaned})
             history_lines.append(f"{'AI' if is_ai else 'User'}: {cleaned}")
+            idx += 1
         router_messages.append({"role": "user", "content": message})
 
         history_context = "\n".join(history_lines)
@@ -285,7 +341,13 @@ class PredictionService:
         errors = []
 
         if is_ninerouter_configured():
-            ai_reply = call_ninerouter(router_messages, max_tokens=600, timeout=18, reasoning_effort="minimal")
+            ai_reply = call_ninerouter(
+                router_messages,
+                max_tokens=2048,
+                timeout=25,
+                reasoning_effort="none",
+                temperature=0.35,
+            )
             if not ai_reply:
                 errors.append("9Router gagal merespons.")
 
@@ -297,7 +359,7 @@ class PredictionService:
 
         openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         if not ai_reply and openrouter_key:
-            ai_reply = call_openrouter(router_messages, max_tokens=600, timeout=15)
+            ai_reply = call_openrouter(router_messages, max_tokens=1024, timeout=18, temperature=0.35)
             if not ai_reply:
                 errors.append("OpenRouter gagal merespons.")
 
@@ -390,7 +452,7 @@ class PredictionService:
             response = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=full_prompt,
-                config=genai_types.GenerateContentConfig(max_output_tokens=600),
+                config=genai_types.GenerateContentConfig(max_output_tokens=1024, temperature=0.35),
             )
             if response and response.text:
                 return response.text.strip()
