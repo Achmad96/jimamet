@@ -58,13 +58,16 @@ export function ConsultationChatView({
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setChats([]);
-    Promise.all([fetchChats(), onRefreshConsultations()]).finally(() => {
-      if (active) setLoading(false);
+    const raf = requestAnimationFrame(() => {
+      setLoading(true);
+      setChats([]);
+      Promise.all([fetchChats(), onRefreshConsultations()]).finally(() => {
+        if (active) setLoading(false);
+      });
     });
     return () => {
       active = false;
+      cancelAnimationFrame(raf);
     };
   }, [consultation.id, fetchChats, onRefreshConsultations]);
 
@@ -75,7 +78,6 @@ export function ConsultationChatView({
   // WebSocket real-time connection with heartbeat and exponential backoff reconnect
   useEffect(() => {
     if (statusMeta.isClosed) {
-      setWsConnected(false);
       onWsStatusChange(false);
       return;
     }

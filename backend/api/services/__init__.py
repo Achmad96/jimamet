@@ -6,6 +6,7 @@ from api.services.coach_chat_service import CoachChatService
 from api.services.profile_service import ProfileService
 from api.services.nutrition_retrieval_service import NutritionRetrievalService
 from api.services.detection_service import DetectionService
+from api.services.food_catalog_service import FoodCatalogService
 
 __all__ = [
     'AuthService',
@@ -16,4 +17,5 @@ __all__ = [
     'ProfileService',
     'NutritionRetrievalService',
     'DetectionService',
+    'FoodCatalogService',
 ]

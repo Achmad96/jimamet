@@ -6,13 +6,14 @@ Thin HTTP layer — delegates to AnalysisService.
 import logging
 from datetime import datetime, timedelta, timezone
 
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
 from api.services import AnalysisService
 from api.supabase_auth import IsPatientUser
+from api.throttles import FoodCreateRateThrottle
 
 logger = logging.getLogger(__name__)
 WIB = timezone(timedelta(hours=7))
@@ -53,6 +54,7 @@ def list_food_records(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated, IsPatientUser])
+@throttle_classes([FoodCreateRateThrottle])
 def create_food_record(request):
     """Create a new food consumption record."""
     try:

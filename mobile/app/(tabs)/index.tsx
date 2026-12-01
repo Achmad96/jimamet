@@ -11,10 +11,13 @@ import {
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Colors, { Fonts } from '@/constants/Colors';
 import { apiDashboardSummary, apiGetMe, apiDeleteFoodRecord, registerCacheReset } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 import { formatTime } from '@/components/coach/types';
+import { round1 } from '@/components/profile/profileUtils';
 
 interface MealItem {
   id: string;
@@ -74,7 +77,7 @@ function formatCalendarWeekday(isoDate: string, isToday: boolean): string {
 }
 
 function formatNumber(val: number): string {
-  const rounded = Math.round(val * 10) / 10;
+  const rounded = round1(val);
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
@@ -87,6 +90,7 @@ registerCacheReset(() => {
 
 export default function DashboardScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(!cachedSummaryData);
   const [refreshing, setRefreshing] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -168,13 +172,14 @@ export default function DashboardScreen() {
   const targetFat = summary.target_fat || Math.round((target * 0.3) / 9);
   const targetFiber = summary.target_fiber || Math.max(20, Math.min(45, Math.round((target / 1000) * 14)));
 
-  const cals = Math.round((Number(summary.total_calories) || 0) * 10) / 10;
-  const prot = Math.round((Number(summary.total_protein) || 0) * 10) / 10;
-  const carbs = Math.round((Number(summary.total_carbs) || 0) * 10) / 10;
-  const fat = Math.round((Number(summary.total_fat) || 0) * 10) / 10;
-  const fiber = Math.round((Number(summary.total_fiber) || 0) * 10) / 10;
+  const cals = round1(Number(summary.total_calories) || 0);
+  const prot = round1(Number(summary.total_protein) || 0);
+  const carbs = round1(Number(summary.total_carbs) || 0);
+  const fat = round1(Number(summary.total_fat) || 0);
+  const fiber = round1(Number(summary.total_fiber) || 0);
 
   const calPct = Math.min((cals / target) * 100, 100);
+  const calRemaining = Math.round(target - cals);
   const protPct = Math.min((prot / targetProtein) * 100, 100);
   const carbsPct = Math.min((carbs / targetCarbs) * 100, 100);
   const fatPct = Math.min((fat / targetFat) * 100, 100);
@@ -185,10 +190,10 @@ export default function DashboardScreen() {
   const fatRatio = totalMacros > 0 ? Math.round((fat / totalMacros) * 100) : 0;
 
   const macroProgressData = [
-    { name: 'Protein', value: prot, target: targetProtein, color: '#2e7d32', unit: 'g' },
-    { name: 'Karbohidrat', value: carbs, target: targetCarbs, color: '#4caf50', unit: 'g' },
-    { name: 'Lemak', value: fat, target: targetFat, color: '#81c784', unit: 'g' },
-    { name: 'Serat', value: fiber, target: targetFiber, color: '#1b6d24', unit: 'g' },
+    { name: 'Protein', value: prot, target: targetProtein, color: Colors.primary, unit: 'g' },
+    { name: 'Karbohidrat', value: carbs, target: targetCarbs, color: '#D97706', unit: 'g' },
+    { name: 'Lemak', value: fat, target: targetFat, color: Colors.primaryUi, unit: 'g' },
+    { name: 'Serat', value: fiber, target: targetFiber, color: '#1D4ED8', unit: 'g' },
   ];
 
   // Render directly from backend WIB weekly_data so non-WIB devices never shift bars
@@ -219,209 +224,217 @@ export default function DashboardScreen() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={styles.scrollContent}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}
       showsVerticalScrollIndicator={false}
     >
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.greetingContainer}>
-          <Text style={styles.greetingTitle}>
-            {greeting}, {user?.username || user?.full_name?.split(' ')[0] || 'Pengguna'}
-          </Text>
-          <Text style={styles.subtitle}>Pantau asupan nutrisi harian Anda untuk mencapai target kesehatan.</Text>
-        </View>
+      {/* Crisp White Top Header Bar */}
+      <View style={[styles.topHeader, { paddingTop: Math.max(insets.top + 14, 48) }]}>
+        <Text style={styles.greetingTitle}>
+          {greeting}, {user?.username || user?.full_name?.split(' ')[0] || 'Pengguna'}
+        </Text>
+        <Text style={styles.subtitle}>Pantau asupan nutrisi harian Anda untuk mencapai target kesehatan.</Text>
         <View style={styles.dateBadge}>
-          <Feather name="calendar" size={13} color="#40493d" />
+          <Feather name="calendar" size={13} color={Colors.primary} />
           <Text style={styles.dateBadgeText}>{todayStr}</Text>
         </View>
       </View>
 
-      {/* 4 Stat Cards in 2x2 Grid */}
-      <View style={styles.statGrid}>
-        <View style={styles.statCard}>
-          <View style={styles.statCardTop}>
-            <View style={[styles.statIconBadge, { backgroundColor: 'rgba(13,99,27,0.1)' }]}>
-              <Feather name="zap" size={18} color="#0d631b" />
+      <View style={styles.body}>
+        {/* Primary Hero Card: Daily Calories */}
+        <LinearGradient
+          colors={Colors.primaryGradient}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.heroCard}
+        >
+          <View style={styles.heroTopRow}>
+            <View>
+              <Text style={styles.heroLabel}>Kalori Hari Ini</Text>
+              <View style={styles.heroValueRow}>
+                <Text style={styles.heroValue}>{Math.round(cals).toLocaleString('id-ID')}</Text>
+                <Text style={styles.heroTarget}>/ {target.toLocaleString('id-ID')} kkal</Text>
+              </View>
             </View>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Kalori Hari Ini</Text>
-              <Text style={styles.statValue}>{Math.round(cals)}</Text>
-              <Text style={styles.statMeta}>/ {target} kkal</Text>
+            <View style={styles.heroPctBadge}>
+              <Text style={styles.heroPctText}>{Math.round(calPct)}%</Text>
             </View>
           </View>
-          <View style={styles.statProgressBar}>
-            <View style={[styles.statProgressFill, { width: `${calPct}%`, backgroundColor: '#0d631b' }]} />
+
+          <View style={styles.heroProgressTrack}>
+            <View style={[styles.heroProgressFill, { width: `${calPct}%` }]} />
+          </View>
+
+          <Text style={styles.heroFootNote}>
+            {calRemaining >= 0
+              ? `Sisa ${calRemaining.toLocaleString('id-ID')} kkal menuju target harian.`
+              : `Melebihi target harian sebesar ${Math.abs(calRemaining).toLocaleString('id-ID')} kkal.`}
+          </Text>
+        </LinearGradient>
+
+        {/* 3 Pastel-Circle Macro Cards (Figma Categories visual cue) */}
+        <View style={styles.macroRow}>
+          <View style={styles.macroCard}>
+            <View style={[styles.macroCircle, { backgroundColor: Colors.primaryLight }]}>
+              <Feather name="activity" size={18} color={Colors.primary} />
+            </View>
+            <Text style={styles.macroCardLabel}>Protein</Text>
+            <Text style={styles.macroCardVal}>{formatNumber(prot)}g</Text>
+            <Text style={styles.macroCardMeta}>/ {targetProtein}g</Text>
+            <View style={styles.miniTrack}>
+              <View style={[styles.miniFill, { width: `${protPct}%`, backgroundColor: Colors.primary }]} />
+            </View>
+          </View>
+
+          <View style={styles.macroCard}>
+            <View style={[styles.macroCircle, { backgroundColor: '#FFF4E5' }]}>
+              <Feather name="sun" size={18} color="#B45309" />
+            </View>
+            <Text style={styles.macroCardLabel}>Karbo</Text>
+            <Text style={styles.macroCardVal}>{formatNumber(carbs)}g</Text>
+            <Text style={styles.macroCardMeta}>/ {targetCarbs}g</Text>
+            <View style={styles.miniTrack}>
+              <View style={[styles.miniFill, { width: `${carbsPct}%`, backgroundColor: '#D97706' }]} />
+            </View>
+          </View>
+
+          <View style={styles.macroCard}>
+            <View style={[styles.macroCircle, { backgroundColor: '#EBF5FF' }]}>
+              <Feather name="droplet" size={18} color={Colors.info} />
+            </View>
+            <Text style={styles.macroCardLabel}>Lemak</Text>
+            <Text style={styles.macroCardVal}>{formatNumber(fat)}g</Text>
+            <Text style={styles.macroCardMeta}>/ {targetFat}g</Text>
+            <View style={styles.miniTrack}>
+              <View style={[styles.miniFill, { width: `${fatPct}%`, backgroundColor: Colors.info }]} />
+            </View>
           </View>
         </View>
 
-        <View style={styles.statCard}>
-          <View style={styles.statCardTop}>
-            <View style={[styles.statIconBadge, { backgroundColor: 'rgba(46,125,50,0.08)' }]}>
-              <Feather name="activity" size={18} color="#2e7d32" />
-            </View>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Protein</Text>
-              <Text style={styles.statValue}>{formatNumber(prot)}g</Text>
-              <Text style={styles.statMeta}>/ {targetProtein}g target</Text>
-            </View>
+        {/* Tren Kalori 7 Hari Terakhir */}
+        <View style={styles.cardContainer}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>Tren Kalori 7 Hari Terakhir</Text>
+            <Text style={styles.cardSubtitle}>Target harian: {target.toLocaleString('id-ID')} kkal (garis putus-putus)</Text>
           </View>
-          <View style={styles.statProgressBar}>
-            <View style={[styles.statProgressFill, { width: `${protPct}%`, backgroundColor: '#2e7d32' }]} />
-          </View>
-        </View>
 
-        <View style={styles.statCard}>
-          <View style={styles.statCardTop}>
-            <View style={[styles.statIconBadge, { backgroundColor: 'rgba(230,81,0,0.08)' }]}>
-              <Feather name="sun" size={18} color="#e65100" />
-            </View>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Karbohidrat</Text>
-              <Text style={styles.statValue}>{formatNumber(carbs)}g</Text>
-              <Text style={styles.statMeta}>/ {targetCarbs}g target</Text>
-            </View>
-          </View>
-          <View style={styles.statProgressBar}>
-            <View style={[styles.statProgressFill, { width: `${carbsPct}%`, backgroundColor: '#ef6c00' }]} />
-          </View>
-        </View>
+          <View style={styles.chartWrapper}>
+            <View style={styles.chartBarsArea}>
+              <View pointerEvents="none" style={[styles.chartTargetOverlay, { bottom: targetLineBottom + 22 }]}>
+                <View style={styles.chartTargetDashed} />
+              </View>
 
-        <View style={styles.statCard}>
-          <View style={styles.statCardTop}>
-            <View style={[styles.statIconBadge, { backgroundColor: 'rgba(27,109,36,0.08)' }]}>
-              <Feather name="droplet" size={18} color="#1b6d24" />
-            </View>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Lemak</Text>
-              <Text style={styles.statValue}>{formatNumber(fat)}g</Text>
-              <Text style={styles.statMeta}>/ {targetFat}g target</Text>
-            </View>
-          </View>
-          <View style={styles.statProgressBar}>
-            <View style={[styles.statProgressFill, { width: `${fatPct}%`, backgroundColor: '#66bb6a' }]} />
-          </View>
-        </View>
-      </View>
-
-      {/* Tren Kalori 7 Hari Terakhir */}
-      <View style={styles.cardContainer}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>Tren Kalori 7 Hari Terakhir</Text>
-          <Text style={styles.cardSubtitle}>Target harian: {target} kkal (garis putus-putus)</Text>
-        </View>
-
-        <View style={styles.chartWrapper}>
-          <View style={styles.chartBarsArea}>
-            {/* Target reference line positioned accurately along the bar track height */}
-            <View pointerEvents="none" style={[styles.chartTargetOverlay, { bottom: targetLineBottom + 22 }]}>
-              <View style={styles.chartTargetDashed} />
-            </View>
-
-            <View style={styles.chartBarsContainer}>
-              {calorieChartDays.map((d) => {
-                const barHeightPx = d.value > 0 ? Math.max(4, Math.min((d.value / maxChartCal) * BAR_TRACK_HEIGHT, BAR_TRACK_HEIGHT)) : 0;
-                const isOver = d.value > d.target;
-                return (
-                  <View key={d.key} style={styles.chartBarCol}>
-                    <Text style={styles.chartBarValue}>{d.value > 0 ? d.value : ''}</Text>
-                    <View style={[styles.chartBarTrack, { height: BAR_TRACK_HEIGHT }]}>
-                      {barHeightPx > 0 && (
-                        <View
-                          style={[
-                            styles.chartBarFill,
-                            {
-                              height: barHeightPx,
-                              backgroundColor: isOver ? '#ef6c00' : '#2e7d32',
-                            },
-                          ]}
-                        />
-                      )}
+              <View style={styles.chartBarsContainer}>
+                {calorieChartDays.map((d) => {
+                  const barHeightPx =
+                    d.value > 0
+                      ? Math.max(4, Math.min((d.value / maxChartCal) * BAR_TRACK_HEIGHT, BAR_TRACK_HEIGHT))
+                      : 0;
+                  const isOver = d.value > d.target;
+                  return (
+                    <View key={d.key} style={styles.chartBarCol}>
+                      <Text style={styles.chartBarValue}>{d.value > 0 ? d.value : ''}</Text>
+                      <View style={[styles.chartBarTrack, { height: BAR_TRACK_HEIGHT }]}>
+                        {barHeightPx > 0 && (
+                          <View
+                            style={[
+                              styles.chartBarFill,
+                              {
+                                height: barHeightPx,
+                                backgroundColor: isOver
+                                  ? '#D97706'
+                                  : d.isToday
+                                  ? Colors.primary
+                                  : Colors.primaryUi,
+                              },
+                            ]}
+                          />
+                        )}
+                      </View>
+                      <Text style={[styles.chartBarLabel, d.isToday && styles.chartBarLabelActive]}>
+                        {d.day}
+                      </Text>
                     </View>
-                    <Text style={[styles.chartBarLabel, d.isToday && styles.chartBarLabelActive]}>
-                      {d.day}
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Distribusi Nutrisi Hari Ini */}
+        <View style={styles.cardContainer}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>Distribusi Nutrisi Hari Ini</Text>
+          </View>
+
+          <View style={styles.distributionContainer}>
+            <View style={styles.donutCenterCircle}>
+              <Text style={styles.donutCenterVal}>{Math.round(cals)}</Text>
+              <Text style={styles.donutCenterMeta}>/ {target} kkal</Text>
+            </View>
+
+            {totalMacros > 0 ? (
+              <View style={styles.segmentedBar}>
+                {protRatio > 0 && <View style={[styles.segmentFill, { flex: protRatio, backgroundColor: Colors.primary }]} />}
+                {carbsRatio > 0 && <View style={[styles.segmentFill, { flex: carbsRatio, backgroundColor: '#D97706' }]} />}
+                {fatRatio > 0 && <View style={[styles.segmentFill, { flex: fatRatio, backgroundColor: Colors.primarySoft }]} />}
+              </View>
+            ) : (
+              <View style={styles.segmentedBarEmpty} />
+            )}
+
+            <View style={styles.donutLegend}>
+              <View style={styles.legendRow}>
+                <View style={[styles.legendDot, { backgroundColor: Colors.primary }]} />
+                <Text style={styles.legendLabel}>Protein</Text>
+                <Text style={styles.legendPct}>{protRatio}% ({formatNumber(prot)}g)</Text>
+              </View>
+              <View style={styles.legendRow}>
+                <View style={[styles.legendDot, { backgroundColor: '#D97706' }]} />
+                <Text style={styles.legendLabel}>Karbohidrat</Text>
+                <Text style={styles.legendPct}>{carbsRatio}% ({formatNumber(carbs)}g)</Text>
+              </View>
+              <View style={styles.legendRow}>
+                <View style={[styles.legendDot, { backgroundColor: Colors.primarySoft }]} />
+                <Text style={styles.legendLabel}>Lemak</Text>
+                <Text style={styles.legendPct}>{fatRatio}% ({formatNumber(fat)}g)</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Progress Makronutrien */}
+        <View style={styles.cardContainer}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>Progress Makronutrien</Text>
+          </View>
+          <View style={styles.macroList}>
+            {macroProgressData.map((m) => {
+              const pct = Math.min((m.value / m.target) * 100, 100);
+              return (
+                <View key={m.name} style={styles.macroProgressItem}>
+                  <View style={styles.macroProgressTop}>
+                    <Text style={styles.macroProgressName}>{m.name}</Text>
+                    <Text style={styles.macroProgressValue}>
+                      {formatNumber(m.value)}{m.unit}{' '}
+                      <Text style={styles.macroProgressTarget}>/ {m.target}{m.unit}</Text>
                     </Text>
                   </View>
-                );
-              })}
-            </View>
-          </View>
-        </View>
-      </View>
-
-      {/* Distribusi Nutrisi Hari Ini */}
-      <View style={styles.cardContainer}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>Distribusi Nutrisi Hari Ini</Text>
-        </View>
-
-        <View style={styles.distributionContainer}>
-          <View style={styles.donutCenterCircle}>
-            <Text style={styles.donutCenterVal}>{Math.round(cals)}</Text>
-            <Text style={styles.donutCenterMeta}>/ {target} kkal</Text>
-          </View>
-
-          {totalMacros > 0 ? (
-            <View style={styles.segmentedBar}>
-              {protRatio > 0 && <View style={[styles.segmentFill, { flex: protRatio, backgroundColor: '#2e7d32' }]} />}
-              {carbsRatio > 0 && <View style={[styles.segmentFill, { flex: carbsRatio, backgroundColor: '#4caf50' }]} />}
-              {fatRatio > 0 && <View style={[styles.segmentFill, { flex: fatRatio, backgroundColor: '#a5d6a7' }]} />}
-            </View>
-          ) : (
-            <View style={styles.segmentedBarEmpty} />
-          )}
-
-          <View style={styles.donutLegend}>
-            <View style={styles.legendRow}>
-              <View style={[styles.legendDot, { backgroundColor: '#2e7d32' }]} />
-              <Text style={styles.legendLabel}>Protein</Text>
-              <Text style={styles.legendPct}>{protRatio}% ({formatNumber(prot)}g)</Text>
-            </View>
-            <View style={styles.legendRow}>
-              <View style={[styles.legendDot, { backgroundColor: '#4caf50' }]} />
-              <Text style={styles.legendLabel}>Karbohidrat</Text>
-              <Text style={styles.legendPct}>{carbsRatio}% ({formatNumber(carbs)}g)</Text>
-            </View>
-            <View style={styles.legendRow}>
-              <View style={[styles.legendDot, { backgroundColor: '#a5d6a7' }]} />
-              <Text style={styles.legendLabel}>Lemak</Text>
-              <Text style={styles.legendPct}>{fatRatio}% ({formatNumber(fat)}g)</Text>
-            </View>
-          </View>
-        </View>
-      </View>
-
-      {/* Progress Makronutrien */}
-      <View style={styles.cardContainer}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>Progress Makronutrien</Text>
-        </View>
-        <View style={styles.macroList}>
-          {macroProgressData.map((m) => {
-            const pct = Math.min((m.value / m.target) * 100, 100);
-            return (
-              <View key={m.name} style={styles.macroProgressItem}>
-                <View style={styles.macroProgressTop}>
-                  <Text style={styles.macroProgressName}>{m.name}</Text>
-                  <Text style={styles.macroProgressValue}>
-                    {formatNumber(m.value)}{m.unit} <Text style={styles.macroProgressTarget}>/ {m.target}{m.unit}</Text>
-                  </Text>
+                  <View style={styles.macroTrack}>
+                    <View style={[styles.macroFill, { width: `${pct}%`, backgroundColor: m.color }]} />
+                  </View>
                 </View>
-                <View style={styles.macroTrack}>
-                  <View style={[styles.macroFill, { width: `${pct}%`, backgroundColor: m.color }]} />
-                </View>
-              </View>
-            );
-          })}
+              );
+            })}
+          </View>
         </View>
-      </View>
 
-      {/* Riwayat Makan Hari Ini */}
-      <View style={styles.cardContainer}>
-        <View style={styles.mealsCardHeader}>
+        {/* Riwayat Makan Hari Ini */}
+        <View style={styles.sectionHeaderRow}>
           <View>
-            <Text style={styles.cardTitle}>Riwayat Makan Hari Ini</Text>
-            <Text style={styles.cardSubtitle}>{summary.meals?.length || 0} makanan tercatat</Text>
+            <Text style={styles.sectionTitle}>Riwayat Makan Hari Ini</Text>
+            <Text style={styles.sectionSub}>{summary.meals?.length || 0} makanan tercatat</Text>
           </View>
           <TouchableOpacity
             style={styles.addMealBtn}
@@ -430,7 +443,7 @@ export default function DashboardScreen() {
             accessibilityRole="button"
             accessibilityLabel="Tambah catatan makanan"
           >
-            <Feather name="plus" size={14} color="#0d631b" />
+            <Feather name="plus" size={14} color={Colors.primary} />
             <Text style={styles.addMealText}>Tambah</Text>
           </TouchableOpacity>
         </View>
@@ -443,35 +456,39 @@ export default function DashboardScreen() {
               const isDeleting = deletingId === meal.id;
 
               return (
-                <View key={meal.id || index} style={styles.mealRow}>
+                <View key={meal.id || index} style={styles.mealCard}>
                   <View style={styles.mealIconBox}>
-                    <Feather name="coffee" size={16} color="#0d631b" />
+                    <Feather name="coffee" size={18} color={Colors.primary} />
                   </View>
                   <View style={styles.mealInfo}>
                     <Text style={styles.mealName} numberOfLines={1}>{foodName}</Text>
-                    <Text style={styles.mealTime}>{time}</Text>
+                    <Text style={styles.mealTime}>{time} WIB</Text>
                   </View>
                   <Text style={styles.mealCal}>{Math.round(Number(meal.calories ?? 0))} kkal</Text>
                   <TouchableOpacity
                     onPress={() => confirmDeleteMeal(meal)}
                     style={styles.deleteBtn}
                     disabled={deletingId !== null}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                     accessibilityRole="button"
                     accessibilityLabel={`Hapus ${foodName}`}
                   >
                     {isDeleting ? (
-                      <ActivityIndicator size="small" color="#c62828" />
+                      <ActivityIndicator size="small" color={Colors.error} />
                     ) : (
-                      <Feather name="trash-2" size={16} color="#525b50" />
+                      <Feather name="trash-2" size={16} color={Colors.textMuted} />
                     )}
                   </TouchableOpacity>
                 </View>
               );
             })
           ) : (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>Belum ada makanan tercatat hari ini.</Text>
+            <View style={styles.emptyCard}>
+              <View style={styles.emptyIconCircle}>
+                <Feather name="coffee" size={22} color={Colors.primary} />
+              </View>
+              <Text style={styles.emptyTitle}>Belum ada makanan tercatat hari ini</Text>
+              <Text style={styles.emptyText}>Ketuk tombol Scan AI di tengah bawah untuk mencatat makanan pertama Anda.</Text>
             </View>
           )}
         </View>
@@ -483,141 +500,202 @@ export default function DashboardScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
   },
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 56,
-    paddingBottom: 40,
+  scrollContent: {
+    paddingBottom: 44,
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
   },
-  header: {
-    marginBottom: 20,
-    gap: 12,
-  },
-  greetingContainer: {
-    gap: 4,
+  topHeader: {
+    backgroundColor: Colors.surfaceCard,
+    paddingHorizontal: 18,
+    paddingBottom: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    gap: 6,
   },
   greetingTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#1a1c1c',
-    letterSpacing: -0.5,
+    fontSize: 21,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   subtitle: {
-    fontSize: 14,
-    color: '#40493d',
-    lineHeight: 20,
+    fontSize: 13,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
+    lineHeight: 19,
   },
   dateBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     alignSelf: 'flex-start',
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 9999,
+    backgroundColor: Colors.primaryLight,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginTop: 4,
   },
   dateBadgeText: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#40493d',
+    fontFamily: Fonts.medium,
+    color: Colors.primary,
   },
-  statGrid: {
+  body: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    gap: 14,
+  },
+  heroCard: {
+    borderRadius: 14,
+    padding: 18,
+    gap: 12,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  heroTopRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
     gap: 12,
-    marginBottom: 16,
   },
-  statCard: {
-    width: '48%',
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
-    padding: 16,
-    gap: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  statCardTop: {
-    gap: 10,
-  },
-  statIconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  statInfo: {
-    gap: 2,
-  },
-  statLabel: {
+  heroLabel: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#40493d',
+    fontFamily: Fonts.medium,
+    color: Colors.primaryLight,
   },
-  statValue: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#1a1c1c',
-    lineHeight: 26,
+  heroValueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+    marginTop: 2,
   },
-  statMeta: {
-    fontSize: 11,
-    color: '#525b50',
+  heroValue: {
+    fontSize: 30,
+    fontFamily: Fonts.bold,
+    color: '#FFFFFF',
+    lineHeight: 36,
   },
-  statProgressBar: {
+  heroTarget: {
+    fontSize: 13,
+    fontFamily: Fonts.medium,
+    color: Colors.primaryLight,
+  },
+  heroPctBadge: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  heroPctText: {
+    fontSize: 12,
+    fontFamily: Fonts.semiBold,
+    color: '#FFFFFF',
+  },
+  heroProgressTrack: {
     width: '100%',
-    height: 6,
-    backgroundColor: '#eeeeee',
-    borderRadius: 9999,
+    height: 8,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    borderRadius: 999,
     overflow: 'hidden',
   },
-  statProgressFill: {
+  heroProgressFill: {
     height: '100%',
-    borderRadius: 9999,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 999,
+  },
+  heroFootNote: {
+    fontSize: 12,
+    fontFamily: Fonts.regular,
+    color: Colors.primaryLight,
+  },
+  macroRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  macroCard: {
+    flex: 1,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
+    padding: 12,
+    alignItems: 'center',
+    gap: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 6,
+    elevation: 1,
+  },
+  macroCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  macroCardLabel: {
+    fontSize: 11,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
+  },
+  macroCardVal: {
+    fontSize: 16,
+    fontFamily: Fonts.bold,
+    color: Colors.text,
+    lineHeight: 20,
+  },
+  macroCardMeta: {
+    fontSize: 11,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
+  },
+  miniTrack: {
+    width: '100%',
+    height: 5,
+    backgroundColor: Colors.surface,
+    borderRadius: 999,
+    overflow: 'hidden',
+    marginTop: 4,
+  },
+  miniFill: {
+    height: '100%',
+    borderRadius: 999,
   },
   cardContainer: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
+    padding: 18,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.03,
-    shadowRadius: 4,
+    shadowRadius: 6,
     elevation: 1,
   },
   cardHeader: {
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 2,
   },
   cardTitle: {
     fontSize: 16,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   cardSubtitle: {
     fontSize: 12,
-    color: '#40493d',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   chartWrapper: {
-    marginTop: 4,
+    marginTop: 2,
   },
   chartBarsArea: {
     position: 'relative',
@@ -632,7 +710,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 1,
     borderWidth: 1,
-    borderColor: '#e65100',
+    borderColor: '#D97706',
     borderStyle: 'dashed',
   },
   chartBarsContainer: {
@@ -648,13 +726,13 @@ const styles = StyleSheet.create({
   },
   chartBarValue: {
     fontSize: 9,
-    color: '#525b50',
-    fontWeight: '500',
-    height: 12,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
+    height: 13,
   },
   chartBarTrack: {
     width: 22,
-    backgroundColor: '#f3f3f3',
+    backgroundColor: Colors.surface,
     borderRadius: 6,
     justifyContent: 'flex-end',
     overflow: 'hidden',
@@ -665,50 +743,51 @@ const styles = StyleSheet.create({
   },
   chartBarLabel: {
     fontSize: 10,
-    color: '#525b50',
-    fontWeight: '500',
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
     height: 16,
   },
   chartBarLabelActive: {
-    color: '#0d631b',
-    fontWeight: '700',
+    color: Colors.primary,
+    fontFamily: Fonts.semiBold,
   },
   distributionContainer: {
     alignItems: 'center',
-    gap: 16,
+    gap: 14,
   },
   donutCenterCircle: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: '#f3f3f3',
+    width: 118,
+    height: 118,
+    borderRadius: 59,
+    backgroundColor: Colors.primaryLight,
     borderWidth: 6,
-    borderColor: '#2e7d32',
+    borderColor: Colors.primaryUi,
     justifyContent: 'center',
     alignItems: 'center',
   },
   donutCenterVal: {
     fontSize: 22,
-    fontWeight: '800',
-    color: '#1a1c1c',
+    fontFamily: Fonts.bold,
+    color: Colors.text,
   },
   donutCenterMeta: {
     fontSize: 11,
-    color: '#40493d',
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   segmentedBar: {
     flexDirection: 'row',
     width: '100%',
     height: 10,
-    borderRadius: 9999,
+    borderRadius: 999,
     overflow: 'hidden',
     gap: 2,
   },
   segmentedBarEmpty: {
     width: '100%',
     height: 10,
-    borderRadius: 9999,
-    backgroundColor: '#eeeeee',
+    borderRadius: 999,
+    backgroundColor: Colors.surface,
   },
   segmentFill: {
     height: '100%',
@@ -716,7 +795,7 @@ const styles = StyleSheet.create({
   donutLegend: {
     width: '100%',
     gap: 10,
-    marginTop: 4,
+    marginTop: 2,
   },
   legendRow: {
     flexDirection: 'row',
@@ -730,13 +809,14 @@ const styles = StyleSheet.create({
   },
   legendLabel: {
     fontSize: 13,
-    color: '#40493d',
+    fontFamily: Fonts.regular,
+    color: Colors.textSecondary,
     flex: 1,
   },
   legendPct: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   macroList: {
     gap: 14,
@@ -751,66 +831,83 @@ const styles = StyleSheet.create({
   },
   macroProgressName: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#1a1c1c',
+    fontFamily: Fonts.medium,
+    color: Colors.text,
   },
   macroProgressValue: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   macroProgressTarget: {
     fontSize: 12,
-    fontWeight: '400',
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   macroTrack: {
     width: '100%',
     height: 7,
-    backgroundColor: '#eeeeee',
-    borderRadius: 9999,
+    backgroundColor: Colors.surface,
+    borderRadius: 999,
     overflow: 'hidden',
   },
   macroFill: {
     height: '100%',
-    borderRadius: 9999,
+    borderRadius: 999,
   },
-  mealsCardHeader: {
+  sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginTop: 4,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
+  },
+  sectionSub: {
+    fontSize: 12,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   addMealBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(13,99,27,0.08)',
-    paddingHorizontal: 12,
-    minHeight: 40,
-    borderRadius: 8,
+    gap: 5,
+    backgroundColor: Colors.primaryLight,
+    paddingHorizontal: 14,
+    minHeight: 44,
+    borderRadius: 10,
   },
   addMealText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   mealsList: {
-    gap: 4,
+    gap: 10,
   },
-  mealRow: {
+  mealCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f3f3',
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingLeft: 14,
+    paddingRight: 8,
     gap: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
   },
   mealIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#e8f5e9',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -819,31 +916,53 @@ const styles = StyleSheet.create({
   },
   mealName: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   mealTime: {
     fontSize: 12,
-    color: '#525b50',
-    marginTop: 2,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
+    marginTop: 1,
   },
   mealCal: {
     fontSize: 14,
-    fontWeight: '700',
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   deleteBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 10,
   },
-  emptyContainer: {
-    paddingVertical: 24,
+  emptyCard: {
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
+    padding: 24,
     alignItems: 'center',
+    gap: 6,
+  },
+  emptyIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 14,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   emptyText: {
-    fontSize: 13,
-    color: '#525b50',
+    fontSize: 12,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
   },
 });

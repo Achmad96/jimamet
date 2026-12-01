@@ -1,17 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { isAllowedProxyPath } from "@/lib/proxy-guard.mjs";
 import {
+  isAllowedProxyPath,
+  isPublicProxyPath,
+  readBoundedBody,
+} from "@/lib/proxy-guard.mjs";
+import {
+  buildProxyClientHeaders,
   clearAuthCookies,
   DJANGO_API,
   readPortalToken,
   resolvePortalRole,
 } from "@/app/api/auth/_cookies";
 
+const MAX_MULTIPART_BYTES = 26 * 1024 * 1024;
+const MAX_BUFFERED_BYTES = 15 * 1024 * 1024;
+
 /**
  * Catch-all proxy route.
  * Forwards allowlisted requests from /api/proxy/[...path] -> Django /api/[...path]
- * Streams request bodies without buffering 25MB uploads in RAM and enforces timeouts.
+ * Enforces auth before reading bodies, bounds upload size to prevent OOM, and forwards client IP.
  */
 async function handler(
   request: NextRequest,
@@ -27,12 +35,18 @@ async function handler(
     const portal = resolvePortalRole(request);
     const token = readPortalToken(cookieStore, portal);
 
+    if (!isPublicProxyPath(path) && !token) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const djangoPath = path.join("/");
     const url = new URL(request.url);
     const queryString = url.search;
     const targetUrl = `${DJANGO_API}/${djangoPath}/${queryString}`;
 
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = {
+      ...buildProxyClientHeaders(request),
+    };
     const contentType = request.headers.get("content-type");
     if (contentType) {
       headers["Content-Type"] = contentType;
@@ -45,19 +59,35 @@ async function handler(
     const timeoutMs = path[0] === "detect-video" ? 90000 : 30000;
     const isMultipart = contentType?.toLowerCase().includes("multipart/form-data") ?? false;
     const contentLength = request.headers.get("content-length");
+    const maxBytes = isMultipart ? MAX_MULTIPART_BYTES : MAX_BUFFERED_BYTES;
 
     let forwardBody: BodyInit | undefined;
     let useDuplex = false;
-    if (hasBody) {
+    if (hasBody && request.body) {
+      if (contentLength !== null) {
+        const declared = Number(contentLength);
+        if (!Number.isFinite(declared) || declared < 0 || declared > maxBytes) {
+          return NextResponse.json(
+            { error: "Ukuran permintaan melebihi batas maksimum." },
+            { status: 413 }
+          );
+        }
+      }
+
       if (isMultipart && contentLength) {
         // Stream large multipart uploads with explicit Content-Length so Daphne/ASGI reads full body
         headers["Content-Length"] = contentLength;
         forwardBody = request.body;
         useDuplex = true;
       } else {
-        // Buffer JSON/small bodies so undici sends exact Content-Length instead of chunked encoding
-        // (Daphne/DRF drops body on chunked requests lacking Content-Length)
-        const buf = await request.arrayBuffer();
+        // Bound buffered body size chunk-by-chunk so chunked/oversized payloads cannot OOM Next.js
+        const buf = await readBoundedBody(request.body, maxBytes);
+        if (buf === null) {
+          return NextResponse.json(
+            { error: "Ukuran permintaan melebihi batas maksimum." },
+            { status: 413 }
+          );
+        }
         forwardBody = buf;
         headers["Content-Length"] = String(buf.byteLength);
       }
@@ -66,6 +96,7 @@ async function handler(
     const fetchOptions: RequestInit & { duplex?: "half" } = {
       method: request.method,
       headers,
+      cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
       ...(forwardBody !== undefined
         ? { body: forwardBody, ...(useDuplex ? { duplex: "half" as const } : {}) }
@@ -76,7 +107,7 @@ async function handler(
 
     if (djangoRes.status === 401) {
       const response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      clearAuthCookies(response, portal);
+      clearAuthCookies(response, portal, request);
       return response;
     }
 
@@ -90,7 +121,10 @@ async function handler(
     }
     try {
       const data = JSON.parse(rawText);
-      return NextResponse.json(data, { status: djangoRes.status });
+      return NextResponse.json(data, {
+        status: djangoRes.status,
+        headers: { "Cache-Control": "no-store" },
+      });
     } catch {
       return NextResponse.json(
         { error: "Upstream response was not JSON." },

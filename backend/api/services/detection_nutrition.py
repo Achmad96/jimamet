@@ -7,35 +7,43 @@ import io
 import json
 import logging
 import math
-import os
-import threading
 import time
 
 from api.services.ai_router import call_ninerouter, call_openrouter, is_ninerouter_configured
 
 logger = logging.getLogger(__name__)
 
-_shared_genai_client = None
-_genai_lock = threading.Lock()
-_GEMINI_MODELS = ["gemini-3.5-flash-lite"]
-
-
-def get_shared_genai_client(genai_mod, api_key: str):
-    """Thread-safe lazy singleton for the Google GenAI client."""
-    global _shared_genai_client
-    if _shared_genai_client is None:
-        with _genai_lock:
-            if _shared_genai_client is None:
-                _shared_genai_client = genai_mod.Client(api_key=api_key)
-    return _shared_genai_client
+_TOTAL_AI_DEADLINE_SEC = 25.0
 
 
 def get_nutrition_data(food_name: str, pil_image=None) -> dict:
     """
-    Resolve nutrition via TF-IDF CSV retrieval first, then AI portion/extras estimation.
-    Falls back to full AI nutrition estimation if no CSV match exceeds threshold.
+    Resolve nutrition via nutritionist-validated catalog first, then TF-IDF CSV retrieval
+    with AI portion/extras estimation, falling back to full AI nutrition estimation.
     """
     clean_name = food_name.replace("_", " ").lower()
+
+    try:
+        from api.services.food_catalog_service import FoodCatalogService
+
+        validated = FoodCatalogService.find_approved_match(food_name)
+        if validated:
+            serving = float(validated.get("serving_grams") or 100)
+            scale = serving / 100.0
+            return {
+                "calories": round(validated["calories_100g"] * scale, 1),
+                "protein": round(validated["protein_100g"] * scale, 1),
+                "carbs": round(validated["carbs_100g"] * scale, 1),
+                "fat": round(validated["fat_100g"] * scale, 1),
+                "fiber": round(validated["fiber_100g"] * scale, 1),
+                "sugar": round(validated["sugar_100g"] * scale, 1),
+                "serving_size": round(serving),
+                "serving_unit": "g",
+                "source": "nutritionist",
+                "matched_food_name": validated["food_name"],
+            }
+    except Exception as exc:
+        logger.warning("Validated catalog lookup skipped: %s", exc)
 
     try:
         from api.services.nutrition_retrieval_service import NutritionRetrievalService
@@ -73,7 +81,7 @@ def get_nutrition_data(food_name: str, pil_image=None) -> dict:
 
 
 def estimate_portion_and_extras(food_name: str, pil_image=None) -> dict:
-    """Estimate portion size (grams) plus fiber/sugar per 100g via 9Router, Gemini, or OpenRouter."""
+    """Estimate portion size (grams) plus fiber/sugar per 100g via 9Router (with optional OpenRouter fallback)."""
     prompt_text = (
         f"Lihat gambar makanan ini. Makanan yang terdeteksi adalah '{food_name}'.\n"
         "Tugas Anda:\n"
@@ -102,58 +110,30 @@ def estimate_portion_and_extras(food_name: str, pil_image=None) -> dict:
         except Exception as e:
             logger.error("Failed to encode image for AI: %s", e)
 
+    deadline = time.monotonic() + _TOTAL_AI_DEADLINE_SEC
+
     if is_ninerouter_configured():
-        raw = call_ninerouter([{"role": "user", "content": prompt_text}], timeout=20, image_bytes=image_bytes, reasoning_effort="none")
+        rem = deadline - time.monotonic()
+        if rem >= 2.0:
+            raw = call_ninerouter(
+                [{"role": "user", "content": prompt_text}],
+                timeout=max(4, int(min(18, rem))),
+                image_bytes=image_bytes,
+                reasoning_effort="none",
+            )
+            parsed = parse_portion_response(raw) if raw else None
+            if parsed:
+                return parsed
+
+    rem = deadline - time.monotonic()
+    if rem >= 2.0:
+        raw = call_openrouter([{"role": "user", "content": prompt_text}], timeout=max(4, int(min(10, rem))))
         parsed = parse_portion_response(raw) if raw else None
         if parsed:
             return parsed
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if api_key:
-        import google.genai as genai
-        from google.genai import types as genai_types
-
-        parsed = _call_gemini_portion(genai, genai_types, api_key, prompt_text, image_bytes, food_name)
-        if parsed:
-            return parsed
-
-    raw = call_openrouter([{"role": "user", "content": prompt_text}], timeout=10)
-    parsed = parse_portion_response(raw) if raw else None
-    if parsed:
-        return parsed
-
     logger.warning("Portion estimation failed for '%s', using defaults.", food_name)
     return defaults
-
-
-def _call_gemini_with_retry(genai, api_key: str, contents, food_name: str, label: str) -> str | None:
-    """Call Gemini with bounded 503 retry backoff shared by portion & nutrition fallback."""
-    client = get_shared_genai_client(genai, api_key)
-    for model_name in _GEMINI_MODELS:
-        for attempt in range(3):
-            try:
-                response = client.models.generate_content(model=model_name, contents=contents)
-                return response.text if response else None
-            except Exception as e:
-                error_str = str(e)
-                is_503 = "503" in error_str or "UNAVAILABLE" in error_str
-                if is_503 and attempt < 2:
-                    wait = (attempt + 1) * 1.5
-                    logger.warning("Gemini %s %s 503 for '%s' (attempt %d/3). Retrying in %ss...", model_name, label, food_name, attempt + 1, wait)
-                    time.sleep(wait)
-                    continue
-                logger.error("Gemini %s %s failed for '%s': %s", model_name, label, food_name, e)
-                break
-    return None
-
-
-def _call_gemini_portion(genai, genai_types, api_key, prompt_text, image_bytes, food_name) -> dict | None:
-    parts = []
-    if image_bytes:
-        parts.append(genai_types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"))
-    parts.append(genai_types.Part.from_text(text=prompt_text))
-    text = _call_gemini_with_retry(genai, api_key, parts, food_name, "portion")
-    return parse_portion_response(text) if text else None
 
 
 def _strip_json_fences(raw_text: str) -> str:
@@ -223,24 +203,26 @@ def get_nutrition_from_ai(food_name: str) -> dict:
         "Semua nilai numerik WAJIB berupa angka (int/float), bukan string."
     )
 
+    deadline = time.monotonic() + _TOTAL_AI_DEADLINE_SEC
+
     if is_ninerouter_configured():
-        raw = call_ninerouter([{"role": "user", "content": system_prompt}], timeout=20, reasoning_effort="none")
-        parsed = parse_ai_nutrition_response(raw, "ai_9router") if raw else None
+        rem = deadline - time.monotonic()
+        if rem >= 2.0:
+            raw = call_ninerouter(
+                [{"role": "user", "content": system_prompt}],
+                timeout=max(4, int(min(18, rem))),
+                reasoning_effort="none",
+            )
+            parsed = parse_ai_nutrition_response(raw, "ai_9router") if raw else None
+            if parsed:
+                return parsed
+
+    rem = deadline - time.monotonic()
+    if rem >= 2.0:
+        raw = call_openrouter([{"role": "user", "content": system_prompt}], timeout=max(4, int(min(10, rem))))
+        parsed = parse_ai_nutrition_response(raw, "ai_openrouter") if raw else None
         if parsed:
             return parsed
-
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if api_key:
-        import google.genai as genai
-
-        parsed = _call_gemini_nutrition(genai, api_key, system_prompt, food_name)
-        if parsed:
-            return parsed
-
-    raw = call_openrouter([{"role": "user", "content": system_prompt}], timeout=10)
-    parsed = parse_ai_nutrition_response(raw, "ai_openrouter") if raw else None
-    if parsed:
-        return parsed
 
     logger.error("All AI providers failed for '%s'.", food_name)
     return {
@@ -254,11 +236,6 @@ def get_nutrition_from_ai(food_name: str) -> dict:
         "serving_unit": "g",
         "source": "unavailable",
     }
-
-
-def _call_gemini_nutrition(genai, api_key: str, prompt: str, food_name: str) -> dict | None:
-    text = _call_gemini_with_retry(genai, api_key, prompt, food_name, "nutrition")
-    return parse_ai_nutrition_response(text, "ai_gemini") if text else None
 
 
 def parse_ai_nutrition_response(raw_text: str, source_label: str) -> dict | None:

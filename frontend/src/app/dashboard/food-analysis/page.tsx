@@ -2,9 +2,10 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import styles from "./food-analysis.module.css";
-import { apiDetectFood, apiDetectFrame } from "@/lib/api";
+import { type CatalogFoodItem, apiDetectFood, apiDetectFrame } from "@/lib/api";
 import { CameraScanner } from "@/components/food-analysis/CameraScanner";
 import { VideoScanner } from "@/components/food-analysis/VideoScanner";
+import { ManualFoodPanel } from "@/components/food-analysis/ManualFoodPanel";
 import { NutritionResultCard } from "@/components/food-analysis/NutritionResultCard";
 import {
   AnalysisResult,
@@ -13,6 +14,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
   buildAnalysisResult,
+  buildManualAnalysisResult,
   drawDetections,
 } from "@/components/food-analysis/types";
 
@@ -21,6 +23,7 @@ function sortByConfidence(items: DetectionBox[]): DetectionBox[] {
 }
 
 export default function FoodAnalysisPage() {
+  const [inputMode, setInputMode] = useState<"upload" | "camera" | "manual">("upload");
   const [dragActive, setDragActive] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -30,6 +33,10 @@ export default function FoodAnalysisPage() {
   const [activeDetIndex, setActiveDetIndex] = useState(0);
   const [previewMirrored, setPreviewMirrored] = useState(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [detectionNotice, setDetectionNotice] = useState<string | null>(null);
+
+  const [manualFood, setManualFood] = useState<CatalogFoodItem | null>(null);
+  const [manualPortionGrams, setManualPortionGrams] = useState<number | null>(null);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<CameraErrorInfo | null>(null);
@@ -75,6 +82,7 @@ export default function FoodAnalysisPage() {
     revokeVideoUrl();
     setCameraActive(false);
     setCameraError(null);
+    setDetectionNotice(null);
     setSelectedImage(null);
     setSelectedFile(null);
     setFileName("");
@@ -83,6 +91,8 @@ export default function FoodAnalysisPage() {
     setDetections([]);
     setActiveDetIndex(0);
     setPreviewMirrored(false);
+    setManualFood(null);
+    setManualPortionGrams(null);
     setResult(null);
   }, [revokeVideoUrl]);
 
@@ -93,8 +103,12 @@ export default function FoodAnalysisPage() {
         return;
       }
       revokeVideoUrl();
+      setInputMode("upload");
       setCameraActive(false);
       setCameraError(null);
+      setDetectionNotice(null);
+      setManualFood(null);
+      setManualPortionGrams(null);
       setVideoSrc(null);
       setVideoFile(null);
       setFileName(file.name);
@@ -122,8 +136,12 @@ export default function FoodAnalysisPage() {
       revokeVideoUrl();
       const url = URL.createObjectURL(file);
       videoUrlRef.current = url;
+      setInputMode("upload");
       setCameraActive(false);
       setCameraError(null);
+      setDetectionNotice(null);
+      setManualFood(null);
+      setManualPortionGrams(null);
       setSelectedImage(null);
       setSelectedFile(null);
       setFileName(file.name);
@@ -190,14 +208,16 @@ export default function FoodAnalysisPage() {
         ? data.data
         : [];
       if (ok && data?.status === "success" && items.length > 0) {
-        // Fresh detections are already in the coordinate space of selectedImage
+        setDetectionNotice(null);
         applyDetections(items, false);
       } else if (data?.person_detected) {
         setDetections([]);
-        alert("Terdeteksi wajah atau tubuh manusia, bukan makanan. Silakan unggah foto hidangan makanan.");
+        setDetectionNotice("Terdeteksi wajah atau tubuh manusia, bukan hidangan makanan. Coba foto ulang atau cari nama makanan secara manual.");
       } else {
         setDetections([]);
-        alert(data?.message || data?.error || "Tidak ada makanan yang terdeteksi pada gambar ini.");
+        setDetectionNotice(
+          data?.message || data?.error || "Makanan tidak terdeteksi oleh kamera AI. Gunakan fitur Cari Manual untuk memilih dari katalog gizi tervalidasi."
+        );
       }
     } catch {
       alert("Gagal terhubung ke server AI. Pastikan koneksi dan layanan backend aktif.");
@@ -208,8 +228,49 @@ export default function FoodAnalysisPage() {
 
   const handleOpenCamera = useCallback(() => {
     setCameraError(null);
+    setDetectionNotice(null);
+    setManualFood(null);
+    setManualPortionGrams(null);
+    setInputMode("camera");
     setCameraActive(true);
   }, []);
+
+  const handleSwitchMode = (mode: "upload" | "camera" | "manual") => {
+    setDetectionNotice(null);
+    if (mode === "camera") {
+      handleOpenCamera();
+      return;
+    }
+    setCameraActive(false);
+    setInputMode(mode);
+    if (mode === "manual") {
+      setSelectedImage(null);
+      setSelectedFile(null);
+      revokeVideoUrl();
+      setVideoSrc(null);
+      setVideoFile(null);
+      setDetections([]);
+      if (!manualFood) setResult(null);
+    }
+  };
+
+  const handleSelectManualFood = useCallback((item: CatalogFoodItem) => {
+    const baseGrams = Math.max(10, Math.round(item.serving_grams || 100));
+    setManualFood(item);
+    setManualPortionGrams(baseGrams);
+    setDetections([]);
+    setSelectedImage(null);
+    setResult(buildManualAnalysisResult(item, baseGrams));
+  }, []);
+
+  const handleAdjustManualPortion = useCallback(
+    (nextGrams: number) => {
+      if (!manualFood) return;
+      setManualPortionGrams(nextGrams);
+      setResult(buildManualAnalysisResult(manualFood, nextGrams));
+    },
+    [manualFood]
+  );
 
   const handleCameraSnapshot = useCallback(
     (payload: {
@@ -219,6 +280,7 @@ export default function FoodAnalysisPage() {
       personDetected: boolean;
     }) => {
       revokeVideoUrl();
+      setInputMode("upload");
       setCameraActive(false);
       setVideoSrc(null);
       setVideoFile(null);
@@ -227,15 +289,18 @@ export default function FoodAnalysisPage() {
       setFileName("Snapshot Kamera");
 
       if (payload.detections.length > 0) {
+        setDetectionNotice(null);
         applyDetections(payload.detections, payload.isMirrored);
       } else {
         setDetections([]);
         setActiveDetIndex(0);
         setPreviewMirrored(false);
         setResult(null);
-        if (payload.personDetected) {
-          alert("Terdeteksi wajah atau tubuh manusia. Arahkan lensa ke hidangan makanan.");
-        }
+        setDetectionNotice(
+          payload.personDetected
+            ? "Terdeteksi wajah atau tubuh manusia. Arahkan lensa ke makanan atau gunakan Cari Manual."
+            : "Makanan belum terdeteksi dari snapshot kamera. Klik Analisis Nutrisi atau gunakan Cari Manual."
+        );
       }
     },
     [applyDetections, revokeVideoUrl]
@@ -283,13 +348,73 @@ export default function FoodAnalysisPage() {
         <div>
           <h1 className={styles.title}>Input Makanan</h1>
           <p className={styles.subtitle}>
-            Gunakan kamera langsung atau unggah foto dan video makanan untuk analisis nutrisi YOLOv8.
+            Pindai kamera langsung, unggah foto/video, atau cari manual dari katalog gizi tervalidasi.
           </p>
         </div>
       </div>
 
       <div className={styles.content}>
         <div className={styles.uploadSection}>
+          <div className={styles.modeTabs} role="tablist" aria-label="Metode input makanan">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === "camera"}
+              className={`${styles.modeTab} ${inputMode === "camera" ? styles.modeTabActive : ""}`}
+              onClick={() => handleSwitchMode("camera")}
+            >
+              Kamera Langsung
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === "upload"}
+              className={`${styles.modeTab} ${inputMode === "upload" ? styles.modeTabActive : ""}`}
+              onClick={() => handleSwitchMode("upload")}
+            >
+              Unggah Foto / Video
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === "manual"}
+              className={`${styles.modeTab} ${inputMode === "manual" ? styles.modeTabActive : ""}`}
+              onClick={() => handleSwitchMode("manual")}
+            >
+              Cari Manual
+            </button>
+          </div>
+
+          {detectionNotice && inputMode !== "manual" && (
+            <div className={styles.cameraErrorBanner} role="alert">
+              <div className={styles.warningIcon}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </div>
+              <div className={styles.cameraErrorBody}>
+                <h4>Makanan Tidak Terdeteksi</h4>
+                <p>{detectionNotice}</p>
+                <div className={styles.cameraErrorActions}>
+                  <button
+                    type="button"
+                    className={styles.nativeCaptureBtn}
+                    onClick={() => handleSwitchMode("manual")}
+                  >
+                    Cari Manual Makanan
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.dismissBannerBtn}
+                    onClick={() => setDetectionNotice(null)}
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -400,73 +525,86 @@ export default function FoodAnalysisPage() {
             </div>
           )}
 
-          {!cameraActive && !selectedImage && !videoSrc && (
+          {inputMode === "manual" ? (
+            <ManualFoodPanel
+              selectedFoodId={manualFood?.id ?? null}
+              onSelectFood={handleSelectManualFood}
+            />
+          ) : (
             <>
-              <div
-                className={`${styles.dropZone} ${dragActive ? styles.dropZoneActive : ""}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragActive(true);
-                }}
-                onDragLeave={() => setDragActive(false)}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <div className={styles.dropIcon}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="17 8 12 3 7 8" />
-                    <line x1="12" y1="3" x2="12" y2="15" />
-                  </svg>
-                </div>
-                <h3>Pilih atau Ambil Foto / Video Makanan</h3>
-                <p>Seret file ke sini, atau gunakan kamera langsung</p>
-                <span className={styles.dropFormats}>
-                  Foto (JPG, PNG, WEBP) maks 10MB atau Video (MP4, WEBM) maks 25MB
-                </span>
-              </div>
+              {!cameraActive && !selectedImage && !videoSrc && (
+                <>
+                  <div
+                    className={`${styles.dropZone} ${dragActive ? styles.dropZoneActive : ""}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragActive(true);
+                    }}
+                    onDragLeave={() => setDragActive(false)}
+                    onDrop={handleDrop}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <div className={styles.dropIcon}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="17 8 12 3 7 8" />
+                        <line x1="12" y1="3" x2="12" y2="15" />
+                      </svg>
+                    </div>
+                    <h3>Pilih atau Ambil Foto / Video Makanan</h3>
+                    <p>Seret file ke sini, gunakan kamera langsung, atau tab Cari Manual</p>
+                    <span className={styles.dropFormats}>
+                      Foto (JPG, PNG, WEBP) maks 10MB atau Video (MP4, WEBM) maks 25MB
+                    </span>
+                  </div>
 
-              <div className={styles.uploadButtons}>
-                <button className={styles.cameraBtn} onClick={handleOpenCamera}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                    <circle cx="12" cy="13" r="4" />
-                  </svg>
-                  Buka Kamera Real-Time
-                </button>
-                <button className={styles.uploadBtn} onClick={() => fileInputRef.current?.click()}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                    <circle cx="8.5" cy="8.5" r="1.5" />
-                    <polyline points="21 15 16 10 5 21" />
-                  </svg>
-                  Pilih dari Galeri
-                </button>
-              </div>
+                  <div className={styles.uploadButtons}>
+                    <button className={styles.cameraBtn} onClick={handleOpenCamera}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                        <circle cx="12" cy="13" r="4" />
+                      </svg>
+                      Buka Kamera Real-Time
+                    </button>
+                    <button className={styles.uploadBtn} onClick={() => fileInputRef.current?.click()}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                        <circle cx="8.5" cy="8.5" r="1.5" />
+                        <polyline points="21 15 16 10 5 21" />
+                      </svg>
+                      Pilih dari Galeri
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {cameraActive && (
+                <CameraScanner
+                  onClose={() => {
+                    setCameraActive(false);
+                    setInputMode("upload");
+                  }}
+                  onPickGallery={() => {
+                    setCameraActive(false);
+                    setInputMode("upload");
+                    fileInputRef.current?.click();
+                  }}
+                  onError={setCameraError}
+                  onSnapshot={handleCameraSnapshot}
+                />
+              )}
+
+              {!cameraActive && !selectedImage && videoSrc && (
+                <VideoScanner
+                  videoSrc={videoSrc}
+                  videoFile={videoFile}
+                  onCaptureFrame={handleVideoCapture}
+                  onSelectDish={handleSelectVideoDish}
+                  onOpenCamera={handleOpenCamera}
+                  onReset={resetAll}
+                />
+              )}
             </>
-          )}
-
-          {cameraActive && (
-            <CameraScanner
-              onClose={() => setCameraActive(false)}
-              onPickGallery={() => {
-                setCameraActive(false);
-                fileInputRef.current?.click();
-              }}
-              onError={setCameraError}
-              onSnapshot={handleCameraSnapshot}
-            />
-          )}
-
-          {!cameraActive && !selectedImage && videoSrc && (
-            <VideoScanner
-              videoSrc={videoSrc}
-              videoFile={videoFile}
-              onCaptureFrame={handleVideoCapture}
-              onSelectDish={handleSelectVideoDish}
-              onOpenCamera={handleOpenCamera}
-              onReset={resetAll}
-            />
           )}
         </div>
 
@@ -477,6 +615,9 @@ export default function FoodAnalysisPage() {
             activeIndex={activeDetIndex}
             isAnalyzing={isAnalyzing}
             selectedImage={selectedImage}
+            inputMode={inputMode}
+            portionGrams={manualFood ? manualPortionGrams : null}
+            onAdjustPortion={manualFood ? handleAdjustManualPortion : undefined}
             onSelectDetection={handleSelectDetection}
             onReset={resetAll}
           />

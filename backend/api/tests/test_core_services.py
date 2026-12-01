@@ -38,9 +38,10 @@ def _make_sample_jpeg_data_uri() -> str:
 
 class TestSecurityAndCoreFixes(unittest.TestCase):
     def setUp(self):
-        from django.core.cache import cache
+        from django.core.cache import cache, caches
 
         cache.clear()
+        caches["auth_revocations"].clear()
         self.client = APIClient()
         self.patient_a = SupabaseUser({"id": "user-a", "username": "alice", "email": "a@test.id", "full_name": "Alice"})
         self.patient_b = SupabaseUser({"id": "user-b", "username": "bob", "email": "b@test.id", "full_name": "Bob"})
@@ -138,30 +139,51 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(len(doc_rows), 2)
 
     @patch("api.services.consultation_service.ConsultationMessageModel.create")
+    @patch("api.services.consultation_service.ConsultationModel.delete", return_value=True)
+    @patch("api.services.consultation_service.ConsultationModel.claim_if_unclaimed")
     @patch("api.services.consultation_service.ConsultationModel.update")
     @patch("api.services.consultation_service.ConsultationModel.find_by_id")
     def test_update_consultation_derives_handled_by_from_authenticated_nutritionist(
-        self, mock_find, mock_update, mock_closing_create
+        self, mock_find, mock_update, mock_claim, mock_del_c, mock_msg_create
     ):
         mock_find.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending"}
+        mock_claim.side_effect = lambda cid, payload: {"id": cid, **payload}
         mock_update.side_effect = lambda cid, payload: {"id": cid, **payload}
+        mock_msg_create.return_value = {"id": "m-auto", "message": "Halo!", "sent_at": "2026-11-30T12:00:00Z"}
+
         res = ConsultationService.update_consultation("c-a", {"handled_by": "Fake Doctor"}, self.nutritionist)
         self.assertEqual(res["handled_by"], "Dr. Sarah")
+        self.assertIn("welcome_message", res)
+        self.assertEqual(mock_msg_create.call_count, 1)
 
-        # Second nutritionist cannot hijack an already-claimed consultation
+        # Concurrent claim race (0 rows matched in claim_if_unclaimed) must raise PermissionError
+        mock_claim.side_effect = None
+        mock_claim.return_value = {}
+        with self.assertRaises(PermissionError):
+            ConsultationService.update_consultation("c-a", {"handled_by": ""}, self.nutritionist)
+
+        # Second nutritionist cannot hijack, overwrite notes, complete, or delete Dr. Sarah's consultation
         other_doc = AhliGiziUser({"id": "doc-2", "username": "drbudi", "email": "b@test.id", "full_name": "Dr. Budi"})
         mock_find.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending", "handled_by": "Dr. Sarah"}
+        for forbidden_payload in (
+            {"handled_by": "auto"},
+            {"nutritionist_notes": "Timpa catatan Dr. Sarah"},
+            {"status": "completed", "nutritionist_notes": "Tutup paksa"},
+        ):
+            with self.assertRaises(PermissionError):
+                ConsultationService.update_consultation("c-a", forbidden_payload, other_doc)
         with self.assertRaises(PermissionError):
-            ConsultationService.update_consultation("c-a", {"handled_by": "auto"}, other_doc)
+            ConsultationService.delete_consultation("c-a", other_doc)
 
-        # Completing an open consultation emits closing message once; re-completing does not duplicate
-        mock_closing_create.return_value = {"id": "m-close", "message": "ok", "sent_at": "2026-11-30T12:00:00Z"}
+        # Owning nutritionist completing emits closing message once; re-completing does not duplicate
         ConsultationService.update_consultation("c-a", {"status": "completed", "nutritionist_notes": "Baik"}, self.nutritionist)
-        self.assertEqual(mock_closing_create.call_count, 1)
+        self.assertEqual(mock_msg_create.call_count, 2)
 
         mock_find.return_value = {"id": "c-a", "user_id": "user-a", "status": "completed", "handled_by": "Dr. Sarah"}
         ConsultationService.update_consultation("c-a", {"status": "completed", "nutritionist_notes": "Revisi"}, self.nutritionist)
-        self.assertEqual(mock_closing_create.call_count, 1)
+        self.assertEqual(mock_msg_create.call_count, 2)
+        self.assertTrue(ConsultationService.delete_consultation("c-a", self.nutritionist))
+        mock_del_c.assert_called_once_with("c-a")
 
     @patch("api.services.consultation_service.FoodRecordModel.find_by_user", return_value=[])
     @patch("api.services.profile_service.UserModel.find_by_id")
@@ -188,21 +210,31 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
     @patch("api.services.coach_chat_service.ConsultationMessageModel.create")
     @patch("api.services.coach_chat_service.ConsultationModel.find_by_id")
     def test_chat_derives_sender_from_role_and_blocks_other_patient(self, mock_find_c, mock_create):
-        mock_find_c.return_value = {"id": "c-a", "user_id": "user-a"}
+        other_doc = AhliGiziUser({"id": "doc-2", "username": "drbudi", "email": "b@test.id", "full_name": "Dr. Budi"})
+        mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending", "handled_by": ""}
         mock_create.side_effect = lambda row: {"id": "m1", "sent_at": "2026-11-28T00:00:00Z", **row}
 
         with self.assertRaises(PermissionError):
             CoachChatService.send_chat("c-a", self.patient_b, "spoofed")
 
+        # Nutritionist must claim consultation before sending chat
+        with self.assertRaises(PermissionError):
+            CoachChatService.send_chat("c-a", self.nutritionist, "Belum diklaim")
+
         msg = CoachChatService.send_chat("c-a", self.patient_a, "Halo dok")
         self.assertEqual(msg["sender"], "user")
+
+        mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending", "handled_by": "Dr. Sarah"}
+        with self.assertRaises(PermissionError):
+            CoachChatService.send_chat("c-a", other_doc, "Intervensi dokter lain")
+
         doc_msg = CoachChatService.send_chat("c-a", self.nutritionist, "Halo pasien")
         self.assertEqual(doc_msg["sender"], "nutritionist")
 
     @patch("api.services.coach_chat_service.ConsultationModel.find_by_id")
     def test_chat_rejects_completed_and_cancelled_consultations(self, mock_find_c):
         for closed_status in ("completed", "cancelled"):
-            mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": closed_status}
+            mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": closed_status, "handled_by": "Dr. Sarah"}
             with self.assertRaises(ValueError):
                 CoachChatService.send_chat("c-a", self.patient_a, "Masih bisa kirim?")
             with self.assertRaises(ValueError):
@@ -214,14 +246,17 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
     def test_delete_chat_enforces_sender_ownership_and_blocks_closed_consultations(
         self, mock_find_m, mock_find_c, mock_del
     ):
-        mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending"}
+        other_doc = AhliGiziUser({"id": "doc-2", "username": "drbudi", "email": "b@test.id", "full_name": "Dr. Budi"})
+        mock_find_c.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending", "handled_by": "Dr. Sarah"}
         mock_find_m.return_value = {"id": "m1", "consultation_id": "c-a", "sender": "nutritionist"}
 
-        # Patient must NOT delete nutritionist's message
+        # Patient and non-owning nutritionist must NOT delete Dr. Sarah's message
         with self.assertRaises(PermissionError):
             CoachChatService.delete_chat("m1", self.patient_a)
+        with self.assertRaises(PermissionError):
+            CoachChatService.delete_chat("m1", other_doc)
 
-        # Nutritionist CAN delete own message while consultation is pending
+        # Owning nutritionist CAN delete own message while consultation is pending
         self.assertTrue(CoachChatService.delete_chat("m1", self.nutritionist))
         mock_del.assert_called_once_with("m1")
 
@@ -456,10 +491,13 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             resp = getattr(self.client, method)(path, payload, format="json")
             self.assertEqual(resp.status_code, 403, f"Nutritionist must get 403 on {method.upper()} {path}")
 
+    @patch("api.services.analysis_service.ImageModel.find_by_id_and_user", return_value=None)
     @patch("api.services.analysis_service.ImageModel.delete", return_value=True)
     @patch("api.services.analysis_service.FoodRecordModel.delete", return_value=True)
     @patch("api.services.analysis_service.FoodRecordModel.find_by_id_and_user")
-    def test_delete_food_record_returns_404_when_missing_and_empty_204_when_deleted(self, mock_find, mock_del, mock_img_del):
+    def test_delete_food_record_returns_404_when_missing_and_empty_204_when_deleted(
+        self, mock_find, mock_del, mock_img_del, _mock_img_find
+    ):
         self.client.force_authenticate(user=self.patient_a)
 
         mock_find.return_value = None
@@ -483,21 +521,22 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
     # ── PredictionService.chat returns full session & batch-inserts ──
     @patch("api.services.prediction_service.CoachSessionModel.update")
     @patch("api.services.prediction_service.CoachMessageModel.create_many")
-    @patch("api.services.prediction_service.PredictionService._call_gemini", return_value="Halo sehat!")
+    @patch("api.services.prediction_service.call_ninerouter", return_value="Halo sehat!")
     @patch("api.services.prediction_service.PredictionService._build_nutrition_context")
     @patch("api.services.prediction_service.CoachMessageModel.find_by_session", return_value=[])
     @patch("api.services.prediction_service.CoachSessionModel.find_by_id_and_user")
     def test_prediction_chat_returns_full_session_and_persists_synchronously(
-        self, mock_sess, _mock_msgs, mock_nut, _mock_gem, mock_create_many, mock_update
+        self, mock_sess, _mock_msgs, mock_nut, mock_9r, mock_create_many, mock_update
     ):
         mock_sess.return_value = {"id": "s1", "user_id": "user-a", "title": "New Consultation"}
         mock_nut.return_value = {"target_calories": 2000, "total_cal": 0, "total_protein": 0, "total_carbs": 0, "total_fat": 0}
         mock_create_many.side_effect = lambda rows: rows
         mock_update.return_value = {"id": "s1", "user_id": "user-a", "title": "Analisis nutrisi hari ini", "updated_at": "2026-11-28T00:00:00Z"}
 
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key", "NINEROUTER_API_KEY": ""}):
+        with patch.dict("os.environ", {"NINEROUTER_API_KEY": "nr-test", "OPENROUTER_API_KEY": ""}):
             out = PredictionService.chat("user-a", "s1", "Analisis nutrisi hari ini")
 
+        mock_9r.assert_called_once()
         self.assertEqual(out["session"]["title"], "Analisis nutrisi hari ini")
         self.assertIn("updated_at", out["session"])
         self.assertEqual(mock_create_many.call_count, 1)
@@ -508,32 +547,31 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
 
     @patch("api.services.prediction_service.CoachSessionModel.update")
     @patch("api.services.prediction_service.CoachMessageModel.create_many")
-    @patch("api.services.prediction_service.PredictionService._call_gemini")
+    @patch("api.services.prediction_service.call_openrouter")
     @patch("api.services.prediction_service.call_ninerouter", return_value="Halo dari 9Router!")
     @patch("api.services.prediction_service.PredictionService._build_nutrition_context")
     @patch("api.services.prediction_service.CoachMessageModel.find_by_session", return_value=[])
     @patch("api.services.prediction_service.CoachSessionModel.find_by_id_and_user")
-    def test_prediction_chat_prioritizes_9router_over_gemini(
-        self, mock_sess, _mock_msgs, mock_nut, mock_9r, mock_gem, mock_create_many, mock_update
+    def test_prediction_chat_prioritizes_9router_over_openrouter(
+        self, mock_sess, _mock_msgs, mock_nut, mock_9r, mock_or, mock_create_many, mock_update
     ):
         mock_sess.return_value = {"id": "s1", "user_id": "user-a", "title": "Sesi NutriCoach"}
         mock_nut.return_value = {"target_calories": 2000, "total_cal": 0, "total_protein": 0, "total_carbs": 0, "total_fat": 0}
         mock_create_many.side_effect = lambda rows: rows
         mock_update.return_value = {"id": "s1", "user_id": "user-a", "title": "Menu sehat", "updated_at": "2026-11-28T00:00:00Z"}
 
-        with patch.dict("os.environ", {"NINEROUTER_API_KEY": "nr-test", "GEMINI_API_KEY": "gem-test"}):
+        with patch.dict("os.environ", {"NINEROUTER_API_KEY": "nr-test", "OPENROUTER_API_KEY": "or-test"}):
             out = PredictionService.chat("user-a", "s1", "Menu sehat")
 
         mock_9r.assert_called_once()
-        mock_gem.assert_not_called()
+        mock_or.assert_not_called()
         self.assertEqual(mock_update.call_args[0][1]["title"], "Menu sehat")
         self.assertIn("Halo dari 9Router!", out["reply"])
 
-    @patch("api.services.detection_nutrition._call_gemini_nutrition")
-    @patch("api.services.detection_nutrition._call_gemini_portion")
+    @patch("api.services.detection_nutrition.call_openrouter")
     @patch("api.services.detection_nutrition.call_ninerouter")
     def test_detection_nutrition_prioritizes_9router_for_portion_and_fallback(
-        self, mock_9r, mock_gem_portion, mock_gem_nut
+        self, mock_9r, mock_or
     ):
         from api.services.detection_nutrition import estimate_portion_and_extras, get_nutrition_from_ai
 
@@ -542,7 +580,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             '{"food_name": "Bakso", "food_portion": {"serving_size": 1, "serving_unit": "porsi"}, "food_nutrition": {"calories": 320, "protein": 18, "carbs": 24, "fat": 15, "fiber": 2, "sugar": 1}}',
         ]
         img = Image.new("RGB", (32, 32), color=(200, 100, 50))
-        with patch.dict("os.environ", {"NINEROUTER_API_KEY": "nr-test", "GEMINI_API_KEY": "gem-test"}):
+        with patch.dict("os.environ", {"NINEROUTER_API_KEY": "nr-test", "OPENROUTER_API_KEY": "or-test"}):
             portion = estimate_portion_and_extras("Bakso", img)
             nutrition = get_nutrition_from_ai("Bakso")
 
@@ -550,8 +588,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertIsNotNone(mock_9r.call_args_list[0].kwargs.get("image_bytes"))
         self.assertEqual(nutrition["source"], "ai_9router")
         self.assertEqual(nutrition["calories"], 320.0)
-        mock_gem_portion.assert_not_called()
-        mock_gem_nut.assert_not_called()
+        mock_or.assert_not_called()
 
     def test_ai_router_multimodal_falls_back_to_text_only(self):
         import requests as req_mod
@@ -784,7 +821,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             {"sender": "user", "message": "Halo kawan"},
             {"sender": "ai", "message": "Halo!"},
         ]
-        filtered_msgs, _ = PredictionService._build_chat_prompts(mock_nut.return_value, poisoned, "Tips sarapan")
+        filtered_msgs = PredictionService._build_chat_prompts(mock_nut.return_value, poisoned, "Tips sarapan")
         self.assertEqual(len(filtered_msgs), 4)  # system + clean greeting pair + current user message
         self.assertEqual(filtered_msgs[1], {"role": "user", "content": "Halo kawan"})
         self.assertEqual(filtered_msgs[2], {"role": "assistant", "content": "Halo!"})
@@ -1072,6 +1109,259 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             ConsultationService.create_consultation("user-a", "Butuh bantuan gizi")
         self.assertIsNone(app_cache.get(app_cache.key_consultations_list()))
         self.assertIsNone(app_cache.get(app_cache.key_user_consultations("user-a")))
+
+    def test_open_consultations_never_dropped_and_nutritionist_login_surfaces_db_outage(self):
+        from api.models import ConsultationModel
+
+        with patch(
+            "api.models.consultation_model.supabase.select",
+            side_effect=[
+                [{"id": "open-old", "status": "pending", "created_at": "2026-11-01T00:00:00Z"}],
+                [{"id": "done-new", "status": "completed", "created_at": "2026-11-30T00:00:00Z"}],
+            ],
+        ) as mock_sel:
+            rows = ConsultationModel.find_all()
+            self.assertEqual([r["id"] for r in rows], ["done-new", "open-old"])
+            self.assertEqual(mock_sel.call_args_list[0][0][1]["status"], "eq.pending")
+            self.assertEqual(mock_sel.call_args_list[1][0][1]["status"], "in.(completed,cancelled)")
+
+        with patch("api.services.auth_service.supabase.select", side_effect=RuntimeError("Supabase down")):
+            resp = self.client.post("/api/auth/login/", {"username": "drsarah", "password": "pw"}, format="json")
+        self.assertEqual(resp.status_code, 500)
+
+    def test_audit_hardening_proxy_throttle_unsigned_tokens_revocation_isolation_and_image_caps(self):
+        from django.core.cache import cache
+        from django.test import override_settings
+        from api.services.analysis_service import _store_food_image
+        from api.supabase_auth import sign_user_token
+
+        # 1. Spoofed X-Forwarded-For must NOT bypass LoginRateThrottle when DEBUG=False
+        with override_settings(DEBUG=False, TRUSTED_PROXY_SECRET="s3cr3t"):
+            with patch("api.services.auth_service.AuthService.login", side_effect=ValueError("Salah")):
+                statuses = [
+                    self.client.post(
+                        "/api/auth/login/",
+                        {"username": f"user{i}", "password": "wrong"},
+                        format="json",
+                        HTTP_X_FORWARDED_FOR=f"203.0.113.{i}",
+                    ).status_code
+                    for i in range(11)
+                ]
+            self.assertEqual(statuses[:10], [401] * 10)
+            self.assertEqual(statuses[10], 429)
+
+            # Trusted proxy secret honors forwarded client IPs without cross-user lockout,
+            # while per-account throttle still blocks distributed brute force against one username
+            cache.clear()
+            with patch("api.services.auth_service.AuthService.login", side_effect=ValueError("Salah")):
+                per_account_statuses = [
+                    self.client.post(
+                        "/api/auth/login/",
+                        {"username": "drsarah", "password": "wrong"},
+                        format="json",
+                        HTTP_X_FORWARDED_FOR=f"198.51.100.{i}",
+                        HTTP_X_PROXY_SECRET="s3cr3t",
+                    ).status_code
+                    for i in range(16)
+                ]
+            self.assertEqual(per_account_statuses[:15], [401] * 15)
+            self.assertEqual(per_account_statuses[15], 429)
+
+        # 7. Unsigned/random token must be rejected with 401 without querying Supabase
+        with patch("api.supabase_auth.supabase.select") as mock_supa:
+            resp_bad = self.client.get("/api/profile/", HTTP_AUTHORIZATION="Token random-unsigned-token-xyz")
+        self.assertEqual(resp_bad.status_code, 401)
+        mock_supa.assert_not_called()
+
+        # 8. Revoked tokens live in dedicated cache and survive default cache clears/evictions
+        tok = sign_user_token("user-a")
+        self.assertEqual(verify_user_token(tok), "user-a")
+        AuthService.logout(self.patient_a, tok)
+        cache.clear()
+        self.assertIsNone(verify_user_token(tok))
+
+        # 9. Image decompression bomb and oversized base64 data URI must fail with ValueError
+        with patch("PIL.Image.open", side_effect=Image.DecompressionBombError("too many pixels")):
+            with self.assertRaises(ValueError):
+                DetectionService.load_image(b"\x89PNG\r\n\x1a\nfake")
+            with self.assertRaises(ValueError):
+                _store_food_image("user-a", _make_sample_jpeg_data_uri())
+
+        oversized_uri = "data:image/jpeg;base64," + ("A" * 14_000_001)
+        with self.assertRaises(ValueError):
+            _store_food_image("user-a", oversized_uri)
+
+    def test_audit_scale_ai_timeout_uuid_ownership_counts_storage_and_password_policy(self):
+        import requests as req_mod
+        from unittest.mock import MagicMock
+        from api.models.validated_food_model import ValidatedFoodModel
+        from api.services.ai_router import call_openai_chat
+        from api.services.analysis_service import _store_food_image
+
+        # 11. Multimodal timeout must short-circuit without retrying text-only on the same dead gateway
+        mock_session = MagicMock()
+        mock_session.post.side_effect = req_mod.Timeout("gateway stalled")
+        with patch("api.services.ai_router._get_session", return_value=mock_session):
+            self.assertIsNone(
+                call_openai_chat(
+                    "http://127.0.0.1:20128/v1",
+                    "nr-test",
+                    "jimamet-ai",
+                    [{"role": "user", "content": "Estimasi"}],
+                    image_bytes=b"img",
+                )
+            )
+        self.assertEqual(mock_session.post.call_count, 1)
+
+        # 12. UUID ownership survives doctor name rename and blocks another doctor with the same name
+        renamed_doc1 = AhliGiziUser({"id": "doc-1", "username": "drsarah", "full_name": "Dr. Sarah, M.Gizi"})
+        same_name_doc2 = AhliGiziUser({"id": "doc-2", "username": "drsarah2", "full_name": "Dr. Sarah"})
+        owned_row = {
+            "id": "c-uuid",
+            "user_id": "user-a",
+            "status": "pending",
+            "handled_by": "Dr. Sarah",
+            "handled_by_id": "doc-1",
+        }
+        with (
+            patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value=owned_row),
+            patch("api.services.consultation_service.ConsultationModel.update", side_effect=lambda cid, p: {**owned_row, **p}),
+        ):
+            updated = ConsultationService.update_consultation("c-uuid", {"nutritionist_notes": "Tetap aman"}, renamed_doc1)
+            self.assertEqual(updated["nutritionist_notes"], "Tetap aman")
+            with self.assertRaises(PermissionError):
+                ConsultationService.update_consultation("c-uuid", {"nutritionist_notes": "Dibajak"}, same_name_doc2)
+
+        # 13. count_by_status uses exact HEAD counts (past 1000 rows) and fast camera cache expires by TTL
+        orig_fb = ValidatedFoodModel._use_sqlite_fallback
+        try:
+            ValidatedFoodModel._use_sqlite_fallback = False
+            with (
+                patch("api.models.validated_food_model.settings.SUPABASE_REST_URL", "https://example.supabase.co/rest/v1"),
+                patch("api.models.validated_food_model.settings.SUPABASE_KEY", "k"),
+                patch("api.models.validated_food_model.supabase.count", side_effect=[12, 1450, 3]) as mock_cnt,
+            ):
+                counts = ValidatedFoodModel.count_by_status()
+            self.assertEqual(counts, {"pending": 12, "approved": 1450, "rejected": 3})
+            self.assertEqual(mock_cnt.call_count, 3)
+        finally:
+            ValidatedFoodModel._use_sqlite_fallback = orig_fb
+
+        DetectionService.clear_fast_cache()
+        DetectionService._fast_nutrition_cache["uji_ttl"] = (0.0, {"calories": 1.0, "source": "stale"})
+        with (
+            patch("api.services.food_catalog_service.FoodCatalogService.find_approved_match", return_value=None),
+            patch("api.services.nutrition_retrieval_service.NutritionRetrievalService.retrieve", return_value=None),
+        ):
+            fresh = DetectionService.get_fast_nutrition("uji_ttl")
+        self.assertEqual(fresh["source"], "unmatched")
+
+        # 14. External image URLs rejected; deleting food record cleans Supabase Storage object
+        with patch("api.services.analysis_service.supabase.base_url", "https://example.supabase.co"):
+            with self.assertRaises(ValueError):
+                _store_food_image("user-a", "https://evil.example/tracker.png")
+            own_url = "https://example.supabase.co/storage/v1/object/public/food-images/user-a/pic.jpg"
+            self.assertEqual(_store_food_image("user-a", own_url), own_url)
+
+            with (
+                patch(
+                    "api.services.analysis_service.FoodRecordModel.find_by_id_and_user",
+                    return_value={"id": "r1", "image_id": "img-1", "recorded_at": "2026-11-30T10:00:00Z"},
+                ),
+                patch("api.services.analysis_service.FoodRecordModel.delete", return_value=True),
+                patch(
+                    "api.services.analysis_service.ImageModel.find_by_id_and_user",
+                    return_value={"id": "img-1", "file_path": own_url},
+                ),
+                patch("api.services.analysis_service.ImageModel.delete", return_value=True),
+                patch("api.services.analysis_service.supabase.delete_storage", return_value=True) as mock_del_store,
+            ):
+                AnalysisService.delete_food_record("user-a", "r1")
+            mock_del_store.assert_called_once_with("food-images", "user-a/pic.jpg")
+
+        # 16. Common password rejected on register; unknown username still invokes verify_password timing guard
+        with self.assertRaises(ValueError):
+            AuthService.register("alice_ok", "alice@test.id", "password")
+
+        with (
+            patch("api.services.auth_service.supabase.select", return_value=[]),
+            patch("api.services.auth_service.UserModel.find_by_username", return_value=None),
+            patch("api.services.auth_service.verify_password", return_value=False) as mock_verify,
+        ):
+            with self.assertRaises(ValueError):
+                AuthService.login("nobody_exists", "SomePass1!")
+        mock_verify.assert_called_once()
+
+    def test_vps_readiness_validated_foods_and_mobile_proxy_throttle(self):
+        from django.test import override_settings
+        from rest_framework.settings import api_settings
+        from rest_framework.test import APIRequestFactory
+        from api.throttles import TrustedAnonRateThrottle
+
+        # 1. Behind Nginx (NUM_PROXIES=1) with TRUSTED_PROXY_SECRET set:
+        #    - Next.js proxy with valid secret uses forwarded client IP
+        #    - Mobile client without secret uses DRF NUM_PROXIES rightmost IP (not 127.0.0.1 and not spoofed left IP)
+        #    - With NUM_PROXIES=0 and no secret, XFF is never trusted
+        rf = APIRequestFactory()
+        throttle = TrustedAnonRateThrottle()
+        with override_settings(TRUSTED_PROXY_SECRET="s3cr3t"):
+            with patch.object(api_settings, "NUM_PROXIES", 1):
+                req_web = rf.post(
+                    "/api/auth/login/",
+                    REMOTE_ADDR="127.0.0.1",
+                    HTTP_X_PROXY_SECRET="s3cr3t",
+                    HTTP_X_FORWARDED_FOR="198.51.100.99, 203.0.113.10",
+                )
+                self.assertEqual(throttle.get_ident(req_web), "203.0.113.10")
+
+                req_mobile = rf.post(
+                    "/api/auth/login/",
+                    REMOTE_ADDR="127.0.0.1",
+                    HTTP_X_FORWARDED_FOR="198.51.100.99, 198.51.100.7",
+                )
+                self.assertEqual(throttle.get_ident(req_mobile), "198.51.100.7")
+
+            with patch.object(api_settings, "NUM_PROXIES", 0):
+                req_direct = rf.post(
+                    "/api/auth/login/",
+                    REMOTE_ADDR="127.0.0.1",
+                    HTTP_X_FORWARDED_FOR="198.51.100.99",
+                )
+                self.assertEqual(throttle.get_ident(req_direct), "127.0.0.1")
+
+        # 2. Readiness endpoint surfaces validated_foods_cloud without breaking ready status on missing table
+        def fake_select(table, _params):
+            if table == "validated_foods":
+                raise RuntimeError("404 relation does not exist")
+            return [{"id": SAMPLE_UUID}]
+
+        with (
+            patch("api.controllers.auth_controller.os.path.exists", return_value=True),
+            patch("api.controllers.auth_controller.supabase.select", side_effect=fake_select),
+        ):
+            resp = self.client.get("/api/ready/")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ready")
+        self.assertTrue(body["checks"]["supabase"])
+        self.assertFalse(body["checks"]["validated_foods_cloud"])
+
+        # 3. PyTorch CPU thread cap helper applies TORCH_NUM_THREADS once (CI-safe without torch installed)
+        from unittest.mock import MagicMock
+
+        orig_configured = DetectionService._torch_configured
+        fake_torch = MagicMock()
+        try:
+            DetectionService._torch_configured = False
+            with (
+                patch.dict("os.environ", {"TORCH_NUM_THREADS": "2"}),
+                patch.dict("sys.modules", {"torch": fake_torch}),
+            ):
+                DetectionService._configure_torch_threads()
+                DetectionService._configure_torch_threads()
+            fake_torch.set_num_threads.assert_called_once_with(2)
+        finally:
+            DetectionService._torch_configured = orig_configured
 
 
 if __name__ == "__main__":

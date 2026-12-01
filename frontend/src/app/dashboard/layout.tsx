@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -75,7 +75,7 @@ export default function DashboardLayout({
   const [ready, setReady] = useState(false);
   const [authError, setAuthError] = useState(false);
 
-  const checkSession = () => {
+  const checkSession = useCallback(() => {
     setAuthError(false);
     apiGetMe()
       .then(({ ok, data }) => {
@@ -97,11 +97,14 @@ export default function DashboardLayout({
       .catch(() => {
         setAuthError(true);
       });
-  };
+  }, [router]);
 
   useEffect(() => {
-    checkSession();
-  }, [router]);
+    const raf = requestAnimationFrame(() => {
+      checkSession();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [checkSession]);
 
   useEffect(() => {
     const onProfileUpdated = (e: Event) => {

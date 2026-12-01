@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════
-   FOOD ANALYSIS PAGE — Styles
+   FOOD ANALYSIS PAGE - Styles
    ═══════════════════════════════════════════════════ */
 
 .page {
@@ -1459,4 +1459,428 @@
 .dismissBannerBtn:hover {
   border-color: var(--outline);
   color: var(--on-surface);
+}
+
+
+/* ── Mode Switcher Tabs & Manual Food Catalog ── */
+.modeTabs {
+  display: flex;
+  gap: 6px;
+  background: var(--surface-container);
+  padding: 5px;
+  border-radius: var(--radius-lg);
+}
+
+.modeTab {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.modeTabActive {
+  background: var(--surface-container-lowest);
+  color: var(--primary-container);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+}
+
+.manualCard {
+  background: var(--surface-container-lowest);
+  border: 1px solid var(--surface-container-high);
+  border-radius: var(--radius-xl);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.manualTopRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.manualCardTitle {
+  font-family: var(--font-headline);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--on-surface);
+  margin: 0;
+}
+
+.manualSearchField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.manualLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.manualInput {
+  height: 48px;
+  padding: 0 14px;
+  border: 1.5px solid var(--surface-container-high);
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  color: var(--on-surface);
+  background: var(--surface-container-low);
+}
+
+.manualInput:focus-visible {
+  outline: 2px solid var(--primary-container);
+  outline-offset: 1px;
+  background: #ffffff;
+}
+
+.quickSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.quickHint {
+  font-size: 13px;
+  color: var(--on-surface-variant);
+  margin: 0;
+}
+
+.quickChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quickChip {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--surface-container-high);
+  background: var(--surface-container-low);
+  color: var(--on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.quickChip:hover {
+  border-color: var(--primary-container);
+  background: rgba(46, 125, 50, 0.08);
+  color: var(--primary-container);
+}
+
+.manualErrorBox {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.manualSuccessBox {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.manualListWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.manualEmptyBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 16px;
+  text-align: center;
+  background: var(--surface-container-low);
+  border-radius: var(--radius-lg);
+}
+
+.manualEmptyText {
+  font-size: 13px;
+  color: var(--on-surface-variant);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.manualItemBtn {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-container-high);
+  background: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.manualItemBtn:hover,
+.manualItemBtnActive {
+  border-color: var(--primary-container);
+  background: rgba(46, 125, 50, 0.06);
+}
+
+.manualItemTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.manualItemName {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--on-surface);
+}
+
+.manualItemCal {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--primary-container);
+  white-space: nowrap;
+}
+
+.manualItemMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.datasetSourceLabel {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--on-surface-variant);
+}
+
+.badgeNutritionist,
+.badgePending,
+.badgeRejected {
+  display: inline-flex;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badgeNutritionist {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.badgePending {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.badgeRejected {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.requestSection {
+  border-top: 1px solid var(--surface-container-high);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.requestHeaderRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.requestPromptText {
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+
+.requestToggleBtn {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--primary-container);
+  background: #ffffff;
+  color: var(--primary-container);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.requestToggleBtn:hover {
+  background: rgba(46, 125, 50, 0.06);
+}
+
+.backInlineBtn {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-container-high);
+  background: var(--surface-container-low);
+  color: var(--on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.backInlineBtn:hover {
+  background: var(--surface-container);
+}
+
+.requestForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.myRequestsBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface-container-low);
+  padding: 12px;
+  border-radius: var(--radius-lg);
+}
+
+.myRequestsTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--on-surface);
+  margin: 0 0 2px;
+}
+
+.myRequestRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--surface-container-high);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+}
+
+.myRequestInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.portionStepperBox {
+  background: var(--surface-container-low);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.portionStepperLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.portionStepperControls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.portionStepBtn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-container-high);
+  background: #ffffff;
+  color: var(--primary-container);
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.portionInput {
+  flex: 1;
+  height: 44px;
+  text-align: center;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-container-high);
+  background: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--on-surface);
+}
+
+.portionPresetsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.portionPresetChip {
+  flex: 1;
+  min-width: 56px;
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-container-high);
+  background: #ffffff;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.portionPresetChipActive {
+  border-color: var(--primary-container);
+  background: rgba(46, 125, 50, 0.1);
+  color: var(--primary-container);
+}
+
+.quickChip:focus-visible,
+.manualItemBtn:focus-visible,
+.requestToggleBtn:focus-visible,
+.backInlineBtn:focus-visible,
+.portionStepBtn:focus-visible,
+.portionInput:focus-visible,
+.portionPresetChip:focus-visible {
+  outline: 2px solid var(--primary-container);
+  outline-offset: 2px;
 }

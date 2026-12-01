@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
+import { shouldUseSecureCookie } from "@/lib/proxy-guard.mjs";
 
 type PortalRole = "ahli_gizi" | "user";
 
-export const DJANGO_API =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+// Prefer runtime server-only INTERNAL_API_URL so VPS deploys don't bake localhost at build time
+export const DJANGO_API = (
+  process.env.INTERNAL_API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://127.0.0.1:8000/api"
+)
+  .trim()
+  .replace(/\/$/, "");
 
 const USER_TOKEN_COOKIE = "auth_token_user";
 const AG_TOKEN_COOKIE = "auth_token_ag";
@@ -11,12 +18,33 @@ export const AUTH_ROLE_COOKIE = "auth_role";
 const LEGACY_TOKEN_COOKIE = "auth_token";
 const AUTH_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 
-const AUTH_COOKIE_BASE = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax" as const,
-  path: "/",
-};
+function getAuthCookieBase(request?: Request) {
+  return {
+    httpOnly: true,
+    secure: shouldUseSecureCookie(request),
+    sameSite: "lax" as const,
+    path: "/",
+  };
+}
+
+export function buildProxyClientHeaders(request: Request): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const rawXff = request.headers.get("x-forwarded-for");
+  // Take rightmost XFF entry (appended by Nginx/reverse proxy) so clients cannot spoof left-hand IPs
+  const clientIp =
+    rawXff?.split(",").at(-1)?.trim() ||
+    request.headers.get("cf-connecting-ip")?.trim() ||
+    request.headers.get("x-real-ip")?.trim() ||
+    "";
+  if (clientIp) {
+    headers["X-Forwarded-For"] = clientIp;
+  }
+  const secret = process.env.TRUSTED_PROXY_SECRET?.trim();
+  if (secret) {
+    headers["X-Proxy-Secret"] = secret;
+  }
+  return headers;
+}
 
 export async function parseJsonSafe(res: Response) {
   const text = await res.text();
@@ -77,27 +105,29 @@ export function readPortalToken(
 export function setAuthCookies(
   response: NextResponse,
   token: string,
-  role: unknown
+  role: unknown,
+  request?: Request
 ) {
+  const cookieBase = getAuthCookieBase(request);
   const normalized = normalizeAuthRole(role);
   const tokenCookieName =
     normalized === "ahli_gizi" ? AG_TOKEN_COOKIE : USER_TOKEN_COOKIE;
 
   response.cookies.set({
-    ...AUTH_COOKIE_BASE,
+    ...cookieBase,
     name: tokenCookieName,
     value: token,
     maxAge: AUTH_COOKIE_MAX_AGE,
   });
   response.cookies.set({
-    ...AUTH_COOKIE_BASE,
+    ...cookieBase,
     name: AUTH_ROLE_COOKIE,
     value: normalized,
     maxAge: AUTH_COOKIE_MAX_AGE,
   });
   // Clear legacy shared cookie so old single-role sessions cannot bleed across portals
   response.cookies.set({
-    ...AUTH_COOKIE_BASE,
+    ...cookieBase,
     name: LEGACY_TOKEN_COOKIE,
     value: "",
     maxAge: 0,
@@ -106,11 +136,13 @@ export function setAuthCookies(
 
 export function clearAuthCookies(
   response: NextResponse,
-  portal: PortalRole | null = null
+  portal: PortalRole | null = null,
+  request?: Request
 ) {
+  const cookieBase = getAuthCookieBase(request);
   if (!portal || portal === "ahli_gizi") {
     response.cookies.set({
-      ...AUTH_COOKIE_BASE,
+      ...cookieBase,
       name: AG_TOKEN_COOKIE,
       value: "",
       maxAge: 0,
@@ -118,21 +150,21 @@ export function clearAuthCookies(
   }
   if (!portal || portal === "user") {
     response.cookies.set({
-      ...AUTH_COOKIE_BASE,
+      ...cookieBase,
       name: USER_TOKEN_COOKIE,
       value: "",
       maxAge: 0,
     });
   }
   response.cookies.set({
-    ...AUTH_COOKIE_BASE,
+    ...cookieBase,
     name: LEGACY_TOKEN_COOKIE,
     value: "",
     maxAge: 0,
   });
   if (!portal) {
     response.cookies.set({
-      ...AUTH_COOKIE_BASE,
+      ...cookieBase,
       name: AUTH_ROLE_COOKIE,
       value: "",
       maxAge: 0,

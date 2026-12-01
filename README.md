@@ -10,7 +10,7 @@ Jimamet adalah platform pelacakan nutrisi dan konsultasi gizi yang terdiri atas 
 | Web App | Next.js 16 (App Router), React 19, TypeScript, CSS Modules |
 | Mobile App | React Native, Expo 58, Expo Router, TypeScript |
 | Basis Data | Supabase (PostgreSQL, UUID primary key, Row Level Security) |
-| AI Chat & Estimasi | 9Router lokal (`oc/nemotron-3.5-super-vl-free`), fallback Gemini & OpenRouter |
+| AI Chat & Estimasi | 9Router lokal (`oc/nemotron-3.5-super-vl-free`), fallback opsional OpenRouter |
 | AI Vision | Ultralytics YOLOv8 (`backend/ml_models/JIMAMET_MODEL.pt`) + pencocokan TF-IDF gizi makanan Indonesia |
 
 ## Ruang Lingkup Fitur
@@ -27,9 +27,9 @@ Jimamet adalah platform pelacakan nutrisi dan konsultasi gizi yang terdiri atas 
 ## Prasyarat
 
 - Node.js 20 atau lebih baru dan npm
-- Python 3.10 atau lebih baru
+- Python 3.12 atau lebih baru (syarat Django 6.0)
 - Proyek Supabase (Project URL dan `service_role` key)
-- Minimal satu penyedia AI: 9Router lokal (`NINEROUTER_API_KEY`), Google Gemini (`GEMINI_API_KEY`), atau OpenRouter (`OPENROUTER_API_KEY`)
+- Penyedia AI utama: 9Router lokal (`NINEROUTER_API_KEY`), dengan fallback opsional OpenRouter (`OPENROUTER_API_KEY`)
 - Berkas bobot YOLOv8 di `backend/ml_models/JIMAMET_MODEL.pt` (atau `best.pt`)
 
 ## Cara Menjalankan Lokal
@@ -45,9 +45,10 @@ cd jimamet3.0
 
 1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).
 2. Buka **SQL Editor**, salin isi berkas `backend/sql/schema_v2.sql`, lalu jalankan (**Run**).
-3. Salin **Project URL** dan **Service Role Key** dari menu **Project Settings > API**.
+3. Untuk pengujian lokal saja, jalankan juga `backend/sql/seed_dev.sql` agar akun ahli gizi contoh tersedia (jangan jalankan `seed_dev.sql` di server produksi).
+4. Salin **Project URL** dan **Service Role Key** dari menu **Project Settings > API**.
 
-Skrip `schema_v2.sql` membuat seluruh tabel, indeks, kebijakan RLS, serta satu akun ahli gizi bawaan.
+Skrip `schema_v2.sql` membuat seluruh tabel, indeks, dan kebijakan RLS tanpa menanam akun bawaan di produksi.
 
 ### 3. Jalankan Backend (Django + Daphne)
 
@@ -80,7 +81,6 @@ NINEROUTER_MODEL=oc/nemotron-3.5-super-vl-free
 NINEROUTER_API_KEY=
 
 # Fallback opsional apabila 9Router tidak aktif
-GEMINI_API_KEY=
 OPENROUTER_API_KEY=
 ```
 
@@ -136,10 +136,63 @@ Pindai kode QR melalui aplikasi Expo Go pada ponsel yang terhubung ke jaringan W
 | `run-mobile.bat` | Menjalankan Expo Metro tersendiri dengan cache bersih |
 | `allow-port-8000.ps1` | Membuka port 8000 dan 8081 pada Windows Firewall khusus profil jaringan *Private* |
 
-## Akun Uji Coba
+## Akun Uji Coba (Lokal Saja)
 
-- Portal Ahli Gizi (`/ahli-gizi`): username `drsarah`, password `Gizi1234!`
+- Portal Ahli Gizi (`/ahli-gizi`): jalankan `backend/sql/seed_dev.sql` khusus di lingkungan lokal untuk membuat akun uji coba `drsarah` / `Gizi1234!`. Di produksi, buat akun ahli gizi sendiri dengan password PBKDF2 unik.
 - Portal Pasien (`/dashboard` & aplikasi mobile): daftar akun baru langsung melalui tab registrasi pada halaman login.
+
+## Deploy di VPS Linux (Ubuntu + Nginx + systemd)
+
+Repositori sudah menyertakan konfigurasi siap pakai di folder `deploy/` (`systemd`, `nginx`, `setup-vps.sh`, dan `redeploy.sh`).
+
+### Cara Cepat (Skrip Otomatis)
+
+1. **Basis data Supabase**:
+   - Proyek baru: jalankan `backend/sql/schema_v2.sql` di Supabase SQL Editor (jangan jalankan `seed_dev.sql` di produksi).
+   - Proyek lama (sudah berisi data): jalankan migrasi idempoten `backend/sql/add_validated_foods.sql` dan `backend/sql/harden_and_index.sql`.
+2. **Clone repo & jalankan setup di VPS Ubuntu (22.04 / 24.04)**:
+   ```bash
+   git clone https://github.com/Cahyooo69/jimamet3.0.git
+   cd jimamet3.0
+   chmod +x deploy/setup-vps.sh deploy/redeploy.sh
+
+   # Mode IP publik (HTTP sementara, Web di port 80 & Mobile API di port 8080):
+   sudo ./deploy/setup-vps.sh
+
+   # Atau langsung mode domain (jika DNS sudah diarahkan ke VPS):
+   # sudo WEB_DOMAIN=domain-anda.com API_DOMAIN=api.domain-anda.com ./deploy/setup-vps.sh
+   ```
+   Skrip otomatis memasang Python 3.12+, Node.js 20+, Redis, Nginx, PyTorch CPU, membangun Next.js, membuat `backend/.env` & `frontend/.env.local` dengan `SECRET_KEY` + `TRUSTED_PROXY_SECRET` acak, serta memasang 3 layanan `systemd` (`jimamet-9router`, `jimamet-backend`, `jimamet-frontend`).
+3. **Lengkapi kredensial & aktifkan 9Router (headless via SSH tunnel)**:
+   - Buka dashboard 9Router secara aman dari laptop Anda tanpa membuka port 20128 ke publik:
+     ```bash
+     ssh -L 20128:127.0.0.1:20128 <user-vps>@<IP_VPS>
+     ```
+     Akses `http://127.0.0.1:20128/dashboard`, hubungkan provider, lalu salin API key ke `NINEROUTER_API_KEY`.
+   - Isi `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_REST_URL`, dan `NINEROUTER_API_KEY` pada `backend/.env`.
+   - Restart layanan dan verifikasi kesiapan:
+     ```bash
+     sudo systemctl restart jimamet-backend jimamet-frontend
+     curl -s -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/api/ready/
+     ```
+     Pastikan respons mengembalikan `"status": "ready"` dengan `"supabase": true`, `"yolo_model": true`, dan `"validated_foods_cloud": true`.
+4. **Koneksi Aplikasi Mobile (`mobile/.env`)**:
+   - Mode IP HTTP sementara (Expo Go): salin `mobile/.env.example` ke `mobile/.env`, isi `EXPO_PUBLIC_API_URL=http://<IP_VPS>:8080/api` dan `EXPO_PUBLIC_WS_URL=ws://<IP_VPS>:8080`.
+   - Mode produksi (APK/AAB rilis): wajib HTTPS (`EXPO_PUBLIC_API_URL=https://api.domain-anda.com/api`, `EXPO_PUBLIC_WS_URL=wss://api.domain-anda.com`).
+5. **Upgrade ke Domain + HTTPS (Certbot)**:
+   Jalankan ulang setup dengan domain, lalu aktifkan TLS:
+   ```bash
+   sudo WEB_DOMAIN=domain-anda.com API_DOMAIN=api.domain-anda.com ./deploy/setup-vps.sh
+   sudo apt install -y certbot python3-certbot-nginx
+   sudo certbot --nginx -d domain-anda.com -d api.domain-anda.com
+   ```
+   Setelah HTTPS aktif, ubah `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, dan `SECURE_SSL_REDIRECT=True` di `backend/.env`, lalu `sudo systemctl restart jimamet-backend`.
+6. **Update kode berikutnya (redeploy)**:
+   ```bash
+   git pull && sudo ./deploy/redeploy.sh
+   ```
+
+*Catatan mode HTTP IP*: unggah foto/video, NutriCoach AI, dan konsultasi ahli gizi berjalan normal di HTTP IP, tetapi browser modern mewajibkan HTTPS untuk akses kamera langsung (`getUserMedia`); fitur kamera langsung browser aktif otomatis setelah domain + Certbot dipasang.
 
 ## Struktur Direktori
 
@@ -251,13 +304,14 @@ Data disimpan pada 8 tabel PostgreSQL di Supabase dengan Row Level Security akti
 ## Pengujian & Verifikasi
 
 ```bash
-# Pengujian backend & integrasi WebSocket (61 test)
+# Pengujian backend & integrasi WebSocket (74 test)
 cd backend
 venv\Scripts\python.exe manage.py test api.tests
 
-# Pemeriksaan tipe ketat & guard proxy pada Web
+# Pemeriksaan tipe ketat, lint, & guard proxy pada Web
 cd frontend
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm run lint
 node --test scripts/test-proxy-guard.mjs
 
 # Pemeriksaan tipe ketat pada Mobile

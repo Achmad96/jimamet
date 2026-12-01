@@ -21,10 +21,6 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(process.cwd()),
   },
-  experimental: {
-    // Prevent Turbopack from spawning hundreds of orphaned postcss.js child processes on Windows
-    turbopackPluginRuntimeStrategy: "workerThreads",
-  },
   allowedDevOrigins: Array.from(new Set(["localhost:3000", "127.0.0.1:3000", ...extraDevOrigins])),
   async headers() {
     return [

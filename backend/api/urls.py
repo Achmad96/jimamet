@@ -21,10 +21,13 @@ urlpatterns = [
     path('profile/', views.get_profile, name='get_profile'),
     path('profile/update/', views.update_profile, name='update_profile'),
 
-    # Food Records
+    # Food Records & Validated Food Catalog
     path('food/', views.list_food_records, name='list_food_records'),
     path('food/create/', views.create_food_record, name='create_food_record'),
     path('food/<uuid:record_id>/delete/', views.delete_food_record, name='delete_food_record'),
+    path('food/catalog/search/', views.search_food_catalog, name='search_food_catalog'),
+    path('food/requests/', views.food_requests_list_create, name='food_requests_list_create'),
+    path('food/requests/<uuid:item_id>/', views.food_request_detail, name='food_request_detail'),
 
     # Dashboard
     path('dashboard/summary/', views.dashboard_summary, name='dashboard_summary'),

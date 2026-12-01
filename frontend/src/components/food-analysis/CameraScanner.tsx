@@ -55,8 +55,10 @@ export function CameraScanner({
   const fpsHistoryRef = useRef<number[]>([]);
   const lastFrameTimeRef = useRef(0);
 
-  resolutionRef.current = resolutionPreset;
-  facingRef.current = cameraFacing;
+  useEffect(() => {
+    resolutionRef.current = resolutionPreset;
+    facingRef.current = cameraFacing;
+  }, [resolutionPreset, cameraFacing]);
 
   const stopHardware = useCallback(() => {
     sessionIdRef.current += 1;

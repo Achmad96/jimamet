@@ -1,0 +1,18 @@
+[Unit]
+Description=Jimamet 9Router AI Gateway (headless loopback)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__APP_USER__
+Group=__APP_GROUP__
+WorkingDirectory=__APP_DIR__/9router
+Environment=PATH=__NODE_BIN__:/usr/local/bin:/usr/bin:/bin
+ExecStart=__APP_DIR__/9router/node_modules/.bin/9router -H 127.0.0.1 -p 20128 --no-browser --skip-update
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

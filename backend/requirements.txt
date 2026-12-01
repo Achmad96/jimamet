@@ -12,19 +12,18 @@ requests>=2.32
 # Environment Variables
 python-dotenv>=1.0
 
-# Google Gemini AI (new SDK — replaces deprecated google-generativeai)
-google-genai>=2.0
-
 # Image Processing
 Pillow>=11.0
 
-# YOLO Object Detection
+# YOLO Object Detection (on CPU-only Linux VPS, install CPU torch first to avoid ~3GB CUDA wheels:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision)
+opencv-python-headless>=4.10
 ultralytics>=8.3
 
 # WebSocket (real-time consultation chat)
 channels>=4.3
 daphne>=4.2
 
-# Production multi-worker scaling (uncomment when setting REDIS_URL)
-# redis>=5.0
-# channels-redis>=4.2
+# Multi-worker cache, throttling, and Channels pub/sub (used when REDIS_URL is set)
+redis>=5.0
+channels-redis>=4.2

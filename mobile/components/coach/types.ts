@@ -1,3 +1,5 @@
+import Colors from '@/constants/Colors';
+
 export const MAX_CONSULTATION_CHAT_LENGTH = 4000;
 export const WS_HEARTBEAT_INTERVAL_MS = 25000;
 export const POLLING_FALLBACK_INTERVAL_MS = 4000;
@@ -146,13 +148,13 @@ export function formatRelativeTime(iso?: string): string {
 
 export function getConsultationStatusMeta(c: Pick<ConsultationItem, 'status' | 'handled_by'>) {
   if (c.status === 'completed') {
-    return { label: 'Selesai', color: '#1b6d24', bg: '#e8f5e9', isClosed: true };
+    return { label: 'Selesai', color: Colors.primary, bg: Colors.primaryLight, isClosed: true };
   }
   if (c.status === 'cancelled') {
-    return { label: 'Dibatalkan', color: '#525b50', bg: '#eeeeee', isClosed: true };
+    return { label: 'Dibatalkan', color: Colors.textMuted, bg: Colors.surface, isClosed: true };
   }
   if (c.handled_by) {
-    return { label: 'Sedang Ditangani', color: '#1565c0', bg: '#e3f2fd', isClosed: false };
+    return { label: 'Sedang Ditangani', color: Colors.info, bg: Colors.infoContainer, isClosed: false };
   }
-  return { label: 'Menunggu Balasan', color: '#b45309', bg: '#fffbeb', isClosed: false };
+  return { label: 'Menunggu Balasan', color: Colors.warning, bg: Colors.warningContainer, isClosed: false };
 }

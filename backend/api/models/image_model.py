@@ -9,6 +9,12 @@ class ImageModel:
     TABLE = "images"
 
     @classmethod
+    def find_by_id_and_user(cls, image_id, user_id) -> dict | None:
+        """Find an image record owned by user_id."""
+        rows = supabase.select(cls.TABLE, {"id": f"eq.{image_id}", "user_id": f"eq.{user_id}"})
+        return rows[0] if rows else None
+
+    @classmethod
     def create(cls, data: dict) -> dict:
         """Insert a new image record."""
         return supabase.insert(cls.TABLE, data)

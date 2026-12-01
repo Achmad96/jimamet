@@ -15,6 +15,10 @@ from typing import Any, Dict, Tuple
 import numpy as np
 from PIL import Image, ImageOps
 
+# Cap decoded image size at 16 MP (~48 MB RGB) to prevent decompression-bomb OOM
+Image.MAX_IMAGE_PIXELS = 16_000_000
+MAX_IMAGE_BASE64_CHARS = 14_000_000
+
 from api.services import detection_nutrition
 
 logger = logging.getLogger(__name__)
@@ -28,19 +32,36 @@ class DetectionService:
     MODEL_PATH = os.path.join(BASE_DIR, "ml_models", "JIMAMET_MODEL.pt")
     model = None
     person_model = None
-    _fast_nutrition_cache: Dict[str, dict] = {}
+    _fast_nutrition_cache: Dict[str, Tuple[float, dict]] = {}
     _fast_cache_lock = threading.Lock()
     _MAX_FAST_CACHE_ENTRIES = 512
+    _FAST_CACHE_TTL_SEC = 60.0
     _model_lock = threading.Lock()
     _person_model_lock = threading.Lock()
     _food_infer_lock = threading.Lock()
     _person_infer_lock = threading.Lock()
+    _torch_configured = False
+
+    @classmethod
+    def _configure_torch_threads(cls) -> None:
+        """Cap PyTorch CPU threads once so YOLO inference does not starve web/WS workers on small VPS."""
+        if cls._torch_configured:
+            return
+        try:
+            import torch
+
+            threads = max(1, int(os.getenv("TORCH_NUM_THREADS", "2")))
+            torch.set_num_threads(threads)
+        except Exception:
+            pass
+        cls._torch_configured = True
 
     @classmethod
     def get_model(cls):
         if cls.model is None:
             with cls._model_lock:
                 if cls.model is None:
+                    cls._configure_torch_threads()
                     candidates = [
                         os.path.join(cls.BASE_DIR, "ml_models", "JIMAMET_MODEL.onnx"),
                         cls.MODEL_PATH,
@@ -119,12 +140,52 @@ class DetectionService:
         return False
 
     @classmethod
-    def get_fast_nutrition(cls, food_name: str) -> dict:
-        """Sub-millisecond cached TF-IDF CSV nutrition lookup for camera/video frames."""
+    def clear_fast_cache(cls) -> None:
         with cls._fast_cache_lock:
-            cached = cls._fast_nutrition_cache.get(food_name)
-            if cached is not None:
-                return dict(cached)
+            cls._fast_nutrition_cache.clear()
+
+    @classmethod
+    def _set_fast_cache(cls, food_name: str, result: dict) -> None:
+        with cls._fast_cache_lock:
+            if len(cls._fast_nutrition_cache) >= cls._MAX_FAST_CACHE_ENTRIES:
+                cls._fast_nutrition_cache.clear()
+            cls._fast_nutrition_cache[food_name] = (time.monotonic(), result)
+
+    @classmethod
+    def get_fast_nutrition(cls, food_name: str) -> dict:
+        """Sub-millisecond cached catalog + TF-IDF CSV nutrition lookup (60s TTL for multi-worker freshness)."""
+        now = time.monotonic()
+        with cls._fast_cache_lock:
+            cached_entry = cls._fast_nutrition_cache.get(food_name)
+            if cached_entry is not None:
+                cached_ts, cached_val = cached_entry
+                if (now - cached_ts) < cls._FAST_CACHE_TTL_SEC:
+                    return dict(cached_val)
+                cls._fast_nutrition_cache.pop(food_name, None)
+
+        try:
+            from api.services.food_catalog_service import FoodCatalogService
+
+            validated = FoodCatalogService.find_approved_match(food_name)
+            if validated:
+                serving = float(validated.get("serving_grams") or 100)
+                scale = serving / 100.0
+                result = {
+                    "calories": round(validated["calories_100g"] * scale, 1),
+                    "protein": round(validated["protein_100g"] * scale, 1),
+                    "carbs": round(validated["carbs_100g"] * scale, 1),
+                    "fat": round(validated["fat_100g"] * scale, 1),
+                    "fiber": round(validated["fiber_100g"] * scale, 1),
+                    "sugar": round(validated["sugar_100g"] * scale, 1),
+                    "serving_size": round(serving),
+                    "serving_unit": "g",
+                    "source": "nutritionist",
+                    "matched_food_name": validated["food_name"],
+                }
+                cls._set_fast_cache(food_name, result)
+                return dict(result)
+        except Exception as e:
+            logger.warning("Fast validated catalog lookup skipped for '%s': %s", food_name, e)
 
         try:
             from api.services.nutrition_retrieval_service import NutritionRetrievalService
@@ -144,10 +205,7 @@ class DetectionService:
                     "source": "csv",
                     "matched_food_name": matched_name,
                 }
-                with cls._fast_cache_lock:
-                    if len(cls._fast_nutrition_cache) >= cls._MAX_FAST_CACHE_ENTRIES:
-                        cls._fast_nutrition_cache.clear()
-                    cls._fast_nutrition_cache[food_name] = result
+                cls._set_fast_cache(food_name, result)
                 return dict(result)
         except Exception as e:
             logger.error("Error during fast nutrition lookup for '%s': %s", food_name, e)
@@ -165,10 +223,7 @@ class DetectionService:
             "source": "unmatched",
             "matched_food_name": clean_name,
         }
-        with cls._fast_cache_lock:
-            if len(cls._fast_nutrition_cache) >= cls._MAX_FAST_CACHE_ENTRIES:
-                cls._fast_nutrition_cache.clear()
-            cls._fast_nutrition_cache[food_name] = result
+        cls._set_fast_cache(food_name, result)
         return dict(result)
 
     @classmethod
@@ -190,23 +245,31 @@ class DetectionService:
             return img, img.width, img.height
 
         if isinstance(image_input, (bytes, bytearray)):
-            raw_img = Image.open(io.BytesIO(image_input))
-            img = ImageOps.exif_transpose(raw_img).convert("RGB")
+            try:
+                raw_img = Image.open(io.BytesIO(image_input))
+                img = ImageOps.exif_transpose(raw_img).convert("RGB")
+            except Image.DecompressionBombError as exc:
+                raise ValueError("Resolusi gambar terlalu besar (maksimal 16 megapiksel).") from exc
             return img, img.width, img.height
 
         if isinstance(image_input, str):
+            if len(image_input) > MAX_IMAGE_BASE64_CHARS:
+                raise ValueError("Ukuran gambar terlalu besar (maksimal 10MB).")
             if image_input.startswith("data:image"):
                 _, base64_str = image_input.split(",", 1)
                 img_bytes = base64.b64decode(base64_str)
                 return cls.load_image(img_bytes)
             try:
                 img_bytes = base64.b64decode(image_input, validate=True)
-                return cls.load_image(img_bytes)
-            except Exception:
-                raise ValueError("Input gambar string harus berupa base64 yang valid.")
+            except Exception as exc:
+                raise ValueError("Input gambar string harus berupa base64 yang valid.") from exc
+            return cls.load_image(img_bytes)
 
-        raw_img = Image.open(image_input)
-        img = ImageOps.exif_transpose(raw_img).convert("RGB")
+        try:
+            raw_img = Image.open(image_input)
+            img = ImageOps.exif_transpose(raw_img).convert("RGB")
+        except Image.DecompressionBombError as exc:
+            raise ValueError("Resolusi gambar terlalu besar (maksimal 16 megapiksel).") from exc
         return img, img.width, img.height
 
     @classmethod

@@ -39,7 +39,7 @@ def verify_user_token(token: str) -> str | None:
     """Verify signed user token and return user_id, or None if invalid/revoked."""
     if not token or not token.startswith("usr_"):
         return None
-    if app_cache.get(app_cache.key_revoked_token(token)):
+    if app_cache.revocation_get(app_cache.key_revoked_token(token)):
         return None
     try:
         unsigned = _USER_SIGNER.unsign(token[4:], max_age=USER_TOKEN_MAX_AGE)
@@ -58,7 +58,7 @@ def verify_nutritionist_token(token: str) -> str | None:
     """Verify signed nutritionist token and return nutritionist_id, or None."""
     if not token or not token.startswith("ag_"):
         return None
-    if app_cache.get(app_cache.key_revoked_token(token)):
+    if app_cache.revocation_get(app_cache.key_revoked_token(token)):
         return None
     try:
         unsigned = _NUTRITIONIST_SIGNER.unsign(token[3:], max_age=NUTRITIONIST_TOKEN_MAX_AGE)
@@ -75,7 +75,7 @@ def sign_ws_token(user) -> str:
 
 
 def verify_ws_token(ws_token: str) -> dict | None:
-    """Verify and consume a signed single-use WebSocket ticket, returning {'id', 'role'} or None."""
+    """Verify and atomically consume a signed single-use WebSocket ticket."""
     if not ws_token:
         return None
     try:
@@ -87,9 +87,8 @@ def verify_ws_token(ws_token: str) -> dict | None:
         if role not in ("user", "nutritionist") or not user_id or not nonce:
             return None
         used_key = app_cache.key_used_ws_token(nonce)
-        if app_cache.get(used_key):
+        if not app_cache.revocation_add(used_key, True, WS_TOKEN_MAX_AGE):
             return None
-        app_cache.set(used_key, True, WS_TOKEN_MAX_AGE)
         return {"id": user_id, "role": role}
     except (BadSignature, SignatureExpired, ValueError):
         return None
@@ -161,7 +160,7 @@ class AhliGiziUser(AnonymousUser):
 class SupabaseTokenAuthentication(BaseAuthentication):
     """
     DRF authentication backend validating signed multi-device tokens (usr_ / ag_)
-    and legacy hex tokens against Supabase, with 5-minute caching.
+    with 5-minute user profile caching and zero DB hits on unsigned/forged tokens.
     """
 
     def authenticate(self, request):
@@ -180,13 +179,10 @@ class SupabaseTokenAuthentication(BaseAuthentication):
         if token.startswith("ag_"):
             return self._authenticate_ahli_gizi(token)
 
-        if token.startswith("ahligizi_"):
-            raise AuthenticationFailed("Token ahli gizi sudah kedaluwarsa. Silakan login ulang.")
-
         if token.startswith("usr_"):
             return self._authenticate_signed_user(token)
 
-        return self._authenticate_legacy_user(token)
+        raise AuthenticationFailed("Token tidak valid atau sudah kedaluwarsa. Silakan login ulang.")
 
     def _authenticate_signed_user(self, token: str):
         user_id = verify_user_token(token)
@@ -202,24 +198,6 @@ class SupabaseTokenAuthentication(BaseAuthentication):
             rows = supabase.select("users", {"id": f"eq.{user_id}"})
             if not rows:
                 raise AuthenticationFailed("Token tidak valid.")
-            user_data = {k: v for k, v in rows[0].items() if k not in ("password", "token")}
-            app_cache.set(cache_key, user_data, app_cache.TTL_AUTH_TOKEN)
-            return (SupabaseUser(user_data), token)
-        except AuthenticationFailed:
-            raise
-        except Exception:
-            raise AuthenticationFailed("Gagal memverifikasi token.")
-
-    def _authenticate_legacy_user(self, token: str):
-        cache_key = app_cache.key_auth_token(token)
-        cached = app_cache.get(cache_key)
-        if cached is not None:
-            return (SupabaseUser(cached), token)
-
-        try:
-            rows = supabase.select("users", {"token": f"eq.{token}"})
-            if not rows:
-                raise AuthenticationFailed("Token tidak valid atau sudah kedaluwarsa.")
             user_data = {k: v for k, v in rows[0].items() if k not in ("password", "token")}
             app_cache.set(cache_key, user_data, app_cache.TTL_AUTH_TOKEN)
             return (SupabaseUser(user_data), token)

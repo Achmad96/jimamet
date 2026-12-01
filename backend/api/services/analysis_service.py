@@ -13,6 +13,10 @@ from datetime import date, datetime, timedelta, timezone
 
 from PIL import Image, ImageOps
 
+# Cap decoded image size at 16 MP (~48 MB RGB) to prevent decompression-bomb OOM
+Image.MAX_IMAGE_PIXELS = 16_000_000
+_MAX_IMAGE_DATA_URI_CHARS = 14_000_000
+
 from api.models import FoodRecordModel, ImageModel
 from api.services.profile_service import ProfileService
 from api.supabase_client import supabase
@@ -62,10 +66,15 @@ def _to_wib_utc_bound(iso_value: str, is_end: bool) -> tuple[str, str]:
     return ("lte" if is_end else "gte"), iso_value
 
 
+def _storage_public_prefix() -> str:
+    base = (supabase.base_url or "").rstrip("/")
+    return f"{base}/storage/v1/object/public/{_FOOD_IMAGES_BUCKET}/" if base else ""
+
+
 def _store_food_image(user_id, image_url: str) -> str | None:
     """
     Persist a food photo cleanly:
-    - If http(s) URL: keep URL directly (bounded to 2048 chars).
+    - If http(s) URL: allow only URLs belonging to our own Supabase food-images bucket.
     - If base64 data URI: compress to <=800px JPEG, upload to Supabase Storage,
       and fall back to compact inline data URI only when <=150 KB.
     """
@@ -74,12 +83,17 @@ def _store_food_image(user_id, image_url: str) -> str | None:
     raw = image_url.strip()
 
     if raw.startswith(("http://", "https://")):
-        return raw[:2048]
+        prefix = _storage_public_prefix()
+        if prefix and raw.startswith(prefix):
+            return raw[:2048]
+        raise ValueError("URL gambar eksternal tidak diizinkan.")
 
     match = _DATA_URI_RE.match(raw)
     if not match:
         logger.warning("Ignoring unsupported image_url format for user_id=%s", user_id)
         return None
+    if len(raw) > _MAX_IMAGE_DATA_URI_CHARS:
+        raise ValueError("Ukuran gambar terlalu besar (maksimal 10MB).")
 
     try:
         decoded = base64.b64decode(match.group(2), validate=True)
@@ -89,6 +103,8 @@ def _store_food_image(user_id, image_url: str) -> str | None:
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=75, optimize=True)
         jpeg_bytes = buf.getvalue()
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Resolusi gambar terlalu besar (maksimal 16 megapiksel).") from exc
     except Exception as e:
         logger.warning("Failed to compress food image: %s", e)
         return None
@@ -246,8 +262,17 @@ class AnalysisService:
 
         image_id = existing.get("image_id")
         if image_id:
+            img_row = None
+            try:
+                img_row = ImageModel.find_by_id_and_user(image_id, user_id)
+            except Exception as e:
+                logger.warning("Failed to inspect image %s for user %s: %s", image_id, user_id, e)
             try:
                 ImageModel.delete(image_id, user_id)
+                file_path = (img_row or {}).get("file_path") or ""
+                prefix = _storage_public_prefix()
+                if prefix and file_path.startswith(prefix):
+                    supabase.delete_storage(_FOOD_IMAGES_BUCKET, file_path[len(prefix):])
             except Exception as e:
                 logger.warning("Failed to delete orphan image %s for user %s: %s", image_id, user_id, e)
 

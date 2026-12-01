@@ -5,7 +5,9 @@ Supports simultaneous multi-device sessions via signed, individually revocable t
 
 import logging
 import re
+from types import SimpleNamespace
 
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 
@@ -25,6 +27,8 @@ from api import cache as app_cache
 logger = logging.getLogger(__name__)
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+# Valid 1,200,000-iteration PBKDF2 dummy hash so unknown usernames take the same CPU time as real accounts
+_DUMMY_PASSWORD_HASH = "pbkdf2_sha256$1200000$jimametTimingGuard01$ZpKu+UgNF89wGlW4LVrAmtRRWuaLSyEAXTaOgHQKN0Y="
 
 
 class AuthService:
@@ -58,6 +62,13 @@ class AuthService:
             raise ValueError("Password harus terdiri dari 8 hingga 128 karakter.")
         if password.isdigit():
             raise ValueError("Password tidak boleh hanya berupa angka.")
+        try:
+            validate_password(
+                password,
+                user=SimpleNamespace(username=username, email=email, first_name=full_name, last_name=""),
+            )
+        except ValidationError as exc:
+            raise ValueError(exc.messages[0] if exc.messages else "Password terlalu lemah.")
 
         # Check duplicates across BOTH users and nutritionists tables
         if UserModel.find_by_username(username):
@@ -119,36 +130,35 @@ class AuthService:
         if not raw_username or not password:
             raise ValueError("Username dan password wajib diisi.")
 
-        # 1. Check nutritionists table first (PBKDF2 only — no plaintext fallback)
-        try:
-            ahli_rows = supabase.select("nutritionists", {"username": f"eq.{raw_username}"})
-            if not ahli_rows and lower_username != raw_username:
-                ahli_rows = supabase.select("nutritionists", {"username": f"eq.{lower_username}"})
-            if ahli_rows:
-                ag = ahli_rows[0]
-                stored_pass = ag.get("password", "")
-                if stored_pass and verify_password(password, stored_pass):
-                    return {
-                        "message": "Login berhasil.",
-                        "token": sign_nutritionist_token(ag["id"]),
-                        "role": "ahli_gizi",
-                        "user": {
-                            "id": ag["id"],
-                            "username": ag["username"],
-                            "email": ag.get("email", ""),
-                            "full_name": ag.get("full_name", ""),
-                            "specialization": ag.get("specialization", ""),
-                            "license_number": ag.get("license_number", ""),
-                        },
-                    }
-        except Exception:
-            logger.warning("Nutritionist lookup failed during login for '%s'", raw_username, exc_info=True)
+        # 1. Check nutritionists table first (PBKDF2 only - no plaintext fallback)
+        ahli_rows = supabase.select("nutritionists", {"username": f"eq.{raw_username}"})
+        if not ahli_rows and lower_username != raw_username:
+            ahli_rows = supabase.select("nutritionists", {"username": f"eq.{lower_username}"})
+        if ahli_rows:
+            ag = ahli_rows[0]
+            stored_pass = ag.get("password", "")
+            if stored_pass and verify_password(password, stored_pass):
+                return {
+                    "message": "Login berhasil.",
+                    "token": sign_nutritionist_token(ag["id"]),
+                    "role": "ahli_gizi",
+                    "user": {
+                        "id": ag["id"],
+                        "username": ag["username"],
+                        "email": ag.get("email", ""),
+                        "full_name": ag.get("full_name", ""),
+                        "specialization": ag.get("specialization", ""),
+                        "license_number": ag.get("license_number", ""),
+                    },
+                }
+            raise ValueError("Username atau password salah.")
 
         # 2. Check regular users table (exact first for legacy mixed-case accounts, then lowercase)
         user_row = UserModel.find_by_username(raw_username)
         if not user_row and lower_username != raw_username:
             user_row = UserModel.find_by_username(lower_username)
         if not user_row:
+            verify_password(password, _DUMMY_PASSWORD_HASH)
             raise ValueError("Username atau password salah.")
 
         if not verify_password(password, user_row.get("password", "")):
@@ -171,20 +181,13 @@ class AuthService:
     @classmethod
     def logout(cls, user, token: str = "") -> None:
         """Revoke the active device token immediately without logging out other devices."""
-        if token:
-            app_cache.delete(app_cache.key_auth_token(token))
+        if not token:
+            return
+        app_cache.delete(app_cache.key_auth_token(token))
         if getattr(user, "role", "") == "nutritionist" or token.startswith("ag_"):
-            if token:
-                app_cache.set(app_cache.key_revoked_token(token), True, NUTRITIONIST_TOKEN_MAX_AGE)
-            return
-        if token.startswith("usr_"):
-            app_cache.set(app_cache.key_revoked_token(token), True, USER_TOKEN_MAX_AGE)
-            return
-        # Legacy single-token fallback
-        try:
-            UserModel.update(user.id, {"token": None})
-        except Exception:
-            logger.warning("Failed to clear token in Supabase during logout for user_id=%s", user.id, exc_info=True)
+            app_cache.revocation_set(app_cache.key_revoked_token(token), True, NUTRITIONIST_TOKEN_MAX_AGE)
+        elif token.startswith("usr_"):
+            app_cache.revocation_set(app_cache.key_revoked_token(token), True, USER_TOKEN_MAX_AGE)
 
     @classmethod
     def get_current_user(cls, user) -> dict:

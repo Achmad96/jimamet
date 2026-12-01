@@ -2,83 +2,88 @@
 
 /**
  * Skeleton loading components that mirror actual page layouts.
- * Each skeleton uses the same CSS module classes as the real page
- * to guarantee structural alignment.
+ * Uses pure CSS Modules matching each page's layout classes.
  */
 
+import type { CSSProperties } from "react";
 import dashStyles from "@/app/dashboard/dashboard.module.css";
 import histStyles from "@/app/dashboard/history/history.module.css";
 import profStyles from "@/app/dashboard/profile/profile.module.css";
+import sk from "./Skeleton.module.css";
 
-/* ── Base building blocks ── */
-
-function SkeletonLine({ className = "", style }: { className?: string; style?: React.CSSProperties }) {
-  return <div className={`animate-pulse rounded-md bg-gray-200 ${className}`} style={style} />;
+interface LineProps {
+  w?: number | string;
+  h: number | string;
+  r?: number | string;
+  className?: string;
+  style?: CSSProperties;
 }
 
-function SkeletonCircle({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded-full bg-gray-200 ${className}`} />;
+function SkeletonLine({ w, h, r, className = "", style }: LineProps) {
+  return (
+    <div
+      className={`${sk.line} ${className}`.trim()}
+      style={{ width: w, height: h, ...(r !== undefined ? { borderRadius: r } : {}), ...style }}
+    />
+  );
 }
 
-/* ── Dashboard Skeleton ── */
+function SkeletonCircle({ size }: { size: number }) {
+  return <div className={sk.circle} style={{ width: size, height: size }} />;
+}
 
 export function SkeletonDashboard() {
   return (
     <div className={dashStyles.dashboard}>
-      {/* Header — greeting + date badge */}
       <div className={dashStyles.header}>
-        <div className="space-y-2">
-          <SkeletonLine className="h-8 w-64" />
-          <SkeletonLine className="h-4 w-72" />
+        <div className={sk.stackSm}>
+          <SkeletonLine w={256} h={32} />
+          <SkeletonLine w={288} h={16} />
         </div>
         <div>
-          <SkeletonLine className="h-9 w-48 rounded-full" />
+          <SkeletonLine w={192} h={36} r={9999} />
         </div>
       </div>
 
-      {/* 4 Stat cards (Kalori, Protein, Karbo, Lemak) */}
       <div className={dashStyles.statCards}>
         {[...Array(4)].map((_, i) => (
           <div key={i} className={dashStyles.statCard}>
-            <SkeletonLine className="h-11 w-11 rounded-lg" />
+            <SkeletonLine w={44} h={44} r={8} />
             <div className={dashStyles.statInfo}>
-              <SkeletonLine className="h-3 w-24" />
-              <SkeletonLine className="h-7 w-20" />
-              <SkeletonLine className="h-3 w-16" />
+              <SkeletonLine w={96} h={12} />
+              <SkeletonLine w={80} h={28} />
+              <SkeletonLine w={64} h={12} />
             </div>
             <div className={dashStyles.statProgress}>
-              <SkeletonLine className="h-full w-1/3 rounded-full" />
+              <SkeletonLine w="33%" h="100%" r={9999} />
             </div>
           </div>
         ))}
       </div>
 
-      {/* Charts row — 1.5fr + 1fr */}
       <div className={dashStyles.chartsRow}>
-        {/* Bar chart card */}
         <div className={dashStyles.chartCard}>
           <div className={dashStyles.chartHeader}>
-            <SkeletonLine className="h-5 w-52" />
+            <SkeletonLine w={208} h={20} />
           </div>
-          <div className="flex items-end gap-3 h-40">
+          <div className={sk.barRow}>
             {[40, 65, 50, 80, 55, 70, 45].map((h, i) => (
-              <SkeletonLine key={i} className="flex-1 rounded-t-md" style={{ height: `${h}%` }} />
+              <SkeletonLine key={i} h={`${h}%`} className={sk.barCol} />
             ))}
           </div>
         </div>
-        {/* Donut chart card */}
         <div className={dashStyles.chartCard}>
           <div className={dashStyles.chartHeader}>
-            <SkeletonLine className="h-5 w-44" />
+            <SkeletonLine w={176} h={20} />
           </div>
           <div className={dashStyles.donutWrapper}>
-            <SkeletonCircle className="h-32 w-32" />
-            <div className="space-y-3">
+            <SkeletonCircle size={128} />
+            <div className={sk.stackMd}>
               {[...Array(3)].map((_, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <SkeletonLine className="h-2.5 w-2.5 rounded-sm" />
-                  <SkeletonLine className="h-3 w-16" />
-                  <SkeletonLine className="h-3 w-8" />
+                <div key={i} className={sk.rowSm}>
+                  <SkeletonLine w={10} h={10} r={2} />
+                  <SkeletonLine w={64} h={12} />
+                  <SkeletonLine w={32} h={12} />
                 </div>
               ))}
             </div>
@@ -86,45 +91,42 @@ export function SkeletonDashboard() {
         </div>
       </div>
 
-      {/* Bottom row — 1fr + 1fr */}
       <div className={dashStyles.bottomRow}>
-        {/* Meals list card */}
         <div className={dashStyles.mealsCard}>
           <div className={dashStyles.chartHeader}>
-            <div className="space-y-1">
-              <SkeletonLine className="h-5 w-44" />
-              <SkeletonLine className="h-3 w-28" />
+            <div className={sk.stackXs}>
+              <SkeletonLine w={176} h={20} />
+              <SkeletonLine w={112} h={12} />
             </div>
-            <SkeletonLine className="h-8 w-20 rounded-lg" />
+            <SkeletonLine w={80} h={32} r={8} />
           </div>
           <div className={dashStyles.mealsList}>
             {[...Array(3)].map((_, i) => (
               <div key={i} className={dashStyles.mealItem}>
-                <SkeletonLine className="h-11 w-11 rounded-lg shrink-0" />
-                <div className={dashStyles.mealInfo} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                  <SkeletonLine className="h-4 w-36" />
-                  <SkeletonLine className="h-3 w-20" />
+                <SkeletonLine w={44} h={44} r={8} className={sk.shrink0} />
+                <div className={`${dashStyles.mealInfo} ${sk.stackXs}`}>
+                  <SkeletonLine w={144} h={16} />
+                  <SkeletonLine w={80} h={12} />
                 </div>
-                <SkeletonLine className="h-4 w-16 shrink-0" />
+                <SkeletonLine w={64} h={16} className={sk.shrink0} />
               </div>
             ))}
           </div>
         </div>
 
-        {/* Macro progress card */}
         <div className={dashStyles.macroCard}>
           <div className={dashStyles.chartHeader}>
-            <SkeletonLine className="h-5 w-44" />
+            <SkeletonLine w={176} h={20} />
           </div>
           <div className={dashStyles.macroList}>
             {[...Array(4)].map((_, i) => (
               <div key={i} className={dashStyles.macroItem}>
                 <div className={dashStyles.macroTop}>
-                  <SkeletonLine className="h-4 w-20" />
-                  <SkeletonLine className="h-4 w-24" />
+                  <SkeletonLine w={80} h={16} />
+                  <SkeletonLine w={96} h={16} />
                 </div>
                 <div className={dashStyles.macroTrack}>
-                  <SkeletonLine className="h-full rounded-full" style={{ width: `${30 + i * 15}%` }} />
+                  <SkeletonLine w={`${30 + i * 15}%`} h="100%" r={9999} />
                 </div>
               </div>
             ))}
@@ -134,166 +136,149 @@ export function SkeletonDashboard() {
     </div>
   );
 }
-
-/* ── Profile Skeleton ── */
 
 export function SkeletonProfile() {
   return (
     <div className={profStyles.page}>
-      {/* Header */}
       <div className={profStyles.header}>
-        <div className="space-y-1">
-          <SkeletonLine className="h-7 w-36" />
-          <SkeletonLine className="h-4 w-64" />
+        <div className={sk.stackXs}>
+          <SkeletonLine w={144} h={28} />
+          <SkeletonLine w={256} h={16} />
         </div>
       </div>
 
-      {/* Content grid: 1fr 360px */}
       <div className={profStyles.content}>
-        {/* ROW 1 LEFT: Informasi Pribadi card */}
         <div className={profStyles.card}>
-          <div className="flex items-center gap-2.5">
-            <SkeletonLine className="h-[18px] w-[18px] rounded" />
-            <SkeletonLine className="h-4 w-32" />
+          <div className={sk.rowMd}>
+            <SkeletonLine w={18} h={18} r={4} />
+            <SkeletonLine w={128} h={16} />
           </div>
           <div className={profStyles.fieldGrid}>
             {[...Array(4)].map((_, i) => (
               <div key={i} className={profStyles.field}>
-                <SkeletonLine className="h-3 w-24" />
-                <SkeletonLine className="h-11 w-full rounded-lg" />
+                <SkeletonLine w={96} h={12} />
+                <SkeletonLine w="100%" h={44} r={8} />
               </div>
             ))}
           </div>
         </div>
 
-        {/* ROW 1 RIGHT: Avatar card */}
         <div className={profStyles.avatarCard}>
-          <SkeletonCircle className="h-20 w-20" />
-          <SkeletonLine className="h-5 w-32 mt-2" />
-          <SkeletonLine className="h-3 w-24" />
+          <SkeletonCircle size={80} />
+          <SkeletonLine w={128} h={20} className={sk.mtSm} />
+          <SkeletonLine w={96} h={12} />
         </div>
 
-        {/* ROW 2 LEFT: Metrik Tubuh card */}
         <div className={profStyles.card}>
-          <div className="flex items-center gap-2.5">
-            <SkeletonLine className="h-[18px] w-[18px] rounded" />
-            <SkeletonLine className="h-4 w-24" />
+          <div className={sk.rowMd}>
+            <SkeletonLine w={18} h={18} r={4} />
+            <SkeletonLine w={96} h={16} />
           </div>
           <div className={profStyles.fieldGrid}>
             {[...Array(4)].map((_, i) => (
               <div key={i} className={profStyles.field}>
-                <SkeletonLine className="h-3 w-20" />
-                <SkeletonLine className="h-11 w-full rounded-lg" />
+                <SkeletonLine w={80} h={12} />
+                <SkeletonLine w="100%" h={44} r={8} />
               </div>
             ))}
           </div>
         </div>
 
-        {/* ROW 2 RIGHT: BMI card */}
         <div className={profStyles.bmiCard}>
-          <SkeletonLine className="h-4 w-36" />
-          <SkeletonLine className="h-12 w-20" />
-          <SkeletonLine className="h-6 w-24 rounded-full" />
-          <div className="w-full mt-2">
-            <SkeletonLine className="h-2 w-full rounded-full" />
-            <div className="flex justify-between mt-1.5">
+          <SkeletonLine w={144} h={16} />
+          <SkeletonLine w={80} h={48} />
+          <SkeletonLine w={96} h={24} r={9999} />
+          <div className={sk.bmiTrackWrap}>
+            <SkeletonLine w="100%" h={8} r={9999} />
+            <div className={sk.bmiTicks}>
               {[...Array(5)].map((_, i) => (
-                <SkeletonLine key={i} className="h-2 w-4" />
+                <SkeletonLine key={i} w={16} h={8} />
               ))}
             </div>
           </div>
         </div>
 
-        {/* ROW 3 LEFT: Target Kesehatan card */}
         <div className={profStyles.card}>
-          <div className="flex items-center gap-2.5">
-            <SkeletonLine className="h-[18px] w-[18px] rounded" />
-            <SkeletonLine className="h-4 w-32" />
+          <div className={sk.rowMd}>
+            <SkeletonLine w={18} h={18} r={4} />
+            <SkeletonLine w={128} h={16} />
           </div>
           <div className={profStyles.goalOptions}>
             {[...Array(3)].map((_, i) => (
               <div key={i} className={profStyles.goalCard}>
-                <SkeletonLine className="h-7 w-7 rounded" />
-                <SkeletonLine className="h-4 w-24" />
-                <SkeletonLine className="h-3 w-20" />
+                <SkeletonLine w={28} h={28} r={4} />
+                <SkeletonLine w={96} h={16} />
+                <SkeletonLine w={80} h={12} />
               </div>
             ))}
           </div>
         </div>
 
-        {/* ROW 3 RIGHT: Calorie Target card */}
         <div className={profStyles.calorieCard}>
-          <SkeletonLine className="h-4 w-32" />
-          <SkeletonLine className="h-10 w-24" />
-          <SkeletonLine className="h-3 w-16" />
-          <SkeletonLine className="h-3 w-48 mt-2" />
+          <SkeletonLine w={128} h={16} />
+          <SkeletonLine w={96} h={40} />
+          <SkeletonLine w={64} h={12} />
+          <SkeletonLine w={192} h={12} className={sk.mtSm} />
         </div>
 
-        {/* Save button bar */}
         <div className={profStyles.saveBar}>
-          <SkeletonLine className="h-11 w-40 rounded-lg" />
+          <SkeletonLine w={160} h={44} r={8} />
         </div>
       </div>
     </div>
   );
 }
 
-/* ── History Skeleton ── */
-
 export function SkeletonHistory() {
   return (
     <div className={histStyles.page}>
-      {/* Header */}
       <div className={histStyles.header}>
-        <div className="space-y-1">
-          <SkeletonLine className="h-7 w-40" />
-          <SkeletonLine className="h-4 w-56" />
+        <div className={sk.stackXs}>
+          <SkeletonLine w={160} h={28} />
+          <SkeletonLine w={224} h={16} />
         </div>
       </div>
 
-      {/* 4 Summary cards */}
       <div className={histStyles.summaryCards}>
         {[...Array(4)].map((_, i) => (
           <div key={i} className={histStyles.summaryCard}>
-            <SkeletonLine className="h-3 w-16 mx-auto" />
-            <SkeletonLine className="h-7 w-16 mx-auto" />
-            <SkeletonLine className="h-2.5 w-10 mx-auto" />
+            <SkeletonLine w={64} h={12} className={sk.mxAuto} />
+            <SkeletonLine w={64} h={28} className={sk.mxAuto} />
+            <SkeletonLine w={40} h={10} className={sk.mxAuto} />
           </div>
         ))}
       </div>
 
-      {/* Toolbar — filter tabs + search */}
       <div className={histStyles.toolbar}>
-        <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
-          <SkeletonLine className="h-8 w-16 rounded" />
-          <SkeletonLine className="h-8 w-16 rounded" />
-          <SkeletonLine className="h-8 w-16 rounded" />
+        <div className={sk.tabsBox}>
+          <SkeletonLine w={64} h={32} r={4} />
+          <SkeletonLine w={64} h={32} r={4} />
+          <SkeletonLine w={64} h={32} r={4} />
         </div>
-        <SkeletonLine className="h-10 w-[260px] rounded-full" />
+        <SkeletonLine w={260} h={40} r={9999} />
       </div>
 
-      {/* History grouped by date */}
       <div className={histStyles.historyList}>
         {[...Array(2)].map((_, gi) => (
           <div key={gi} className={histStyles.dateGroup}>
             <div className={histStyles.dateHeader}>
-              <SkeletonLine className="h-4 w-32" />
-              <SkeletonLine className="h-3 w-20" />
+              <SkeletonLine w={128} h={16} />
+              <SkeletonLine w={80} h={12} />
             </div>
             <div className={histStyles.mealsTable}>
               {[...Array(3)].map((_, i) => (
                 <div key={i} className={histStyles.mealRow}>
-                  <SkeletonLine className="h-11 w-11 rounded-lg shrink-0" />
-                  <div className={histStyles.mealInfo} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <SkeletonLine className="h-4 w-36" />
-                    <SkeletonLine className="h-3 w-16" />
+                  <SkeletonLine w={44} h={44} r={8} className={sk.shrink0} />
+                  <div className={`${histStyles.mealInfo} ${sk.stackXs}`}>
+                    <SkeletonLine w={144} h={16} />
+                    <SkeletonLine w={64} h={12} />
                   </div>
-                  <div className="flex gap-1.5 shrink-0">
-                    <SkeletonLine className="h-5 w-12 rounded-full" />
-                    <SkeletonLine className="h-5 w-12 rounded-full" />
-                    <SkeletonLine className="h-5 w-12 rounded-full" />
+                  <div className={sk.pillsRow}>
+                    <SkeletonLine w={48} h={20} r={9999} />
+                    <SkeletonLine w={48} h={20} r={9999} />
+                    <SkeletonLine w={48} h={20} r={9999} />
                   </div>
-                  <SkeletonLine className="h-4 w-16 shrink-0" />
+                  <SkeletonLine w={64} h={16} className={sk.shrink0} />
                 </div>
               ))}
             </div>
@@ -304,14 +289,12 @@ export function SkeletonHistory() {
   );
 }
 
-/* ── Dashboard Layout Skeleton ── */
-
 export function SkeletonLayout() {
   return (
-    <div className="flex items-center justify-center h-screen bg-[var(--surface)]">
-      <div className="flex flex-col items-center gap-4">
-        <div className="animate-spin h-8 w-8 rounded-full border-4 border-green-200 border-t-green-600" />
-        <SkeletonLine className="h-4 w-24" />
+    <div className={sk.layoutCenter}>
+      <div className={sk.layoutStack}>
+        <div className={sk.spinner} />
+        <SkeletonLine w={96} h={16} />
       </div>
     </div>
   );

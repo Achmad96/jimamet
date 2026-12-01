@@ -13,6 +13,10 @@ logger = logging.getLogger(__name__)
 MAX_COACH_MESSAGE_LENGTH = 2000
 MAX_NOTES_LENGTH = 5000
 PATIENT_FOOD_HISTORY_LIMIT = 50
+WELCOME_CHAT_TEMPLATE = (
+    "Halo! Saya {doctor_name} yang akan membantu Anda hari ini. "
+    "Ada keluhan atau pertanyaan apa yang bisa saya bantu?"
+)
 CLOSING_CHAT_MESSAGE = (
     "Konsultasi ini telah diselesaikan oleh Ahli Gizi. "
     "Terima kasih telah menggunakan layanan NutriCoach. Jaga kesehatan selalu."
@@ -21,6 +25,21 @@ CLOSING_CHAT_MESSAGE = (
 
 def _is_nutritionist(user) -> bool:
     return getattr(user, "role", "") == "nutritionist"
+
+
+def _doctor_identity(user) -> str:
+    return (user.get_full_name() or user.username or "").strip()
+
+
+def is_consultation_owned_by_other(consultation: dict, user) -> bool:
+    """Check consultation handler ownership by nutritionist UUID first, falling back to legacy name."""
+    existing_id = str(consultation.get("handled_by_id") or "").strip()
+    if existing_id:
+        return existing_id != str(getattr(user, "id", "") or "").strip()
+    existing_handler = (consultation.get("handled_by") or "").strip()
+    if not existing_handler:
+        return False
+    return existing_handler != _doctor_identity(user)
 
 
 def _format_consultation_row(r: dict) -> dict:
@@ -34,6 +53,7 @@ def _format_consultation_row(r: dict) -> dict:
         "status": r.get("status"),
         "nutritionist_notes": r.get("nutritionist_notes", ""),
         "handled_by": r.get("handled_by", ""),
+        "handled_by_id": r.get("handled_by_id") or "",
         "created_at": r.get("created_at"),
     }
 
@@ -89,8 +109,8 @@ class ConsultationService:
     @classmethod
     def update_consultation(cls, consultation_id, data: dict, user) -> dict:
         """
-        Update consultation status, handler, and/or notes (nutritionist only).
-        Atomically sends the closing chat message once on transition to completed
+        Update consultation status, handler, and/or notes (owning nutritionist only).
+        Atomically claims open sessions, emits welcome/closing messages once server-side,
         and broadcasts updates to live WebSocket listeners.
         """
         if not _is_nutritionist(user):
@@ -100,9 +120,14 @@ class ConsultationService:
         if not consultation:
             raise ValueError("Consultation not found.")
 
-        doctor_name = (user.get_full_name() or user.username or "").strip()
+        doctor_name = _doctor_identity(user)
         existing_handler = (consultation.get("handled_by") or "").strip()
+        existing_handler_id = str(consultation.get("handled_by_id") or "").strip()
+        has_handler = bool(existing_handler or existing_handler_id)
         old_status = consultation.get("status") or "pending"
+
+        if is_consultation_owned_by_other(consultation, user):
+            raise PermissionError(f"Konsultasi ini sedang ditangani oleh {existing_handler or 'Ahli Gizi lain'}.")
 
         update_data = {}
         if "status" in data:
@@ -117,21 +142,76 @@ class ConsultationService:
                 raise ValueError(f"Catatan ahli gizi terlalu panjang (maks {MAX_NOTES_LENGTH} karakter).")
             update_data["nutritionist_notes"] = notes
         if "handled_by" in data:
-            if existing_handler and existing_handler != doctor_name and data.get("status") != "completed":
-                raise PermissionError(f"Konsultasi ini sudah ditangani oleh {existing_handler}.")
-            # Always derive handler identity from the authenticated nutritionist rather than client text
+            # Always derive handler identity & UUID from authenticated nutritionist
             update_data["handled_by"] = doctor_name
+            if getattr(user, "id", None):
+                update_data["handled_by_id"] = str(user.id)
 
         # Record closing nutritionist automatically if completing an unclaimed consultation
-        if update_data.get("status") == "completed" and not existing_handler and "handled_by" not in update_data:
+        if update_data.get("status") == "completed" and not has_handler and "handled_by" not in update_data:
             update_data["handled_by"] = doctor_name
+            if getattr(user, "id", None):
+                update_data["handled_by_id"] = str(user.id)
 
         if not update_data:
             raise ValueError("No fields to update.")
 
-        updated = ConsultationModel.update(consultation_id, update_data)
+        is_claiming = (
+            not has_handler
+            and "handled_by" in update_data
+            and old_status == "pending"
+            and update_data.get("status") not in ("completed", "cancelled")
+        )
+
+        def _persist_update(payload: dict) -> dict:
+            if is_claiming:
+                return ConsultationModel.claim_if_unclaimed(consultation_id, payload)
+            return ConsultationModel.update(consultation_id, payload)
+
+        try:
+            updated = _persist_update(update_data)
+        except RuntimeError as exc:
+            # Backward compatibility if live DB has not added consultations.handled_by_id yet
+            if "handled_by_id" in str(exc).lower() and "handled_by_id" in update_data:
+                logger.warning("consultations.handled_by_id missing on live DB; retrying without handled_by_id.")
+                fallback_data = {k: v for k, v in update_data.items() if k != "handled_by_id"}
+                updated = _persist_update(fallback_data)
+            else:
+                raise
+
+        if is_claiming and not updated:
+            raise PermissionError("Konsultasi ini baru saja diambil alih oleh Ahli Gizi lain.")
+
         app_cache.delete(app_cache.key_consultations_list())
         app_cache.delete(app_cache.key_user_consultations(consultation["user_id"]))
+
+        if is_claiming:
+            welcome_text = WELCOME_CHAT_TEMPLATE.format(doctor_name=doctor_name or "Ahli Gizi")
+            try:
+                welcome_msg = ConsultationMessageModel.create(
+                    {
+                        "consultation_id": consultation_id,
+                        "sender": "nutritionist",
+                        "message": welcome_text,
+                    }
+                )
+                broadcast_consultation_event(
+                    str(consultation_id),
+                    {
+                        "type": "chat_message",
+                        "id": welcome_msg.get("id", ""),
+                        "message": welcome_msg.get("message", welcome_text),
+                        "sender": "nutritionist",
+                        "sent_at": welcome_msg.get("sent_at", ""),
+                    },
+                )
+                updated = {**updated, "welcome_message": welcome_msg}
+            except Exception:
+                logger.warning(
+                    "Failed to send welcome message for consultation %s",
+                    consultation_id,
+                    exc_info=True,
+                )
 
         # Emit single closing message only on transition from open -> completed
         if update_data.get("status") == "completed" and old_status not in ("completed", "cancelled"):
@@ -175,11 +255,15 @@ class ConsultationService:
 
     @classmethod
     def delete_consultation(cls, consultation_id, user) -> bool:
-        """Delete a consultation record (nutritionist or owning patient)."""
+        """Delete a consultation record (owning nutritionist or owning patient)."""
         consultation = ConsultationModel.find_by_id(consultation_id)
         if not consultation:
             raise ValueError("Consultation not found.")
-        if not _is_nutritionist(user) and str(consultation.get("user_id")) != str(user.id):
+        if _is_nutritionist(user):
+            if is_consultation_owned_by_other(consultation, user):
+                existing_handler = (consultation.get("handled_by") or "").strip()
+                raise PermissionError(f"Konsultasi ini sedang ditangani oleh {existing_handler or 'Ahli Gizi lain'}.")
+        elif str(consultation.get("user_id")) != str(user.id):
             raise PermissionError("Anda tidak memiliki akses untuk menghapus konsultasi ini.")
 
         deleted = ConsultationModel.delete(consultation_id)

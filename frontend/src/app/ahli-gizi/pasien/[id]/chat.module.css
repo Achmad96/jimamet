@@ -144,7 +144,7 @@
 
 .tab {
   flex: 1;
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px;
   border: none;
   background: transparent;
@@ -216,11 +216,40 @@
   padding: 12px;
 }
 
+.todaySummaryHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 .todaySummary h4 {
   font-size: 12px;
   font-weight: 700;
   color: var(--ag-primary);
-  margin: 0 0 8px;
+  margin: 0;
+}
+
+.refreshInlineBtn {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(46, 125, 50, 0.3);
+  background: #ffffff;
+  color: var(--ag-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.refreshInlineBtn:hover:not(:disabled) {
+  background: #e8f5e9;
+}
+
+.refreshInlineBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .nutriGrid {
@@ -264,8 +293,8 @@
 }
 
 .foodRetryBtn {
-  padding: 4px 10px;
-  min-height: 30px;
+  padding: 6px 12px;
+  min-height: 36px;
   border-radius: 6px;
   border: 1px solid #991b1b;
   background: var(--ag-surface-card);
@@ -344,7 +373,7 @@
 
 .saveNotesBtn {
   margin-top: 8px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 16px;
   background: var(--ag-primary-dark);
   color: var(--on-primary);
@@ -367,7 +396,7 @@
 }
 
 .selesaiBtn {
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 16px;
   background: rgba(46, 125, 50, 0.08);
   color: var(--ag-primary);
@@ -636,8 +665,8 @@
   border: none;
   color: rgba(255, 255, 255, 0.85);
   cursor: pointer;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 36px;
+  min-height: 36px;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
@@ -733,6 +762,14 @@
   cursor: not-allowed;
 }
 
+.readOnlyNotice {
+  font-size: 13px;
+  font-weight: 600;
+  color: #525b50;
+  text-align: center;
+  margin: 0;
+}
+
 /* Focus indicators for keyboard navigation */
 .backBtn:focus-visible,
 .tab:focus-visible,
@@ -743,7 +780,8 @@
 .chatSendBtn:focus-visible,
 .retryBtn:focus-visible,
 .backLinkBtn:focus-visible,
-.foodRetryBtn:focus-visible {
+.foodRetryBtn:focus-visible,
+.refreshInlineBtn:focus-visible {
   outline: 2px solid var(--ag-primary);
   outline-offset: 2px;
 }

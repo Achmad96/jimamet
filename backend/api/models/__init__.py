@@ -5,6 +5,7 @@ from api.models.consultation_model import ConsultationModel
 from api.models.consultation_message_model import ConsultationMessageModel
 from api.models.coach_session_model import CoachSessionModel
 from api.models.coach_message_model import CoachMessageModel
+from api.models.validated_food_model import ValidatedFoodModel
 
 __all__ = [
     'UserModel',
@@ -14,4 +15,5 @@ __all__ = [
     'ConsultationMessageModel',
     'CoachSessionModel',
     'CoachMessageModel',
+    'ValidatedFoodModel',
 ]

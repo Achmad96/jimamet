@@ -1,0 +1,138 @@
+@keyframes skeletonPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes skeletonSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.line {
+  background: var(--surface-container-high, #e5e7eb);
+  border-radius: 6px;
+  animation: skeletonPulse 1.6s ease-in-out infinite;
+}
+
+.circle {
+  background: var(--surface-container-high, #e5e7eb);
+  border-radius: 9999px;
+  animation: skeletonPulse 1.6s ease-in-out infinite;
+}
+
+.stackXs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stackSm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stackMd {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rowSm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rowMd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.barRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  height: 160px;
+}
+
+.barCol {
+  flex: 1;
+  border-radius: 6px 6px 0 0;
+}
+
+.shrink0 {
+  flex-shrink: 0;
+}
+
+.mxAuto {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mtSm {
+  margin-top: 8px;
+}
+
+.bmiTrackWrap {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.bmiTicks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.tabsBox {
+  display: flex;
+  gap: 4px;
+  background: var(--surface-container-low, #f3f4f6);
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.pillsRow {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.layoutCenter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  background: var(--surface);
+}
+
+.layoutStack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.spinner {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  border: 4px solid var(--primary-fixed, #bbf7d0);
+  border-top-color: var(--primary-container, #2e7d32);
+  animation: skeletonSpin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .line,
+  .circle,
+  .spinner {
+    animation: none;
+  }
+}

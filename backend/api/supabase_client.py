@@ -62,6 +62,22 @@ class SupabaseClient:
         self._handle_response(resp, "SELECT", table)
         return resp.json()
 
+    def count(self, table: str, params: dict = None) -> int:
+        """Return exact PostgREST row count via HEAD + Prefer: count=exact (0 rows transferred)."""
+        resp = self._session.head(
+            self._url(table),
+            params=params or {},
+            headers={"Prefer": "count=exact"},
+            timeout=10,
+        )
+        self._handle_response(resp, "COUNT", table)
+        content_range = resp.headers.get("Content-Range", "")
+        if "/" in content_range:
+            total = content_range.rsplit("/", 1)[-1].strip()
+            if total.isdigit():
+                return int(total)
+        return 0
+
     def insert(self, table: str, data: dict) -> dict:
         """INSERT a single row."""
         resp = self._session.post(
@@ -146,6 +162,26 @@ class SupabaseClient:
         except Exception as e:
             logger.warning("Supabase Storage upload error: %s", e)
         return None
+
+    def delete_storage(self, bucket: str, object_path: str) -> bool:
+        """Delete a binary object from Supabase Storage; logs and returns False on failure."""
+        if not self.base_url or not self.api_key or not object_path:
+            return False
+        delete_url = f"{self.base_url}/storage/v1/object/{bucket}/{object_path.lstrip('/')}"
+        try:
+            resp = self._session.delete(delete_url, timeout=10)
+            if resp.ok or resp.status_code == 404:
+                return True
+            logger.warning(
+                "Supabase Storage delete '%s/%s' failed (%d): %s",
+                bucket,
+                object_path,
+                resp.status_code,
+                resp.text[:200],
+            )
+        except Exception as e:
+            logger.warning("Supabase Storage delete error: %s", e)
+        return False
 
 
 # Singleton instance

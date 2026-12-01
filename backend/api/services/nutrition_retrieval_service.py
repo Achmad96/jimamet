@@ -243,3 +243,46 @@ class NutritionRetrievalService:
         except Exception as e:
             logger.error("[NutritionRetrieval] Retrieval error for '%s': %s", food_query, e)
             return None
+
+    @classmethod
+    def dataset_count(cls) -> int:
+        if not cls._is_initialized and not cls.initialize():
+            return 0
+        return len(cls._records)
+
+    @classmethod
+    def search(cls, food_query: str, limit: int = 15) -> List[Dict[str, Any]]:
+        """Return top-K ranked food records for interactive manual search."""
+        if not cls._is_initialized and not cls.initialize():
+            return []
+
+        cap = max(1, min(50, int(limit)))
+        raw_q = (food_query or "").strip().lower()
+        if not raw_q:
+            return [dict(row) for row in cls._records[:cap]]
+
+        clean_query = cls._clean_text(raw_q)
+        sim_word = cls._word_index.cosine_scores(clean_query) if clean_query else [0.0] * len(cls._records)
+        sim_char = cls._char_index.cosine_scores(clean_query) if clean_query else [0.0] * len(cls._records)
+        first_tok = clean_query.split()[0] if clean_query else raw_q.split()[0]
+
+        scored: List[tuple[float, int]] = []
+        for idx, rec in enumerate(cls._records):
+            name_low = rec["food_name"].lower()
+            corpus_text = cls._cleaned_corpus[idx]
+            score = (0.55 * sim_word[idx]) + (0.45 * sim_char[idx])
+
+            if corpus_text == clean_query or name_low == raw_q:
+                score += 1.0
+            elif name_low.startswith(raw_q) or (clean_query and corpus_text.startswith(clean_query)):
+                score += 0.45
+            elif raw_q in name_low:
+                score += 0.30
+            elif first_tok and corpus_text.startswith(first_tok):
+                score += 0.12
+
+            if score >= 0.22:
+                scored.append((score, idx))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [{**cls._records[idx], "similarity_score": round(sc, 4)} for sc, idx in scored[:cap]]

@@ -8,6 +8,8 @@ import {
   Modal,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import Colors, { Fonts } from '@/constants/Colors';
+import { PrimaryButton } from '@/components/PrimaryButton';
 import { CoachSessionItem, formatRelativeTime } from './types';
 
 interface SessionHistoryModalProps {
@@ -51,17 +53,19 @@ export function SessionHistoryModal({
         <View style={styles.modalContent}>
           <View style={styles.modalHeader}>
             <View style={styles.modalTitleRow}>
-              <Feather name="clock" size={18} color="#0d631b" />
+              <View style={styles.modalIconCircle}>
+                <Feather name="clock" size={16} color={Colors.primary} />
+              </View>
               <Text style={styles.modalTitle}>Riwayat Sesi Chat AI</Text>
             </View>
             <TouchableOpacity
               onPress={onClose}
               style={styles.closeBtn}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel="Tutup modal riwayat"
             >
-              <Feather name="x" size={20} color="#40493d" />
+              <Feather name="x" size={20} color={Colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -77,14 +81,18 @@ export function SessionHistoryModal({
                     key={s.id}
                     style={[styles.sessionItem, isActive && styles.sessionItemActive]}
                     onPress={() => onSelectSession(s.id)}
-                    activeOpacity={0.7}
+                    activeOpacity={0.75}
                     disabled={isDeleting || creatingSession}
                     accessibilityRole="button"
                     accessibilityLabel={`Buka sesi ${s.title || 'Sesi NutriCoach'}`}
                   >
                     <View style={{ flex: 1, gap: 2 }}>
                       <View style={styles.sessionTitleRow}>
-                        <Feather name="message-square" size={13} color={isActive ? '#0d631b' : '#525b50'} />
+                        <Feather
+                          name="message-circle"
+                          size={14}
+                          color={isActive ? Colors.primary : Colors.textMuted}
+                        />
                         <Text
                           style={[styles.sessionItemTitle, isActive && styles.sessionItemTitleActive]}
                           numberOfLines={1}
@@ -101,14 +109,14 @@ export function SessionHistoryModal({
                       style={styles.deleteSessionBtn}
                       onPress={() => onDeleteSession(s.id)}
                       disabled={deletingSessionId !== null}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                       accessibilityRole="button"
                       accessibilityLabel={`Hapus sesi ${s.title || 'Sesi NutriCoach'}`}
                     >
                       {isDeleting ? (
-                        <ActivityIndicator size="small" color="#c62828" />
+                        <ActivityIndicator size="small" color={Colors.error} />
                       ) : (
-                        <Feather name="trash-2" size={16} color="#c62828" />
+                        <Feather name="trash-2" size={16} color={Colors.error} />
                       )}
                     </TouchableOpacity>
                   </TouchableOpacity>
@@ -117,23 +125,13 @@ export function SessionHistoryModal({
             )}
           </ScrollView>
 
-          <TouchableOpacity
-            style={[styles.modalNewChatBtn, creatingSession && { opacity: 0.6 }]}
+          <PrimaryButton
+            label={creatingSession ? 'Membuat Sesi...' : 'Mulai Sesi Baru'}
+            icon="plus-circle"
             onPress={onCreateNewSession}
-            disabled={creatingSession}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Mulai sesi chat baru"
-          >
-            {creatingSession ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <Feather name="plus-circle" size={16} color="#fff" />
-            )}
-            <Text style={styles.modalNewChatText}>
-              {creatingSession ? 'Membuat Sesi...' : 'Mulai Sesi Baru'}
-            </Text>
-          </TouchableOpacity>
+            loading={creatingSession}
+            style={styles.modalNewChatBtn}
+          />
         </View>
       </View>
     </Modal>
@@ -143,7 +141,7 @@ export function SessionHistoryModal({
 const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(17,20,17,0.48)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -151,8 +149,8 @@ const styles = StyleSheet.create({
   modalContent: {
     width: '100%',
     maxWidth: 400,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 16,
     padding: 18,
     maxHeight: '80%',
   },
@@ -162,31 +160,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: Colors.border,
   },
   modalTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  modalIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalTitle: {
     fontSize: 16,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   closeBtn: {
-    minWidth: 36,
-    minHeight: 36,
+    width: 44,
+    height: 44,
+    marginRight: -8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalScroll: {
-    marginTop: 10,
+    marginTop: 12,
     maxHeight: 360,
   },
   emptySessionText: {
     textAlign: 'center',
-    color: '#525b50',
+    color: Colors.textMuted,
+    fontFamily: Fonts.regular,
     fontSize: 13,
     paddingVertical: 24,
   },
@@ -194,16 +202,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 12,
-    minHeight: 52,
-    borderRadius: 12,
+    paddingVertical: 10,
+    paddingLeft: 12,
+    paddingRight: 6,
+    minHeight: 54,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#f0f0f0',
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
     marginBottom: 8,
   },
   sessionItemActive: {
-    backgroundColor: 'rgba(13,99,27,0.05)',
-    borderColor: '#0d631b',
+    backgroundColor: Colors.primaryLight,
+    borderColor: Colors.primaryUi,
   },
   sessionTitleRow: {
     flexDirection: 'row',
@@ -213,37 +224,25 @@ const styles = StyleSheet.create({
   sessionItemTitle: {
     flexShrink: 1,
     fontSize: 13,
-    fontWeight: '600',
-    color: '#1a1c1c',
+    fontFamily: Fonts.medium,
+    color: Colors.text,
   },
   sessionItemTitleActive: {
-    color: '#0d631b',
-    fontWeight: '700',
+    color: Colors.primary,
+    fontFamily: Fonts.semiBold,
   },
   sessionItemTime: {
     fontSize: 11,
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   deleteSessionBtn: {
-    minWidth: 40,
-    minHeight: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalNewChatBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#0d631b',
-    minHeight: 46,
-    paddingVertical: 12,
-    borderRadius: 12,
     marginTop: 12,
-  },
-  modalNewChatText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#ffffff',
   },
 });

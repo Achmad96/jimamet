@@ -17,6 +17,8 @@ import {
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Colors, { Fonts } from '@/constants/Colors';
 import {
   apiListCoachSessions,
   apiCreateCoachSession,
@@ -65,7 +67,7 @@ function renderFormattedText(text: string, isUser: boolean) {
       {parts.map((part, index) => {
         if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
           return (
-            <Text key={index} style={{ fontWeight: '700' }}>
+            <Text key={index} style={{ fontFamily: Fonts.semiBold }}>
               {part.slice(2, -2)}
             </Text>
           );
@@ -118,7 +120,7 @@ function TypingBubble() {
   return (
     <View style={[styles.messageRow, styles.messageRowAi]} accessibilityLiveRegion="polite">
       <View style={styles.avatarAi}>
-        <Feather name="activity" size={16} color="#0d631b" />
+        <Feather name="activity" size={16} color={Colors.primary} />
       </View>
       <View style={[styles.bubble, styles.bubbleAi, styles.typingBubble]}>
         <Text style={styles.bubbleAuthor}>NutriCoach AI</Text>
@@ -136,6 +138,7 @@ function TypingBubble() {
 }
 
 export default function CoachScreen() {
+  const insets = useSafeAreaInsets();
   const [viewMode, setViewMode] = useState<'coach' | 'consultation'>('coach');
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<CoachSessionItem[]>([]);
@@ -518,7 +521,7 @@ export default function CoachScreen() {
   if (loading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#0d631b" />
+        <ActivityIndicator size="large" color={Colors.primary} />
       </View>
     );
   }
@@ -528,8 +531,8 @@ export default function CoachScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      {/* Header */}
-      <View style={styles.header}>
+      {/* Crisp White Header */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 14, 48) }]}>
         <View style={styles.headerTopRow}>
           <Text style={styles.headerTitle}>NutriCoach AI</Text>
 
@@ -542,7 +545,7 @@ export default function CoachScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Riwayat sesi chat"
               >
-                <Feather name="clock" size={14} color="#40493d" />
+                <Feather name="clock" size={14} color={Colors.textSecondary} />
                 <Text style={styles.historyBtnText}>Riwayat</Text>
               </TouchableOpacity>
 
@@ -554,7 +557,7 @@ export default function CoachScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Mulai chat baru"
               >
-                <Feather name="plus-circle" size={14} color="#0d631b" />
+                <Feather name="plus-circle" size={14} color={Colors.primary} />
                 <Text style={styles.newChatBtnText}>Chat Baru</Text>
               </TouchableOpacity>
             </View>
@@ -563,7 +566,6 @@ export default function CoachScreen() {
 
         <Text style={styles.headerSubtitle}>Konsultasi gizi berbasis AI klinis & rujukan ahli gizi.</Text>
 
-        {/* View Mode Switcher */}
         <View style={styles.modeTabs}>
           <TouchableOpacity
             style={[styles.modeTab, viewMode === 'coach' && styles.modeTabActive]}
@@ -571,7 +573,7 @@ export default function CoachScreen() {
               setViewMode('coach');
               setSelectedConsultationId(null);
             }}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
             accessibilityRole="tab"
             accessibilityState={{ selected: viewMode === 'coach' }}
           >
@@ -580,7 +582,7 @@ export default function CoachScreen() {
           <TouchableOpacity
             style={[styles.modeTab, viewMode === 'consultation' && styles.modeTabActive]}
             onPress={() => setViewMode('consultation')}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
             accessibilityRole="tab"
             accessibilityState={{ selected: viewMode === 'consultation' }}
           >
@@ -605,14 +607,14 @@ export default function CoachScreen() {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={onRefreshChat}
-                colors={['#0d631b']}
-                tintColor="#0d631b"
+                colors={[Colors.primary]}
+                tintColor={Colors.primary}
               />
             }
           >
             {switchingSession ? (
               <View style={{ paddingVertical: 32, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color="#0d631b" />
+                <ActivityIndicator size="small" color={Colors.primary} />
               </View>
             ) : (
               messages.map((item) => {
@@ -626,7 +628,7 @@ export default function CoachScreen() {
                   >
                     {!isUser && (
                       <View style={styles.avatarAi}>
-                        <Feather name="activity" size={16} color="#0d631b" />
+                        <Feather name="activity" size={16} color={Colors.primary} />
                       </View>
                     )}
 
@@ -637,7 +639,7 @@ export default function CoachScreen() {
                       {item.needs_consultation && !isUser && (
                         <View style={styles.referralCard}>
                           <View style={styles.referralTop}>
-                            <Feather name="alert-triangle" size={16} color="#b45309" />
+                            <Feather name="alert-triangle" size={16} color={Colors.warning} />
                             <Text style={styles.referralTitle}>Rujukan Ahli Gizi Diperlukan</Text>
                           </View>
                           <Text style={styles.referralText}>
@@ -658,12 +660,12 @@ export default function CoachScreen() {
                             }
                           >
                             {isReferring ? (
-                              <ActivityIndicator size="small" color="#fff" />
+                              <ActivityIndicator size="small" color="#FFFFFF" />
                             ) : (
                               <Feather
                                 name={alreadyReferred ? 'check-circle' : 'user-check'}
                                 size={15}
-                                color={alreadyReferred ? '#1b6d24' : '#fff'}
+                                color={alreadyReferred ? Colors.primary : '#FFFFFF'}
                               />
                             )}
                             <Text
@@ -722,7 +724,7 @@ export default function CoachScreen() {
             <TextInput
               style={styles.textInput}
               placeholder="Tanyakan pola makan, kalori, atau diet..."
-              placeholderTextColor="#525b50"
+              placeholderTextColor={Colors.textMuted}
               value={input}
               onChangeText={setInput}
               autoCapitalize="sentences"
@@ -737,7 +739,7 @@ export default function CoachScreen() {
               accessibilityRole="button"
               accessibilityLabel="Kirim pesan ke NutriCoach AI"
             >
-              <Feather name="send" size={18} color="#fff" />
+              <Feather name="send" size={18} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
         </>
@@ -757,8 +759,8 @@ export default function CoachScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefreshConsultations}
-              colors={['#0d631b']}
-              tintColor="#0d631b"
+              colors={[Colors.primary]}
+              tintColor={Colors.primary}
             />
           }
         >
@@ -802,7 +804,7 @@ export default function CoachScreen() {
 
                     {c.handled_by ? (
                       <View style={styles.handledByBadge}>
-                        <Feather name="user-check" size={13} color="#40493d" />
+                        <Feather name="user-check" size={13} color={Colors.primary} />
                         <Text style={styles.handledByText}>Ditangani oleh: {c.handled_by}</Text>
                       </View>
                     ) : null}
@@ -813,7 +815,7 @@ export default function CoachScreen() {
 
                     {c.nutritionist_notes?.trim() ? (
                       <View style={styles.notesPreviewBox}>
-                        <Feather name="file-text" size={13} color="#1565c0" />
+                        <Feather name="file-text" size={13} color={Colors.info} />
                         <Text style={styles.notesPreviewText} numberOfLines={2}>
                           Catatan Ahli Gizi: {c.nutritionist_notes.trim()}
                         </Text>
@@ -839,8 +841,8 @@ export default function CoachScreen() {
                       </Text>
                       <Feather
                         name="chevron-right"
-                        size={15}
-                        color={statusMeta.isClosed ? '#525b50' : '#0d631b'}
+                        size={16}
+                        color={statusMeta.isClosed ? Colors.textMuted : Colors.primary}
                       />
                     </TouchableOpacity>
 
@@ -854,9 +856,9 @@ export default function CoachScreen() {
                         accessibilityLabel="Hapus riwayat konsultasi"
                       >
                         {isDeleting ? (
-                          <ActivityIndicator size="small" color="#ba1a1a" />
+                          <ActivityIndicator size="small" color={Colors.error} />
                         ) : (
-                          <Feather name="trash-2" size={16} color="#ba1a1a" />
+                          <Feather name="trash-2" size={16} color={Colors.error} />
                         )}
                       </TouchableOpacity>
                     )}
@@ -866,7 +868,9 @@ export default function CoachScreen() {
             })
           ) : !consultationError ? (
             <View style={styles.emptyConsultationCard}>
-              <Feather name="user-check" size={36} color="#525b50" />
+              <View style={styles.emptyIconCircle}>
+                <Feather name="user-check" size={28} color={Colors.primary} />
+              </View>
               <Text style={styles.emptyConsultationTitle}>Belum Ada Rujukan Konsultasi</Text>
               <Text style={styles.emptyConsultationSubtitle}>
                 Jika hasil chat Anda memerlukan tindak lanjut medis, tombol rujukan ke Ahli Gizi akan muncul di sini.
@@ -894,21 +898,20 @@ export default function CoachScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
   },
   header: {
-    paddingHorizontal: 16,
-    paddingTop: 56,
-    paddingBottom: 12,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: 18,
+    paddingBottom: 14,
+    backgroundColor: Colors.surfaceCard,
     borderBottomWidth: 1,
-    borderBottomColor: '#e8e8e8',
+    borderBottomColor: Colors.border,
     gap: 8,
   },
   headerTopRow: {
@@ -924,79 +927,81 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#1a1c1c',
-    letterSpacing: -0.5,
+    fontSize: 21,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   headerSubtitle: {
     fontSize: 13,
-    color: '#40493d',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   historyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#f3f3f3',
+    backgroundColor: Colors.surface,
     paddingHorizontal: 12,
     minHeight: 44,
     borderRadius: 10,
   },
   historyBtnText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#40493d',
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   newChatBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(46,125,50,0.08)',
+    backgroundColor: Colors.primaryLight,
     paddingHorizontal: 12,
     minHeight: 44,
     borderRadius: 10,
   },
   newChatBtnText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   modeTabs: {
     flexDirection: 'row',
-    backgroundColor: '#eeeeee',
+    backgroundColor: Colors.surface,
     borderRadius: 10,
-    padding: 3,
+    padding: 4,
+    marginTop: 2,
   },
   modeTab: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 42,
     paddingVertical: 8,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 8,
   },
   modeTabActive: {
-    backgroundColor: '#ffffff',
+    backgroundColor: Colors.surfaceCard,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.06,
-    shadowRadius: 2,
+    shadowRadius: 3,
     elevation: 2,
   },
   modeTabText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#525b50',
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
   },
   modeTabTextActive: {
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   chatScroll: {
     flex: 1,
   },
   chatContent: {
     padding: 16,
-    paddingBottom: 16,
+    paddingBottom: 20,
   },
   messageRow: {
     flexDirection: 'row',
@@ -1012,10 +1017,10 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   avatarAi: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#cbffc2',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
@@ -1023,8 +1028,8 @@ const styles = StyleSheet.create({
   },
   bubble: {
     flexShrink: 1,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 14,
+    padding: 13,
     gap: 4,
   },
   typingBubble: {
@@ -1046,22 +1051,20 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#0d631b',
+    backgroundColor: Colors.primary,
   },
   typingText: {
     flexShrink: 1,
     fontSize: 13,
-    color: '#40493d',
-    fontWeight: '500',
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   bubbleUser: {
-    backgroundColor: '#0d631b',
+    backgroundColor: Colors.primary,
     borderBottomRightRadius: 4,
   },
   bubbleAi: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
+    backgroundColor: Colors.surfaceCard,
     borderBottomLeftRadius: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
@@ -1071,37 +1074,39 @@ const styles = StyleSheet.create({
   },
   bubbleAuthor: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   bubbleText: {
     fontSize: 14,
-    lineHeight: 20,
+    fontFamily: Fonts.regular,
+    lineHeight: 21,
   },
   bubbleTextUser: {
-    color: '#ffffff',
+    color: '#FFFFFF',
   },
   bubbleTextAi: {
-    color: '#1a1c1c',
+    color: Colors.text,
   },
   bubbleTime: {
     fontSize: 10,
+    fontFamily: Fonts.regular,
     marginTop: 2,
     alignSelf: 'flex-end',
   },
   bubbleTimeUser: {
-    color: 'rgba(255,255,255,0.75)',
+    color: Colors.primaryLight,
   },
   bubbleTimeAi: {
-    color: '#525b50',
+    color: Colors.textMuted,
   },
   referralCard: {
     marginTop: 8,
     padding: 12,
-    borderRadius: 12,
-    backgroundColor: '#fffbeb',
+    borderRadius: 10,
+    backgroundColor: Colors.warningContainer,
     borderWidth: 1,
-    borderColor: '#fde68a',
+    borderColor: Colors.warningBorder,
     gap: 8,
   },
   referralTop: {
@@ -1112,29 +1117,30 @@ const styles = StyleSheet.create({
   referralTitle: {
     flexShrink: 1,
     fontSize: 13,
-    fontWeight: '700',
-    color: '#92400e',
+    fontFamily: Fonts.semiBold,
+    color: Colors.warning,
   },
   referralText: {
     fontSize: 12,
-    color: '#78350f',
-    lineHeight: 17,
+    fontFamily: Fonts.regular,
+    color: Colors.warning,
+    lineHeight: 18,
   },
   referButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#0d631b',
+    backgroundColor: Colors.primary,
     paddingHorizontal: 14,
     paddingVertical: 10,
     minHeight: 44,
     borderRadius: 10,
   },
   referButtonDone: {
-    backgroundColor: '#e8f5e9',
+    backgroundColor: Colors.primaryLight,
     borderWidth: 1,
-    borderColor: '#c8e6c9',
+    borderColor: Colors.primarySoft,
   },
   referButtonDisabled: {
     opacity: 0.75,
@@ -1142,73 +1148,72 @@ const styles = StyleSheet.create({
   referButtonText: {
     flexShrink: 1,
     fontSize: 13,
-    fontWeight: '700',
-    color: '#fff',
+    fontFamily: Fonts.semiBold,
+    color: '#FFFFFF',
     textAlign: 'center',
   },
   referButtonTextDone: {
-    color: '#1b6d24',
+    color: Colors.primary,
   },
   quickRepliesContainer: {
     paddingVertical: 8,
-    backgroundColor: '#ffffff',
+    backgroundColor: Colors.surfaceCard,
     borderTopWidth: 1,
-    borderTopColor: '#f3f3f3',
+    borderTopColor: Colors.border,
   },
   quickRepliesScroll: {
     paddingHorizontal: 16,
     gap: 8,
   },
   quickReplyChip: {
-    backgroundColor: '#f3f3f3',
+    backgroundColor: Colors.surface,
     paddingHorizontal: 14,
-    paddingVertical: 8,
     minHeight: 38,
     justifyContent: 'center',
-    borderRadius: 9999,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#e8e8e8',
+    borderColor: Colors.border,
   },
   quickReplyText: {
     fontSize: 12,
-    color: '#40493d',
-    fontWeight: '500',
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    paddingHorizontal: 16,
-    backgroundColor: '#ffffff',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    backgroundColor: Colors.surfaceCard,
     borderTopWidth: 1,
-    borderTopColor: '#e8e8e8',
+    borderTopColor: Colors.border,
     gap: 10,
   },
   textInput: {
     flex: 1,
-    backgroundColor: '#f9f9f9',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 20,
+    backgroundColor: Colors.surface,
+    borderRadius: 22,
     paddingHorizontal: 16,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#1a1c1c',
+    fontFamily: Fonts.regular,
+    color: Colors.text,
     maxHeight: 100,
   },
   sendButton: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#0d631b',
+    backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendButtonDisabled: {
-    opacity: 0.5,
+    opacity: 0.45,
   },
   consultationContent: {
     padding: 16,
+    paddingBottom: 40,
     gap: 12,
   },
   consultationErrorBanner: {
@@ -1216,9 +1221,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    backgroundColor: '#fef2f2',
+    backgroundColor: Colors.errorContainer,
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: Colors.errorBorder,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -1226,8 +1231,8 @@ const styles = StyleSheet.create({
   consultationErrorText: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '500',
-    color: '#991b1b',
+    fontFamily: Fonts.medium,
+    color: Colors.error,
   },
   consultationRetryBtn: {
     minHeight: 44,
@@ -1235,19 +1240,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#991b1b',
-    backgroundColor: '#ffffff',
+    borderColor: Colors.error,
+    backgroundColor: Colors.surfaceCard,
   },
   consultationRetryText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#991b1b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.error,
   },
   consultationCard: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
     padding: 16,
     gap: 10,
     shadowColor: '#000',
@@ -1266,45 +1269,46 @@ const styles = StyleSheet.create({
   },
   consultationDate: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#525b50',
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
   },
   statusBadge: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 6,
   },
   statusText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: Fonts.semiBold,
   },
   handledByBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#f3f4f6',
-    paddingHorizontal: 8,
+    backgroundColor: Colors.primaryLight,
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 6,
     alignSelf: 'flex-start',
   },
   handledByText: {
     fontSize: 11,
-    fontWeight: '600',
-    color: '#40493d',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   consultationMsg: {
     fontSize: 13,
-    color: '#1a1c1c',
-    lineHeight: 19,
+    fontFamily: Fonts.regular,
+    color: Colors.text,
+    lineHeight: 20,
   },
   notesPreviewBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 6,
-    backgroundColor: '#eff6ff',
+    backgroundColor: Colors.infoContainer,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: Colors.infoBorder,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -1312,7 +1316,8 @@ const styles = StyleSheet.create({
   notesPreviewText: {
     flex: 1,
     fontSize: 12,
-    color: '#1e3a8a',
+    fontFamily: Fonts.regular,
+    color: '#1E3A8A',
     lineHeight: 17,
   },
   consultationCardFooter: {
@@ -1322,7 +1327,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingTop: 6,
     borderTopWidth: 1,
-    borderTopColor: '#f3f3f3',
+    borderTopColor: Colors.border,
   },
   openChatBtn: {
     flex: 1,
@@ -1332,12 +1337,12 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   openChatHint: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0d631b',
+    fontSize: 13,
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   openChatHintClosed: {
-    color: '#525b50',
+    color: Colors.textMuted,
   },
   deleteConsultBtn: {
     width: 44,
@@ -1345,25 +1350,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
-    backgroundColor: '#fef2f2',
+    backgroundColor: Colors.errorContainer,
   },
   emptyConsultationCard: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
-    padding: 32,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
+    padding: 28,
     alignItems: 'center',
     gap: 8,
   },
+  emptyIconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
   emptyConsultationTitle: {
     fontSize: 16,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   emptyConsultationSubtitle: {
     fontSize: 13,
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
     textAlign: 'center',
+    lineHeight: 19,
   },
 });

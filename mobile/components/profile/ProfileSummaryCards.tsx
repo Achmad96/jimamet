@@ -1,23 +1,35 @@
 import { View, Text, StyleSheet } from 'react-native';
+import Colors, { Fonts } from '@/constants/Colors';
 import type { BmiResult } from './profileUtils';
 
 export function AvatarCard({
   fullName,
   username,
+  email,
+  topInset,
 }: {
   fullName: string;
   username: string;
+  email: string;
+  topInset: number;
 }) {
   const displayName = fullName.trim() || username || 'Pengguna';
   const avatarInitial = displayName.charAt(0).toUpperCase();
 
   return (
-    <View style={styles.avatarCard}>
-      <View style={styles.avatarBig}>
-        <Text style={styles.avatarLetter}>{avatarInitial}</Text>
+    <View style={styles.accountBannerWrap}>
+      <View style={[styles.accountWhiteBand, { height: topInset + 56 }]} />
+      <View style={styles.accountHeroBody}>
+        <View style={styles.avatarRing}>
+          <View style={styles.avatarCircle}>
+            <Text style={styles.avatarLetter}>{avatarInitial}</Text>
+          </View>
+        </View>
+        <Text style={styles.avatarName}>{displayName}</Text>
+        <Text style={styles.avatarMeta}>
+          {[username ? `@${username}` : '', email || ''].filter(Boolean).join(' · ') || 'Akun Jimamet'}
+        </Text>
       </View>
-      <Text style={styles.avatarName}>{displayName}</Text>
-      {username ? <Text style={styles.avatarUsername}>@{username}</Text> : null}
     </View>
   );
 }
@@ -28,17 +40,17 @@ export function BmiCard({ bmi }: { bmi: BmiResult }) {
       <Text style={styles.cardTitle}>Indeks Massa Tubuh (BMI)</Text>
       <View style={styles.bmiDisplayRow}>
         <Text style={[styles.bmiNumber, { color: bmi.category.color }]}>{bmi.display}</Text>
-        <View style={[styles.bmiBadge, { backgroundColor: `${bmi.category.color}18` }]}>
+        <View style={[styles.bmiBadge, { backgroundColor: `${bmi.category.color}16` }]}>
           <Text style={[styles.bmiBadgeText, { color: bmi.category.color }]}>{bmi.category.label}</Text>
         </View>
       </View>
 
       <View style={styles.bmiScaleWrapper}>
         <View style={styles.bmiScaleTrack}>
-          <View style={[styles.bmiSegment, { flex: 3.5, backgroundColor: '#1565c0' }]} />
-          <View style={[styles.bmiSegment, { flex: 6.5, backgroundColor: '#1b6d24' }]} />
-          <View style={[styles.bmiSegment, { flex: 5, backgroundColor: '#b45309' }]} />
-          <View style={[styles.bmiSegment, { flex: 10, backgroundColor: '#ba1a1a' }]} />
+          <View style={[styles.bmiSegment, { flex: 3.5, backgroundColor: Colors.info }]} />
+          <View style={[styles.bmiSegment, { flex: 6.5, backgroundColor: Colors.primaryUi }]} />
+          <View style={[styles.bmiSegment, { flex: 5, backgroundColor: '#D97706' }]} />
+          <View style={[styles.bmiSegment, { flex: 10, backgroundColor: Colors.error }]} />
         </View>
         {bmi.percent !== null && (
           <View style={[styles.bmiIndicator, { left: `${bmi.percent}%` }]} />
@@ -63,7 +75,7 @@ export function CalorieTargetCard({
   estimatedCal: number | null;
 }) {
   return (
-    <View style={styles.card}>
+    <View style={styles.calorieCard}>
       <Text style={styles.cardTitle}>Target Kalori Harian</Text>
       <View style={styles.calorieResultRow}>
         <Text style={styles.calorieCurrent}>{Math.round(todayCalories).toLocaleString('id-ID')} / </Text>
@@ -80,62 +92,81 @@ export function CalorieTargetCard({
 }
 
 const styles = StyleSheet.create({
-  avatarCard: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
-    padding: 20,
-    alignItems: 'center',
-    gap: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  avatarBig: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: 'rgba(46,125,50,0.1)',
-    borderWidth: 2,
-    borderColor: '#0d631b',
-    justifyContent: 'center',
-    alignItems: 'center',
+  accountBannerWrap: {
+    marginHorizontal: -16,
     marginBottom: 4,
   },
+  accountWhiteBand: {
+    backgroundColor: Colors.surfaceCard,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  accountHeroBody: {
+    alignItems: 'center',
+    marginTop: -46,
+    paddingHorizontal: 20,
+    paddingBottom: 6,
+  },
+  avatarRing: {
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    backgroundColor: Colors.surfaceCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 4,
+    marginBottom: 10,
+  },
+  avatarCircle: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   avatarLetter: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#0d631b',
+    fontSize: 32,
+    fontFamily: Fonts.bold,
+    color: Colors.primary,
   },
   avatarName: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontSize: 19,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
-  avatarUsername: {
-    fontSize: 13,
-    color: '#525b50',
+  avatarMeta: {
+    fontSize: 12,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
+    marginTop: 2,
+    textAlign: 'center',
   },
   card: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
     padding: 18,
-    gap: 14,
+    gap: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.03,
     shadowRadius: 4,
     elevation: 1,
+  },
+  calorieCard: {
+    backgroundColor: Colors.primaryLight,
+    borderRadius: 12,
+    padding: 18,
+    gap: 8,
   },
   cardTitle: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   bmiDisplayRow: {
     flexDirection: 'row',
@@ -143,8 +174,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   bmiNumber: {
-    fontSize: 32,
-    fontWeight: '800',
+    fontSize: 30,
+    fontFamily: Fonts.bold,
   },
   bmiBadge: {
     paddingHorizontal: 10,
@@ -153,7 +184,7 @@ const styles = StyleSheet.create({
   },
   bmiBadgeText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: Fonts.semiBold,
   },
   bmiScaleWrapper: {
     position: 'relative',
@@ -178,9 +209,9 @@ const styles = StyleSheet.create({
     height: 16,
     borderRadius: 8,
     marginLeft: -8,
-    backgroundColor: '#ffffff',
+    backgroundColor: Colors.surfaceCard,
     borderWidth: 3,
-    borderColor: '#1a1c1c',
+    borderColor: Colors.text,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.2,
@@ -194,29 +225,33 @@ const styles = StyleSheet.create({
   },
   bmiScaleText: {
     fontSize: 11,
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   calorieResultRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
+    flexWrap: 'wrap',
   },
   calorieCurrent: {
-    fontSize: 18,
-    color: '#40493d',
-    fontWeight: '600',
+    fontSize: 17,
+    fontFamily: Fonts.semiBold,
+    color: Colors.textSecondary,
   },
   calorieTarget: {
     fontSize: 28,
-    fontWeight: '800',
-    color: '#1a1c1c',
+    fontFamily: Fonts.bold,
+    color: Colors.primary,
   },
   calorieUnit: {
-    fontSize: 14,
-    color: '#525b50',
+    fontSize: 13,
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   calorieNote: {
     fontSize: 12,
-    color: '#525b50',
-    lineHeight: 16,
+    fontFamily: Fonts.regular,
+    color: Colors.primaryDark,
+    lineHeight: 18,
   },
 });

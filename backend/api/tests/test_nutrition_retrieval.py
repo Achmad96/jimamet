@@ -41,11 +41,12 @@ class TestNutritionRetrievalService(unittest.TestCase):
         result = NutritionRetrievalService.retrieve("Cosmic_Quantum_Soup_12345", threshold=0.40)
         self.assertIsNone(result)
 
+    @patch("api.services.food_catalog_service.FoodCatalogService.find_approved_match", return_value=None)
     @patch(
         "api.services.detection_nutrition.estimate_portion_and_extras",
         return_value={"portion_grams": 100, "fiber_per_100g": 1.5, "sugar_per_100g": 2.0},
     )
-    def test_detection_service_integration(self, _mock_portion):
+    def test_detection_service_integration(self, _mock_portion, _mock_validated):
         """get_nutrition_data should use TF-IDF retrieval without live network calls."""
         data = detection_nutrition.get_nutrition_data("Ayam_Bakar")
         self.assertIsNotNone(data)

@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     }
 
     const response = NextResponse.json({ success: true });
-    clearAuthCookies(response, portal);
+    clearAuthCookies(response, portal, request);
     return response;
   } catch {
     return NextResponse.json({ error: "Logout gagal." }, { status: 500 });

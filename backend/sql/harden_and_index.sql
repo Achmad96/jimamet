@@ -15,8 +15,9 @@ DROP POLICY IF EXISTS "Enable all for API" ON public.consultation_messages;
 DROP POLICY IF EXISTS "Enable all for API" ON public.coach_sessions;
 DROP POLICY IF EXISTS "Enable all for API" ON public.coach_messages;
 
--- 2. Add fiber column to food_records so fiber values are persisted
+-- 2. Add fiber column to food_records and handled_by_id UUID ownership to consultations
 ALTER TABLE public.food_records ADD COLUMN IF NOT EXISTS fiber DECIMAL DEFAULT 0;
+ALTER TABLE public.consultations ADD COLUMN IF NOT EXISTS handled_by_id UUID REFERENCES public.nutritionists(id) ON DELETE SET NULL;
 
 -- 3. Add secondary indexes for paginated & sorted queries
 CREATE INDEX IF NOT EXISTS idx_users_token ON public.users (token) WHERE token IS NOT NULL;

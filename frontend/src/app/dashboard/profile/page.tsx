@@ -99,8 +99,11 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    loadData();
+    const raf = requestAnimationFrame(() => {
+      void loadData();
+    });
     return () => {
+      cancelAnimationFrame(raf);
       reqIdRef.current += 1;
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     };

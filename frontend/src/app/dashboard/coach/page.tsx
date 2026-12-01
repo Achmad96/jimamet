@@ -17,6 +17,7 @@ import { CoachSidebar } from "@/components/coach/CoachSidebar";
 import { CoachChatView } from "@/components/coach/CoachChatView";
 import { ConsultationChatView } from "@/components/coach/ConsultationChatView";
 import { ChatMessage, CoachSession, Consultation, ViewMode, buildReferralMessage } from "@/components/coach/types";
+import { useAutoRefresh } from "@/lib/useAutoRefresh";
 
 export default function NutriCoachPage() {
   const [sessions, setSessions] = useState<CoachSession[]>([]);
@@ -111,11 +112,23 @@ export default function NutriCoachPage() {
 
   useEffect(() => {
     let cancelled = false;
-    loadInitialData(() => cancelled);
+    const raf = requestAnimationFrame(() => {
+      void loadInitialData(() => cancelled);
+    });
     return () => {
       cancelled = true;
+      cancelAnimationFrame(raf);
     };
   }, [loadInitialData]);
+
+  const hasOpenConsultation = consultations.some((c) => c.status === "pending");
+  useAutoRefresh(
+    () => {
+      void loadConsultations();
+    },
+    12000,
+    hasOpenConsultation
+  );
 
   useEffect(() => {
     if (viewMode === "coach") {

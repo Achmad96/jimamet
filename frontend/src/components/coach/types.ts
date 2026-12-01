@@ -166,15 +166,24 @@ export function formatRelativeTime(iso?: string): string {
   }
 }
 
-export function getConsultationStatusMeta(c: Pick<Consultation, "status" | "handled_by">) {
+export function getConsultationStatusMeta(
+  c: Pick<Consultation, "status" | "handled_by">,
+  portal: "user" | "ahli_gizi" = "user"
+) {
   if (c.status === "completed") {
-    return { label: "Selesai", color: "#1b6d24", isClosed: true };
+    return { label: "Selesai", bg: "#e8f5e9", color: "#1b6d24", isClosed: true };
   }
   if (c.status === "cancelled") {
-    return { label: "Dibatalkan", color: "#525b50", isClosed: true };
+    return { label: "Dibatalkan", bg: "#eeeeee", color: "#525b50", isClosed: true };
   }
-  if (c.handled_by) {
-    return { label: `Terhubung: ${c.handled_by}`, color: "#1d4ed8", isClosed: false };
+  if (c.handled_by?.trim()) {
+    const prefix = portal === "ahli_gizi" ? "Ditangani" : "Terhubung";
+    return {
+      label: `${prefix}: ${c.handled_by.trim()}`,
+      bg: "#e3f2fd",
+      color: portal === "ahli_gizi" ? "#1565c0" : "#1d4ed8",
+      isClosed: false,
+    };
   }
-  return { label: "Menunggu", color: "#b45309", isClosed: false };
+  return { label: "Menunggu", bg: "#fffbeb", color: "#b45309", isClosed: false };
 }

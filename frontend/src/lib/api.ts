@@ -65,6 +65,17 @@ function getPortalHeaders(): Record<string, string> {
   return { "X-Portal-Role": getPortalRole() };
 }
 
+function handleUnauthorizedRedirect(status: number) {
+  if (status !== 401) return;
+  clearApiCache();
+  if (typeof window !== "undefined") {
+    const path = window.location.pathname;
+    if (path !== "/login" && path !== "/register") {
+      window.location.replace(`/login?role=${getPortalRole()}`);
+    }
+  }
+}
+
 async function apiFetch(
   endpoint: string,
   options: RequestInit = {}
@@ -75,10 +86,12 @@ async function apiFetch(
     ...(options.headers as Record<string, string>),
   };
 
-  return fetch(`/api/proxy${endpoint}`, {
+  const res = await fetch(`/api/proxy${endpoint}`, {
     ...options,
     headers,
   });
+  handleUnauthorizedRedirect(res.status);
+  return res;
 }
 
 // ═══════════════════════════════════════════════════
@@ -100,7 +113,7 @@ export async function apiRegister(data: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
@@ -110,7 +123,7 @@ export async function apiLogin(data: { username: string; password: string }) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   if (res.ok) clearApiCache();
   return { ok: res.ok, data: json };
 }
@@ -213,7 +226,7 @@ export async function apiCreateFoodRecord(data: {
     method: "POST",
     body: JSON.stringify(data),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   // Invalidate food + dashboard caches
   cacheInvalidate("foodRecords", "dashboard");
   return { ok: res.ok, data: json };
@@ -377,42 +390,45 @@ export async function apiGetWsToken(): Promise<string | null> {
   }
 }
 
-export function getWsConsultationUrl(consultationId: string, wsToken?: string | null): string {
+function buildWsUrl(path: string, wsToken?: string | null): string {
   const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : "";
   if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/consultation/${consultationId}/${query}`;
+    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}${path}${query}`;
   }
   if (typeof window !== "undefined") {
     const isHttps = window.location.protocol === "https:";
+    const isStandardPort =
+      window.location.port === "" ||
+      window.location.port === "80" ||
+      window.location.port === "443";
+    if (isHttps || isStandardPort) {
+      return `${isHttps ? "wss" : "ws"}://${window.location.host}${path}${query}`;
+    }
     const host = window.location.hostname || "127.0.0.1";
-    const proto = isHttps ? "wss:" : "ws:";
-    return `${proto}//${host}:8000/ws/consultation/${consultationId}/${query}`;
+    return `ws://${host}:8000${path}${query}`;
   }
-  return `ws://127.0.0.1:8000/ws/consultation/${consultationId}/${query}`;
+  return `ws://127.0.0.1:8000${path}${query}`;
+}
+
+export function getWsConsultationUrl(consultationId: string, wsToken?: string | null): string {
+  return buildWsUrl(`/ws/consultation/${consultationId}/`, wsToken);
 }
 
 export function isDetectWsSupported(): boolean {
   if (process.env.NEXT_PUBLIC_WS_URL) return true;
   if (typeof window !== "undefined") {
-    // Local Daphne runs plain ws:// on port 8000; over HTTPS dev mode,
-    // use same-origin /api/proxy/detect-frame to avoid Mixed Content / TLS errors.
+    if (window.location.protocol === "https:") {
+      // Production HTTPS behind Nginx/Caddy proxies /ws/ on port 443;
+      // local dev:https on a custom port (e.g. :3000) falls back to /api/proxy/detect-frame.
+      return window.location.port === "" || window.location.port === "443";
+    }
     return window.location.protocol === "http:";
   }
   return true;
 }
 
 export function getWsDetectUrl(wsToken?: string | null): string {
-  const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : "";
-  if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/$/, "")}/ws/detect-stream/${query}`;
-  }
-  if (typeof window !== "undefined") {
-    const isHttps = window.location.protocol === "https:";
-    const host = window.location.hostname || "127.0.0.1";
-    const proto = isHttps ? "wss:" : "ws:";
-    return `${proto}//${host}:8000/ws/detect-stream/${query}`;
-  }
-  return `ws://127.0.0.1:8000/ws/detect-stream/${query}`;
+  return buildWsUrl("/ws/detect-stream/", wsToken);
 }
 
 async function safeJson(res: Response) {
@@ -430,6 +446,7 @@ export async function apiDetectFood(formData: FormData, fast = false) {
     headers: getPortalHeaders(),
     body: formData,
   });
+  handleUnauthorizedRedirect(res.status);
   const json = await safeJson(res);
   return { ok: res.ok, status: res.status, data: json };
 }
@@ -454,6 +471,78 @@ export async function apiDetectVideo(formData: FormData) {
     headers: getPortalHeaders(),
     body: formData,
   });
+  handleUnauthorizedRedirect(res.status);
   const json = await safeJson(res);
   return { ok: res.ok, status: res.status, data: json };
+}
+
+// ═══════════════════════════════════════════════════
+//  VALIDATED FOOD CATALOG & PATIENT REQUESTS
+// ═══════════════════════════════════════════════════
+
+export interface CatalogFoodItem {
+  id: string;
+  food_name: string;
+  calories_100g: number;
+  protein_100g: number;
+  carbs_100g: number;
+  fat_100g: number;
+  fiber_100g: number;
+  sugar_100g: number;
+  serving_grams: number;
+  source: "nutritionist" | "dataset";
+  validated_by: string;
+}
+
+export interface FoodValidationRequest extends CatalogFoodItem {
+  status: "pending" | "approved" | "rejected";
+  requested_by: string | null;
+  requester_name: string;
+  request_notes: string;
+  rejection_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function apiSearchFoodCatalog(query: string, limit = 15) {
+  const qs = new URLSearchParams({ q: query, limit: String(limit) });
+  const res = await apiFetch(`/food/catalog/search/?${qs.toString()}`);
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
+export async function apiListFoodRequests(statusFilter?: string, countsOnly = false) {
+  const params = new URLSearchParams();
+  if (statusFilter) params.set("status", statusFilter);
+  if (countsOnly) params.set("counts_only", "1");
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await apiFetch(`/food/requests/${qs}`);
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
+export async function apiCreateFoodRequest(payload: Record<string, unknown>) {
+  const res = await apiFetch("/food/requests/", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
+export async function apiUpdateFoodRequest(id: string, payload: Record<string, unknown>) {
+  const res = await apiFetch(`/food/requests/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
+export async function apiDeleteFoodRequest(id: string) {
+  const res = await apiFetch(`/food/requests/${id}/`, {
+    method: "DELETE",
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
 }

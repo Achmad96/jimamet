@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { DJANGO_API, parseJsonSafe, setAuthCookies } from "../_cookies";
+import { buildProxyClientHeaders, DJANGO_API, parseJsonSafe, setAuthCookies } from "../_cookies";
 
 export async function POST(request: Request) {
   try {
@@ -7,7 +7,10 @@ export async function POST(request: Request) {
 
     const djangoRes = await fetch(`${DJANGO_API}/auth/login/`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...buildProxyClientHeaders(request),
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     });
@@ -26,7 +29,7 @@ export async function POST(request: Request) {
       user: data.user,
       role: data.role,
     });
-    setAuthCookies(response, data.token, data.role);
+    setAuthCookies(response, data.token, data.role, request);
     return response;
   } catch {
     return NextResponse.json(

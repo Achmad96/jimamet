@@ -1,11 +1,12 @@
 """
-Business logic for NutriCoach AI predictions (9Router / Gemini / OpenRouter).
+Business logic for NutriCoach AI predictions (9Router primary, optional OpenRouter fallback).
 Session listings and details are cached for 30 seconds.
 """
 
 import os
 import re
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -13,13 +14,9 @@ logger = logging.getLogger(__name__)
 # shortcut: process-local thread pool (12 workers) for concurrent Supabase reads/writes; switch to async HTTP client at higher load
 _DB_POOL = ThreadPoolExecutor(max_workers=12)
 
-import google.genai as genai
-from google.genai import types as genai_types
-
 from api.models import FoodRecordModel, CoachSessionModel, CoachMessageModel
 from api.services.ai_router import call_ninerouter, call_openrouter, is_ninerouter_configured
 from api.services.analysis_service import AnalysisService
-from api.services.detection_nutrition import get_shared_genai_client
 from api.services.profile_service import ProfileService
 from api import cache as app_cache
 
@@ -216,8 +213,8 @@ class PredictionService:
             session_updates["title"] = title
             session["title"] = title
 
-        router_messages, full_prompt = cls._build_chat_prompts(nutrition, messages, message)
-        ai_reply = cls._generate_ai_reply(router_messages, full_prompt)
+        router_messages = cls._build_chat_prompts(nutrition, messages, message)
+        ai_reply = cls._generate_ai_reply(router_messages)
 
         # Check if clinical consultation referral is needed (word-boundary match)
         needs_consultation = cls.detect_consultation_needed(message)
@@ -256,8 +253,8 @@ class PredictionService:
         }
 
     @classmethod
-    def _build_chat_prompts(cls, nutrition: dict, messages: list, message: str) -> tuple[list[dict], str]:
-        """Build OpenAI-style multi-turn messages and Gemini fallback prompt with today's nutrition context."""
+    def _build_chat_prompts(cls, nutrition: dict, messages: list, message: str) -> list[dict]:
+        """Build OpenAI-style multi-turn messages for 9Router with today's nutrition context."""
         goal_label = _GOAL_LABELS.get(str(nutrition.get("goal") or ""), "Belum diatur")
         profile_bits = []
         if nutrition.get("weight"):
@@ -301,7 +298,6 @@ class PredictionService:
 
         # Keep up to 3 clean turn pairs, stripping legacy disclaimers and broken/truncated prior replies
         router_messages = [{"role": "system", "content": system_prompt}]
-        history_lines = []
         recent = messages[-6:]
         idx = 0
         while idx < len(recent):
@@ -318,48 +314,45 @@ class PredictionService:
                     continue
                 router_messages.append({"role": "user", "content": cleaned})
                 router_messages.append({"role": "assistant", "content": next_ai})
-                history_lines.append(f"User: {cleaned}")
-                history_lines.append(f"AI: {next_ai}")
                 idx += 2
                 continue
             if is_ai and _is_corrupted_history_reply("", cleaned):
                 idx += 1
                 continue
             router_messages.append({"role": "assistant" if is_ai else "user", "content": cleaned})
-            history_lines.append(f"{'AI' if is_ai else 'User'}: {cleaned}")
             idx += 1
         router_messages.append({"role": "user", "content": message})
-
-        history_context = "\n".join(history_lines)
-        full_prompt = f"{system_prompt}\n\nRiwayat percakapan:\n{history_context}\n\nPesan pengguna: {message}\n\nJawaban Anda:"
-        return router_messages, full_prompt
+        return router_messages
 
     @classmethod
-    def _generate_ai_reply(cls, router_messages: list[dict], full_prompt: str) -> str:
-        """Call AI providers in priority order: 9Router -> Gemini -> OpenRouter."""
+    def _generate_ai_reply(cls, router_messages: list[dict]) -> str:
+        """Call AI providers in priority order (9Router primary, optional OpenRouter fallback) within a 25s total budget."""
         ai_reply = None
         errors = []
+        deadline = time.monotonic() + 25.0
 
         if is_ninerouter_configured():
-            ai_reply = call_ninerouter(
-                router_messages,
-                max_tokens=2048,
-                timeout=25,
-                reasoning_effort="none",
-                temperature=0.35,
-            )
-            if not ai_reply:
-                errors.append("9Router gagal merespons.")
-
-        gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if not ai_reply and gemini_key:
-            ai_reply = cls._call_gemini(full_prompt, gemini_key)
-            if not ai_reply:
-                errors.append("Gemini gagal merespons.")
+            rem = deadline - time.monotonic()
+            if rem >= 2.0:
+                ai_reply = call_ninerouter(
+                    router_messages,
+                    max_tokens=2048,
+                    timeout=max(5, int(min(22, rem))),
+                    reasoning_effort="none",
+                    temperature=0.35,
+                )
+                if not ai_reply:
+                    errors.append("9Router gagal merespons.")
 
         openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        if not ai_reply and openrouter_key:
-            ai_reply = call_openrouter(router_messages, max_tokens=1024, timeout=18, temperature=0.35)
+        rem = deadline - time.monotonic()
+        if not ai_reply and openrouter_key and rem >= 2.0:
+            ai_reply = call_openrouter(
+                router_messages,
+                max_tokens=1024,
+                timeout=max(4, int(min(12, rem))),
+                temperature=0.35,
+            )
             if not ai_reply:
                 errors.append("OpenRouter gagal merespons.")
 
@@ -443,19 +436,3 @@ class PredictionService:
             "meals_today": meals_today,
             **profile_meta,
         }
-
-    @classmethod
-    def _call_gemini(cls, full_prompt: str, api_key: str) -> str | None:
-        """Call Gemini API directly using fast gemini-3.5-flash-lite with token limit."""
-        client = get_shared_genai_client(genai, api_key)
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=full_prompt,
-                config=genai_types.GenerateContentConfig(max_output_tokens=1024, temperature=0.35),
-            )
-            if response and response.text:
-                return response.text.strip()
-        except Exception as e:
-            logger.warning("[Gemini failed]: %s", e)
-        return None

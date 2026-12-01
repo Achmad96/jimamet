@@ -114,9 +114,12 @@ export default function HistoryPage() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchInitial(() => cancelled);
+    const raf = requestAnimationFrame(() => {
+      void fetchInitial(() => cancelled);
+    });
     return () => {
       cancelled = true;
+      cancelAnimationFrame(raf);
     };
   }, [fetchInitial]);
 
@@ -166,8 +169,13 @@ export default function HistoryPage() {
     }
   };
 
-  const todayWibKey = toWibParts(new Date()).dateKey;
-  const sevenDaysAgoWibKey = toWibParts(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)).dateKey;
+  const [{ todayWibKey, sevenDaysAgoWibKey }] = useState(() => {
+    const now = Date.now();
+    return {
+      todayWibKey: toWibParts(new Date(now)).dateKey,
+      sevenDaysAgoWibKey: toWibParts(new Date(now - 6 * 24 * 60 * 60 * 1000)).dateKey,
+    };
+  });
   const queryLower = searchQuery.trim().toLowerCase();
 
   const filteredData = allData.filter((item) => {

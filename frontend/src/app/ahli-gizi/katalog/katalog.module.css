@@ -1,0 +1,255 @@
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 18px;
+  background: var(--ag-primary-dark);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--ag-radius);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.primaryBtn:hover:not(:disabled) {
+  background: var(--ag-primary);
+}
+
+.primaryBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dangerOutlineBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 16px;
+  background: #ffffff;
+  color: #991b1b;
+  border: 1px solid #dc2626;
+  border-radius: var(--ag-radius);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dangerOutlineBtn:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.editorCard {
+  background: #ffffff;
+  border: 1.5px solid var(--ag-primary-dark);
+  border-radius: var(--ag-radius-lg);
+  padding: 22px;
+  margin-bottom: 20px;
+  box-shadow: var(--ag-shadow-low);
+}
+
+.editorHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.editorHeader h2 {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ag-on-surface);
+  margin: 0 0 4px;
+}
+
+.editorMeta {
+  font-size: 13px;
+  color: #525b50;
+  margin: 0;
+}
+
+.patientNoteBox {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: var(--ag-radius);
+  padding: 10px 14px;
+  font-size: 13px;
+  color: #166534;
+  margin-bottom: 14px;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.fieldFull {
+  grid-column: span 2;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #3f483e;
+}
+
+.field input {
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--ag-border);
+  border-radius: var(--ag-radius);
+  font-size: 14px;
+  color: var(--ag-on-surface);
+  background: #ffffff;
+}
+
+.field input:focus-visible {
+  outline: 2px solid var(--ag-primary-dark);
+  outline-offset: 1px;
+}
+
+.rejectRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ag-border);
+  flex-wrap: wrap;
+}
+
+.rejectRow input {
+  flex: 1;
+  min-width: 220px;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid #fecaca;
+  border-radius: var(--ag-radius);
+  font-size: 13px;
+}
+
+.editorActions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.foodRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 8px;
+  border-bottom: 1px solid var(--ag-border);
+  flex-wrap: wrap;
+}
+
+.foodRow:last-child {
+  border-bottom: none;
+}
+
+.foodInfo {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.foodTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.foodTitle {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ag-on-surface);
+}
+
+.macroBadges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #3f483e;
+}
+
+.macroBadge {
+  background: var(--ag-surface-low);
+  border: 1px solid var(--ag-border);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.metaText {
+  font-size: 12px;
+  color: #525b50;
+}
+
+.searchBar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.searchBar input {
+  flex: 1;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ag-border);
+  border-radius: var(--ag-radius);
+  font-size: 14px;
+}
+
+.feedbackBanner {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  padding: 10px 14px;
+  border-radius: var(--ag-radius);
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 900px) {
+  .formGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .formGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .fieldFull {
+    grid-column: span 1;
+  }
+}

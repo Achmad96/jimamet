@@ -48,11 +48,14 @@ export function VideoScanner({
   const lastSentRef = useRef(0);
 
   useEffect(() => {
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setDetections([]);
-    setReport(null);
-    setSelectedDishName(null);
+    const raf = requestAnimationFrame(() => {
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setDetections([]);
+      setReport(null);
+      setSelectedDishName(null);
+    });
+    return () => cancelAnimationFrame(raf);
   }, [videoSrc]);
 
   // Throttled live detection (~2 FPS) while video plays so 180/min rate limit is respected

@@ -14,9 +14,9 @@ echo ==================================================
 echo   Jimamet 2.0 - Menjalankan Semua Server
 echo ==================================================
 
-:: Hentikan proses lama beserta turunannya di port 8000, 3000, 8081 serta sisa worker postcss.js jika ada
+:: Hentikan proses lama beserta turunannya di port 8000, 3000, dan 8081
 :: (Port 20128 dihentikan otomatis oleh launcher 9Router via launcher.pid agar tidak terjadi restart loop)
-powershell -NoProfile -Command "foreach ($p in 8000,3000,8081) { Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { taskkill /F /T /PID $_ 2>$null | Out-Null } }; Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'frontend\\\.next\\dev\\build\\postcss\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+powershell -NoProfile -Command "foreach ($p in 8000,3000,8081) { Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { taskkill /F /T /PID $_ 2>$null | Out-Null } }"
 timeout /t 1 /nobreak >nul
 if exist "frontend\.next\dev\lock" del /f /q "frontend\.next\dev\lock" >nul 2>&1
 

@@ -1,5 +1,10 @@
 import type { ComponentProps } from 'react';
 import type { Feather } from '@expo/vector-icons';
+import Colors from '@/constants/Colors';
+
+export function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
 
 export interface ProfileForm {
   fullName: string;
@@ -112,7 +117,7 @@ export function validateProfileForm(
     if (!Number.isFinite(n) || n < 10 || n > 500) {
       return { error: 'Berat badan harus antara 10 sampai 500 kg.' };
     }
-    weightVal = Math.round(n * 10) / 10;
+    weightVal = round1(n);
   }
 
   let heightVal: number | null = null;
@@ -121,7 +126,7 @@ export function validateProfileForm(
     if (!Number.isFinite(n) || n < 40 || n > 300) {
       return { error: 'Tinggi badan harus antara 40 sampai 300 cm.' };
     }
-    heightVal = Math.round(n * 10) / 10;
+    heightVal = round1(n);
   }
 
   return {
@@ -153,18 +158,18 @@ export function computeBmi(weight: string, height: string): BmiResult {
     return {
       display: '-',
       percent: null,
-      category: { label: '-', color: '#525b50' },
+      category: { label: '-', color: Colors.textMuted },
     };
   }
 
   const category =
     value < 18.5
-      ? { label: 'Kurus', color: '#1565c0' }
+      ? { label: 'Kurus', color: Colors.info }
       : value < 25
-        ? { label: 'Normal', color: '#1b6d24' }
+        ? { label: 'Normal', color: Colors.primary }
         : value < 30
-          ? { label: 'Overweight', color: '#b45309' }
-          : { label: 'Obesitas', color: '#ba1a1a' };
+          ? { label: 'Overweight', color: Colors.warning }
+          : { label: 'Obesitas', color: Colors.error };
 
   return {
     display: value.toFixed(1),

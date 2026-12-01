@@ -1,8 +1,7 @@
 /* ─────────────────────────────────────────────────────────
    Ahli Gizi Portal - Shared Layout & Global Styles
-   Fonts: Plus Jakarta Sans + Inter
+   Fonts: Plus Jakarta Sans + Inter (loaded via next/font in RootLayout)
 ───────────────────────────────────────────────────────── */
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
 
 /* ── Shell ── */
 .shell {
@@ -11,7 +10,7 @@
   height: 100dvh;
   overflow: hidden;
   background: var(--ag-surface);
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-body);
 }
 
 .authGuardState {
@@ -26,7 +25,7 @@
   text-align: center;
   background: var(--ag-surface);
   color: var(--ag-on-surface);
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-body);
 }
 
 /* ── Sidebar ── */
@@ -133,6 +132,21 @@
 
 .navActive :global(.material-symbols-outlined) {
   font-variation-settings: 'FILL' 1, 'wght' 600;
+}
+
+.navBadge {
+  margin-left: auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* ── Sidebar Footer ── */
@@ -311,7 +325,7 @@
 
 .filterBtn {
   padding: 8px 16px;
-  min-height: 40px;
+  min-height: 44px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
@@ -346,7 +360,7 @@
 
 .retryBtn {
   padding: 8px 14px;
-  min-height: 36px;
+  min-height: 44px;
   border-radius: var(--ag-radius);
   border: 1px solid #991b1b;
   background: #ffffff;
@@ -476,8 +490,8 @@
 }
 
 .deleteIconBtn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   background: transparent;
   border: none;
   color: #ba1a1a;
@@ -526,7 +540,7 @@
   align-items: center;
   gap: 6px;
   padding: 8px 16px;
-  min-height: 40px;
+  min-height: 44px;
   background: transparent;
   color: var(--ag-primary-dark);
   border: 1px solid var(--ag-primary-dark);

@@ -1,4 +1,5 @@
 import { formatFoodLabel } from "@/lib/food-labels";
+import type { CatalogFoodItem } from "@/lib/api";
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -20,6 +21,7 @@ interface NutrientResult {
 export interface AnalysisResult {
   foodName: string;
   confidence: number;
+  validatedBadge?: string;
   calories: number;
   portion: string;
   nutrients: NutrientResult[];
@@ -135,6 +137,22 @@ export async function requestCameraStream(
   throw error;
 }
 
+function buildNutrientBars(
+  protein: number,
+  carbs: number,
+  fat: number,
+  fiber: number,
+  sugar: number
+): NutrientResult[] {
+  return [
+    { name: "Protein", value: protein, unit: "g", pct: Math.min(100, Math.round((protein / 50) * 100)), color: "#2e7d32" },
+    { name: "Karbohidrat", value: carbs, unit: "g", pct: Math.min(100, Math.round((carbs / 300) * 100)), color: "#ef6c00" },
+    { name: "Lemak", value: fat, unit: "g", pct: Math.min(100, Math.round((fat / 65) * 100)), color: "#c62828" },
+    { name: "Serat", value: fiber, unit: "g", pct: Math.min(100, Math.round((fiber / 25) * 100)), color: "#6a1b9a" },
+    { name: "Gula", value: sugar, unit: "g", pct: Math.min(100, Math.round((sugar / 50) * 100)), color: "#ad1457" },
+  ];
+}
+
 export function buildAnalysisResult(top: DetectionBox): AnalysisResult {
   const nut = top.nutrition || {};
   const round1 = (v?: number) => Math.round((Number(v) || 0) * 10) / 10;
@@ -156,24 +174,62 @@ export function buildAnalysisResult(top: DetectionBox): AnalysisResult {
     confidence: Math.round(top.confidence),
     calories: cals,
     portion: portionLabel,
-    nutrients: [
-      { name: "Protein", value: protein, unit: "g", pct: Math.min(100, Math.round((protein / 50) * 100)), color: "#2e7d32" },
-      { name: "Karbohidrat", value: carbs, unit: "g", pct: Math.min(100, Math.round((carbs / 300) * 100)), color: "#ef6c00" },
-      { name: "Lemak", value: fat, unit: "g", pct: Math.min(100, Math.round((fat / 65) * 100)), color: "#c62828" },
-      { name: "Serat", value: fiber, unit: "g", pct: Math.min(100, Math.round((fiber / 25) * 100)), color: "#6a1b9a" },
-      { name: "Gula", value: sugar, unit: "g", pct: Math.min(100, Math.round((sugar / 50) * 100)), color: "#ad1457" },
-    ],
+    nutrients: buildNutrientBars(protein, carbs, fat, fiber, sugar),
     tags: isUnavailable
       ? ["Data Tidak Tersedia"]
+      : nut.source === "nutritionist"
+      ? ["Tervalidasi Ahli Gizi"]
       : nut.source === "csv"
       ? ["Data Dataset Gizi"]
       : ["Estimasi AI"],
     recommendation: isUnavailable
       ? "Data gizi untuk hidangan ini belum tersedia di mode cepat. Tekan Analisis Nutrisi untuk estimasi AI lengkap."
+      : nut.source === "nutritionist"
+      ? "Data kalori dan makronutrisi berasal dari katalog resmi yang telah divalidasi oleh Ahli Gizi."
       : nut.source === "csv"
       ? "Data kalori dan makronutrisi divalidasi langsung dari basis data gizi makanan Indonesia."
       : "Nutrisi di atas merupakan estimasi AI berdasarkan komposisi porsi makanan standar.",
     nutritionUnavailable: isUnavailable,
+  };
+}
+
+export function cleanDisplayFoodName(raw: string): string {
+  return raw.replace(/,\s*(masakan|segar|mentah)\s*$/i, "").trim();
+}
+
+export function buildManualAnalysisResult(item: CatalogFoodItem, portionGrams: number): AnalysisResult {
+  const grams = Math.max(10, Math.min(2000, Math.round(portionGrams || item.serving_grams || 100)));
+  const scale = grams / 100;
+  const round1 = (v: number) => Math.round(v * 10) / 10;
+
+  const cals = Math.round((Number(item.calories_100g) || 0) * scale);
+  const protein = round1((Number(item.protein_100g) || 0) * scale);
+  const carbs = round1((Number(item.carbs_100g) || 0) * scale);
+  const fat = round1((Number(item.fat_100g) || 0) * scale);
+  const fiber = round1((Number(item.fiber_100g) || 0) * scale);
+  const sugar = round1((Number(item.sugar_100g) || 0) * scale);
+
+  const tags: string[] = [
+    item.source === "nutritionist" ? "Tervalidasi Ahli Gizi" : "Dataset Gizi Terkurasi",
+  ];
+  if (protein > 10) tags.push("Tinggi Protein");
+  if (fat < 5) tags.push("Rendah Lemak");
+  if (fiber > 3) tags.push("Kaya Serat");
+
+  return {
+    foodName: cleanDisplayFoodName(item.food_name),
+    confidence: 100,
+    validatedBadge:
+      item.source === "nutritionist" ? `Tervalidasi: ${item.validated_by}` : "Dataset Gizi Terkurasi",
+    calories: cals,
+    portion: `${grams} gram (standar ${item.serving_grams}g)`,
+    nutrients: buildNutrientBars(protein, carbs, fat, fiber, sugar),
+    tags,
+    recommendation:
+      item.source === "nutritionist"
+        ? `Kandungan gizi telah divalidasi oleh ${item.validated_by}. Sesuaikan berat porsi sesuai takaran makan Anda.`
+        : "Kandungan gizi dihitung proporsional per 100 gram dari basis data gizi makanan Indonesia.",
+    nutritionUnavailable: false,
   };
 }
 

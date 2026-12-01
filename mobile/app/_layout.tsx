@@ -5,6 +5,12 @@ import { useEffect, useState } from 'react';
 import { View, ActivityIndicator, LogBox } from 'react-native';
 import { useFonts } from 'expo-font';
 import { Feather } from '@expo/vector-icons';
+import {
+  Poppins_400Regular,
+  Poppins_500Medium,
+  Poppins_600SemiBold,
+  Poppins_700Bold,
+} from '@expo-google-fonts/poppins';
 
 import Colors from '@/constants/Colors';
 import { getAuthToken, apiGetMe, onUnauthorized } from '@/lib/api';
@@ -19,11 +25,27 @@ export const unstable_settings = {
   initialRouteName: '(tabs)',
 };
 
+const AppTheme = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: Colors.primary,
+    background: Colors.surface,
+    card: Colors.surfaceCard,
+    text: Colors.text,
+    border: Colors.border,
+  },
+};
+
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     ...Feather.font,
+    Poppins_400Regular,
+    Poppins_500Medium,
+    Poppins_600SemiBold,
+    Poppins_700Bold,
   });
   const [isReady, setIsReady] = useState(false);
   const segments = useSegments();
@@ -73,7 +95,7 @@ export default function RootLayout() {
   }
 
   return (
-    <ThemeProvider value={DefaultTheme}>
+    <ThemeProvider value={AppTheme}>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />

@@ -13,6 +13,9 @@ import {
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Colors, { Fonts } from '@/constants/Colors';
+import { PrimaryButton } from '@/components/PrimaryButton';
 import { apiGetProfile, apiUpdateProfile, apiDashboardSummary, apiLogout, registerCacheReset } from '@/lib/api';
 import {
   type ProfileForm,
@@ -35,6 +38,7 @@ registerCacheReset(() => {
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(!cachedProfileForm);
   const [saving, setSaving] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -163,7 +167,7 @@ export default function ProfileScreen() {
   if (loading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#0d631b" />
+        <ActivityIndicator size="large" color={Colors.primary} />
       </View>
     );
   }
@@ -179,10 +183,12 @@ export default function ProfileScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>Kelola Profil</Text>
-          <Text style={styles.headerSubtitle}>Atur informasi pribadi dan target kesehatan Anda.</Text>
-        </View>
+        <AvatarCard
+          fullName={form.fullName}
+          username={form.username}
+          email={form.email}
+          topInset={Math.max(insets.top, 24)}
+        />
 
         {loadError && (
           <View style={styles.errorBanner} accessibilityRole="alert">
@@ -199,49 +205,54 @@ export default function ProfileScreen() {
           </View>
         )}
 
-        <AvatarCard fullName={form.fullName} username={form.username} />
-
-        {/* Card 1: Informasi Pribadi */}
-        <View style={styles.card}>
-          <View style={styles.cardTitleRow}>
-            <Feather name="user" size={17} color="#0d631b" />
-            <Text style={styles.cardTitle}>Informasi Pribadi</Text>
-          </View>
+        {/* Section 1: Informasi Pribadi (Figma About Me stacked white inputs) */}
+        <View style={styles.sectionBlock}>
+          <Text style={styles.sectionTitle}>Informasi Pribadi</Text>
 
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>Nama Lengkap</Text>
-            <TextInput
-              style={styles.fieldInput}
-              accessibilityLabel="Nama Lengkap"
-              maxLength={120}
-              value={form.fullName}
-              onChangeText={(val) => updateField('fullName', val)}
-            />
+            <View style={styles.iconInputBox}>
+              <Feather name="user" size={17} color={Colors.textMuted} />
+              <TextInput
+                style={styles.inputInner}
+                accessibilityLabel="Nama Lengkap"
+                maxLength={120}
+                value={form.fullName}
+                onChangeText={(val) => updateField('fullName', val)}
+              />
+            </View>
           </View>
 
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>Email</Text>
-            <TextInput
-              style={[styles.fieldInput, styles.fieldInputDisabled]}
-              accessibilityLabel="Email"
-              value={form.email}
-              editable={false}
-            />
+            <View style={[styles.iconInputBox, styles.inputDisabledBox]}>
+              <Feather name="mail" size={17} color={Colors.textMuted} />
+              <TextInput
+                style={[styles.inputInner, styles.inputDisabledText]}
+                accessibilityLabel="Email"
+                value={form.email}
+                editable={false}
+              />
+            </View>
           </View>
 
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>Username</Text>
-            <TextInput
-              style={[styles.fieldInput, styles.fieldInputDisabled]}
-              accessibilityLabel="Username"
-              value={form.username}
-              editable={false}
-            />
+            <View style={[styles.iconInputBox, styles.inputDisabledBox]}>
+              <Feather name="at-sign" size={17} color={Colors.textMuted} />
+              <TextInput
+                style={[styles.inputInner, styles.inputDisabledText]}
+                accessibilityLabel="Username"
+                value={form.username}
+                editable={false}
+              />
+            </View>
           </View>
 
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>Usia</Text>
-            <View style={styles.inputWithUnit}>
+            <View style={styles.iconInputBox}>
+              <Feather name="calendar" size={17} color={Colors.textMuted} />
               <TextInput
                 style={styles.inputInner}
                 accessibilityLabel="Usia dalam tahun"
@@ -254,15 +265,17 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* Card 2: Metrik Tubuh */}
+        {/* Section 2: Metrik Tubuh */}
         <View style={styles.card}>
           <View style={styles.cardTitleRow}>
-            <Feather name="activity" size={17} color="#0d631b" />
+            <View style={styles.cardIconCircle}>
+              <Feather name="activity" size={16} color={Colors.primary} />
+            </View>
             <Text style={styles.cardTitle}>Metrik Tubuh</Text>
           </View>
 
           <View style={styles.row}>
-            <View style={[styles.field, { flex: 1, marginRight: 8 }]}>
+            <View style={[styles.field, { flex: 1 }]}>
               <Text style={styles.fieldLabel}>Berat Badan</Text>
               <View style={styles.inputWithUnit}>
                 <TextInput
@@ -276,7 +289,7 @@ export default function ProfileScreen() {
               </View>
             </View>
 
-            <View style={[styles.field, { flex: 1, marginLeft: 8 }]}>
+            <View style={[styles.field, { flex: 1 }]}>
               <Text style={styles.fieldLabel}>Tinggi Badan</Text>
               <View style={styles.inputWithUnit}>
                 <TextInput
@@ -297,7 +310,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[styles.toggleBtn, form.gender === 'male' && styles.toggleBtnActive]}
                 onPress={() => updateField('gender', 'male')}
-                activeOpacity={0.8}
+                activeOpacity={0.85}
                 accessibilityRole="radio"
                 accessibilityState={{ selected: form.gender === 'male' }}
               >
@@ -308,7 +321,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[styles.toggleBtn, form.gender === 'female' && styles.toggleBtnActive]}
                 onPress={() => updateField('gender', 'female')}
-                activeOpacity={0.8}
+                activeOpacity={0.85}
                 accessibilityRole="radio"
                 accessibilityState={{ selected: form.gender === 'female' }}
               >
@@ -344,10 +357,12 @@ export default function ProfileScreen() {
 
         <BmiCard bmi={bmi} />
 
-        {/* Card 4: Target Kesehatan */}
+        {/* Section 3: Target Kesehatan */}
         <View style={styles.card}>
           <View style={styles.cardTitleRow}>
-            <Feather name="target" size={17} color="#0d631b" />
+            <View style={styles.cardIconCircle}>
+              <Feather name="target" size={16} color={Colors.primary} />
+            </View>
             <Text style={styles.cardTitle}>Target Kesehatan</Text>
           </View>
 
@@ -363,9 +378,13 @@ export default function ProfileScreen() {
                   accessibilityRole="radio"
                   accessibilityState={{ selected: active }}
                 >
-                  <Feather name={g.icon} size={20} color={active ? '#0d631b' : '#525b50'} />
-                  <Text style={[styles.goalLabel, active && styles.goalLabelActive]}>{g.label}</Text>
-                  <Text style={styles.goalDesc}>{g.desc}</Text>
+                  <View style={[styles.goalIconCircle, active && styles.goalIconCircleActive]}>
+                    <Feather name={g.icon} size={18} color={active ? Colors.primary : Colors.textMuted} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.goalLabel, active && styles.goalLabelActive]}>{g.label}</Text>
+                    <Text style={styles.goalDesc}>{g.desc}</Text>
+                  </View>
                 </TouchableOpacity>
               );
             })}
@@ -374,24 +393,15 @@ export default function ProfileScreen() {
 
         <CalorieTargetCard todayCalories={todayCalories} estimatedCal={estimatedCal} />
 
-        {/* Action Buttons */}
+        {/* Actions */}
         <View style={styles.actionButtons}>
-          <TouchableOpacity
-            style={[styles.saveBtn, (saving || !profileLoaded) && styles.btnDisabled]}
+          <PrimaryButton
+            label="Simpan Perubahan"
+            icon="check"
             onPress={handleSave}
-            disabled={saving || !profileLoaded}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-          >
-            {saving ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <>
-                <Feather name="check" size={18} color="#fff" />
-                <Text style={styles.saveBtnText}>Simpan Perubahan</Text>
-              </>
-            )}
-          </TouchableOpacity>
+            loading={saving}
+            disabled={!profileLoaded}
+          />
 
           <TouchableOpacity
             style={[styles.logoutBtn, loggingOut && styles.btnDisabled]}
@@ -401,10 +411,10 @@ export default function ProfileScreen() {
             accessibilityRole="button"
           >
             {loggingOut ? (
-              <ActivityIndicator color="#ba1a1a" />
+              <ActivityIndicator color={Colors.error} />
             ) : (
               <>
-                <Feather name="log-out" size={17} color="#ba1a1a" />
+                <Feather name="log-out" size={17} color={Colors.error} />
                 <Text style={styles.logoutBtnText}>Keluar dari Akun</Text>
               </>
             )}
@@ -418,41 +428,27 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
   },
   content: {
     paddingHorizontal: 16,
-    paddingTop: 56,
-    paddingBottom: 40,
+    paddingBottom: 44,
     gap: 16,
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#f9f9f9',
-  },
-  header: {
-    gap: 4,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#1a1c1c',
-    letterSpacing: -0.5,
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    color: '#40493d',
+    backgroundColor: Colors.surface,
   },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    backgroundColor: '#fef2f2',
+    backgroundColor: Colors.errorContainer,
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: Colors.errorBorder,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -460,8 +456,8 @@ const styles = StyleSheet.create({
   errorBannerText: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '500',
-    color: '#991b1b',
+    fontFamily: Fonts.medium,
+    color: Colors.error,
   },
   retryBtn: {
     minHeight: 44,
@@ -469,19 +465,42 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#991b1b',
-    backgroundColor: '#ffffff',
+    borderColor: Colors.error,
+    backgroundColor: Colors.surfaceCard,
   },
   retryBtnText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#991b1b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.error,
+  },
+  sectionBlock: {
+    gap: 10,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
+  },
+  iconInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surfaceCard,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    height: 52,
+    gap: 10,
+  },
+  inputDisabledBox: {
+    backgroundColor: Colors.surfaceContainer,
+  },
+  inputDisabledText: {
+    color: Colors.textMuted,
   },
   card: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
     padding: 18,
     gap: 14,
     shadowColor: '#000',
@@ -493,63 +512,59 @@ const styles = StyleSheet.create({
   cardTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  cardIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardTitle: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   field: {
     gap: 6,
   },
   fieldLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#40493d',
-  },
-  fieldInput: {
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 10,
-    backgroundColor: '#f9f9f9',
-    paddingHorizontal: 12,
-    height: 44,
-    fontSize: 14,
-    color: '#1a1c1c',
-  },
-  fieldInputDisabled: {
-    backgroundColor: '#f1f3f1',
-    color: '#525b50',
+    fontSize: 12,
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   inputWithUnit: {
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e8e8e8',
+    borderColor: Colors.border,
     borderRadius: 10,
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
     paddingHorizontal: 12,
-    height: 44,
+    height: 48,
   },
   inputInner: {
     flex: 1,
     fontSize: 14,
-    color: '#1a1c1c',
+    fontFamily: Fonts.regular,
+    color: Colors.text,
   },
   unitText: {
-    fontSize: 13,
-    color: '#525b50',
-    fontWeight: '500',
+    fontSize: 12,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
   },
   row: {
     flexDirection: 'row',
+    gap: 12,
   },
   toggleRow: {
     flexDirection: 'row',
-    backgroundColor: '#eeeeee',
+    backgroundColor: Colors.surface,
     borderRadius: 10,
-    padding: 3,
+    padding: 4,
   },
   toggleBtn: {
     flex: 1,
@@ -559,20 +574,21 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   toggleBtnActive: {
-    backgroundColor: '#ffffff',
+    backgroundColor: Colors.surfaceCard,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.06,
-    shadowRadius: 2,
+    shadowRadius: 3,
     elevation: 2,
   },
   toggleBtnText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#525b50',
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
   },
   toggleBtnTextActive: {
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   activityList: {
     gap: 8,
@@ -580,37 +596,39 @@ const styles = StyleSheet.create({
   activityOption: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 44,
+    minHeight: 46,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#e8e8e8',
-    backgroundColor: '#f9f9f9',
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
     gap: 10,
   },
   activityOptionActive: {
-    borderColor: '#0d631b',
-    backgroundColor: 'rgba(46,125,50,0.04)',
+    borderColor: Colors.primaryUi,
+    backgroundColor: Colors.primaryLight,
   },
   radioDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
     borderWidth: 1.5,
-    borderColor: '#525b50',
+    borderColor: Colors.textMuted,
   },
   radioDotActive: {
-    borderColor: '#0d631b',
-    backgroundColor: '#0d631b',
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary,
   },
   activityText: {
+    flex: 1,
     fontSize: 13,
-    color: '#40493d',
+    fontFamily: Fonts.regular,
+    color: Colors.textSecondary,
   },
   activityTextActive: {
-    color: '#0d631b',
-    fontWeight: '600',
+    color: Colors.primary,
+    fontFamily: Fonts.semiBold,
   },
   goalRow: {
     gap: 10,
@@ -618,66 +636,64 @@ const styles = StyleSheet.create({
   goalCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 48,
+    minHeight: 54,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#e8e8e8',
-    backgroundColor: '#f9f9f9',
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
     gap: 12,
   },
   goalCardActive: {
-    borderColor: '#0d631b',
-    backgroundColor: 'rgba(46,125,50,0.05)',
+    borderColor: Colors.primaryUi,
+    backgroundColor: Colors.primaryLight,
+  },
+  goalIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: Colors.surfaceCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  goalIconCircleActive: {
+    borderWidth: 1,
+    borderColor: Colors.primarySoft,
   },
   goalLabel: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#1a1c1c',
-    flex: 1,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   goalLabelActive: {
-    color: '#0d631b',
+    color: Colors.primary,
   },
   goalDesc: {
     fontSize: 12,
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   actionButtons: {
     gap: 12,
     marginTop: 4,
   },
-  saveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#0d631b',
-    borderRadius: 12,
-    height: 48,
-  },
   btnDisabled: {
     opacity: 0.6,
-  },
-  saveBtnText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '700',
   },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#ba1a1a',
-    borderRadius: 12,
-    height: 44,
+    gap: 8,
+    backgroundColor: Colors.surfaceCard,
+    borderWidth: 1.5,
+    borderColor: Colors.error,
+    borderRadius: 10,
+    height: 48,
   },
   logoutBtnText: {
-    color: '#ba1a1a',
+    color: Colors.error,
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: Fonts.semiBold,
   },
 });

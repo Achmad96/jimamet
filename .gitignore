@@ -44,6 +44,7 @@ venv.bak/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
+validated_foods.sqlite3*
 
 # Frontend
 node_modules/
@@ -58,3 +59,7 @@ dokumen/
 # Local HTTPS dev certificates
 *.pem
 frontend/certificates/
+
+# Local AI agent config & audit notes
+.agents/
+anti-slop/

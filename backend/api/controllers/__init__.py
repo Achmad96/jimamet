@@ -45,6 +45,11 @@ from api.controllers.detection_controller import (
     detect_frame_api,
     detect_video_api,
 )
+from api.controllers.food_catalog_controller import (
+    search_food_catalog,
+    food_requests_list_create,
+    food_request_detail,
+)
 
 __all__ = [
     'health_check', 'readiness_check',
@@ -56,4 +61,5 @@ __all__ = [
     'list_chat', 'send_chat', 'delete_chat',
     'coachbot_chat', 'list_sessions', 'create_session', 'get_session', 'delete_session',
     'detect_food_api', 'detect_frame_api', 'detect_video_api',
+    'search_food_catalog', 'food_requests_list_create', 'food_request_detail',
 ]

@@ -5,12 +5,27 @@ import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import styles from "./ahli-gizi.module.css";
-import { apiGetMe, apiLogout } from "@/lib/api";
+import { apiGetMe, apiListConsultations, apiListFoodRequests, apiLogout } from "@/lib/api";
+import { classifyConsultation } from "@/components/coach/types";
+import { useAutoRefresh } from "@/lib/useAutoRefresh";
 
 const NAV_ITEMS = [
   { href: "/ahli-gizi", icon: "dashboard", label: "Ringkasan" },
   { href: "/ahli-gizi/pasien", icon: "medical_services", label: "Konsultasi Pasien" },
+  { href: "/ahli-gizi/katalog", icon: "restaurant_menu", label: "Validasi Makanan" },
 ];
+
+function confirmLeaveIfDirty(e?: React.MouseEvent): boolean {
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.unsavedAgNotes === "1" &&
+    !window.confirm("Catatan ahli gizi belum disimpan. Tetap keluar dari halaman ini?")
+  ) {
+    e?.preventDefault();
+    return false;
+  }
+  return true;
+}
 
 export default function AhliGiziLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -19,13 +34,35 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
   const [ready, setReady] = useState(false);
   const [authError, setAuthError] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [badges, setBadges] = useState({ waitingConsultations: 0, pendingFoods: 0 });
+
+  const loadBadges = useCallback(async () => {
+    try {
+      const [consulRes, foodRes] = await Promise.all([
+        apiListConsultations().catch(() => ({ ok: false, data: null })),
+        apiListFoodRequests(undefined, true).catch(() => ({ ok: false, data: null })),
+      ]);
+      const waitingConsultations =
+        consulRes.ok && Array.isArray(consulRes.data)
+          ? consulRes.data.filter((c) => classifyConsultation(c) === "waiting").length
+          : null;
+      const pendingFoods =
+        foodRes.ok && foodRes.data?.counts
+          ? Number(foodRes.data.counts.pending) || 0
+          : null;
+      setBadges((prev) => ({
+        waitingConsultations: waitingConsultations ?? prev.waitingConsultations,
+        pendingFoods: pendingFoods ?? prev.pendingFoods,
+      }));
+    } catch {}
+  }, []);
 
   const checkSession = useCallback(() => {
     setAuthError(false);
     apiGetMe()
       .then(({ ok, data }) => {
         if (!ok || (data?.role !== "nutritionist" && data?.role !== "ahli_gizi")) {
-          router.replace("/login");
+          router.replace("/login?role=ahli_gizi");
           return;
         }
         setUser(data);
@@ -46,12 +83,44 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
       document.head.appendChild(link);
     }
 
-    checkSession();
+    const rafId = requestAnimationFrame(() => {
+      checkSession();
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [checkSession]);
 
+  useEffect(() => {
+    if (!ready) return;
+    const rafId = requestAnimationFrame(() => {
+      void loadBadges();
+    });
+    const onRefresh = () => {
+      void loadBadges();
+    };
+    window.addEventListener("ag-badges-refresh", onRefresh);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("ag-badges-refresh", onRefresh);
+    };
+  }, [ready, loadBadges]);
+
+  useAutoRefresh(() => {
+    void loadBadges();
+  }, 15000, ready);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileMenuOpen]);
+
   const handleLogout = async () => {
+    if (!confirmLeaveIfDirty()) return;
     await apiLogout();
-    router.replace("/login");
+    router.replace("/login?role=ahli_gizi");
   };
 
   if (authError) {
@@ -100,15 +169,29 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
               item.href === "/ahli-gizi"
                 ? pathname === item.href
                 : pathname.startsWith(item.href);
+            const badgeCount =
+              item.href === "/ahli-gizi/pasien"
+                ? badges.waitingConsultations
+                : item.href === "/ahli-gizi/katalog"
+                  ? badges.pendingFoods
+                  : 0;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                onClick={() => setMobileMenuOpen(false)}
+                onClick={(e) => {
+                  if (!active && !confirmLeaveIfDirty(e)) return;
+                  setMobileMenuOpen(false);
+                }}
                 className={`${styles.navItem} ${active ? styles.navActive : ""}`}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">{item.icon}</span>
                 <span>{item.label}</span>
+                {badgeCount > 0 && (
+                  <span className={styles.navBadge} aria-label={`${badgeCount} menunggu`}>
+                    {badgeCount > 99 ? "99+" : badgeCount}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -137,7 +220,8 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
             type="button"
             className={styles.mobileMenuBtn}
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            aria-label="Buka menu navigasi"
+            aria-label={mobileMenuOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+            aria-expanded={mobileMenuOpen}
           >
             <span className="material-symbols-outlined" aria-hidden="true">menu</span>
           </button>

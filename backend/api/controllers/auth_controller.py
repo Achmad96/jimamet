@@ -14,7 +14,7 @@ from rest_framework import status
 from api.services import AuthService, DetectionService
 from api.supabase_auth import sign_ws_token
 from api.supabase_client import supabase
-from api.throttles import LoginRateThrottle, RegisterRateThrottle
+from api.throttles import LoginAccountRateThrottle, LoginRateThrottle, RegisterRateThrottle
 
 logger = logging.getLogger(__name__)
 _SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
@@ -36,13 +36,20 @@ def health_check(request):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def readiness_check(request):
-    """Readiness probe verifying Supabase reachability and YOLO model presence."""
-    checks = {"supabase": False, "yolo_model": False}
+    """Readiness probe verifying Supabase reachability, validated_foods cloud table, and YOLO model presence."""
+    checks = {"supabase": False, "validated_foods_cloud": False, "yolo_model": False}
     try:
         supabase.select("users", {"select": "id", "limit": "1"})
         checks["supabase"] = True
     except Exception:
         logger.warning("Readiness check failed: Supabase unreachable")
+
+    if checks["supabase"]:
+        try:
+            supabase.select("validated_foods", {"select": "id", "limit": "1"})
+            checks["validated_foods_cloud"] = True
+        except Exception:
+            logger.warning("Readiness check warning: Supabase table 'validated_foods' missing (SQLite fallback active)")
 
     checks["yolo_model"] = any(
         os.path.exists(p)
@@ -99,7 +106,7 @@ def register_user(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-@throttle_classes([LoginRateThrottle])
+@throttle_classes([LoginRateThrottle, LoginAccountRateThrottle])
 def login_user(request):
     """Login — validasi kredensial dari Supabase."""
     try:

@@ -6,9 +6,8 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
-
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 
 DEBUG = os.getenv("DEBUG", "False") == "True"
 SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
@@ -53,7 +52,6 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
-                "django.contrib.messages.context_processors.messages",
             ],
         },
     },
@@ -80,7 +78,12 @@ if REDIS_URL:
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": REDIS_URL,
-        }
+        },
+        "auth_revocations": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": "rev",
+        },
     }
     CHANNEL_LAYERS = {
         "default": {
@@ -95,7 +98,12 @@ else:
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
             "LOCATION": "jimamet-cache",
             "OPTIONS": {"MAX_ENTRIES": 2000},
-        }
+        },
+        "auth_revocations": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "jimamet-revocations",
+            "OPTIONS": {"MAX_ENTRIES": 50000},
+        },
     }
     CHANNEL_LAYERS = {
         "default": {
@@ -104,9 +112,11 @@ else:
     }
 
 # Supabase configuration
-SUPABASE_URL = os.getenv("SUPABASE_URL", "")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
-SUPABASE_REST_URL = os.getenv("SUPABASE_REST_URL", "")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
+SUPABASE_REST_URL = os.getenv("SUPABASE_REST_URL", "").strip()
+if not DEBUG and not (SUPABASE_URL and SUPABASE_KEY and SUPABASE_REST_URL):
+    raise RuntimeError("SUPABASE_URL, SUPABASE_KEY, and SUPABASE_REST_URL must be set when DEBUG=False.")
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -156,6 +166,13 @@ CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(
     CORS_ALLOWED_ORIGINS + ["https://localhost:3000", "https://127.0.0.1:3000"] + _extra_csrf
 ))
 
+# Proxy trust for rate-limiting (prevents X-Forwarded-For spoofing while preserving real web client IPs)
+TRUSTED_PROXY_SECRET = os.getenv("TRUSTED_PROXY_SECRET", "").strip()
+try:
+    _NUM_PROXIES = max(0, int(os.getenv("NUM_PROXIES", "0")))
+except ValueError:
+    _NUM_PROXIES = 0
+
 # REST Framework — custom Supabase token auth + rate throttling
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -164,18 +181,31 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.AllowAny",
     ],
+    **(
+        {}
+        if DEBUG
+        else {
+            "DEFAULT_RENDERER_CLASSES": [
+                "rest_framework.renderers.JSONRenderer",
+            ],
+        }
+    ),
     "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle",
+        "api.throttles.TrustedAnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
     ],
+    "NUM_PROXIES": _NUM_PROXIES,
     "DEFAULT_THROTTLE_RATES": {
         "anon": "120/min",
         "user": "300/min",
         "auth_login": "10/min",
+        "auth_login_account": "15/min",
         "auth_register": "5/hour",
         "coach_chat": "25/min",
         "consultation_create": "10/min",
         "consultation_chat": "60/min",
+        "food_create": "60/min",
+        "food_request_create": "10/min",
         "detect_food": "30/min",
         "detect_frame": "180/min",
         "detect_video": "5/min",
@@ -186,9 +216,39 @@ REST_FRAMEWORK = {
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
     if os.getenv("SECURE_SSL_REDIRECT", "False") == "True":
         SECURE_SSL_REDIRECT = True
         SECURE_HSTS_SECONDS = 31536000
         SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+
+# Always emit application & error logs to stdout/stderr (even when DEBUG=False on a VPS)
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "[%(asctime)s] %(levelname)s %(name)s: %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": os.getenv("DJANGO_LOG_LEVEL", "WARNING"),
+            "propagate": False,
+        },
+        "api": {
+            "handlers": ["console"],
+            "level": os.getenv("API_LOG_LEVEL", "INFO"),
+            "propagate": False,
+        },
+    },
+}

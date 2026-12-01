@@ -1,6 +1,6 @@
 import { Link, Stack } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
-import Colors from '@/constants/Colors';
+import Colors, { Fonts } from '@/constants/Colors';
 
 export default function NotFoundScreen() {
   return (
@@ -26,7 +26,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 20,
-    fontWeight: '700',
+    fontFamily: Fonts.semiBold,
     color: Colors.text,
   },
   link: {
@@ -36,7 +36,7 @@ const styles = StyleSheet.create({
   },
   linkText: {
     fontSize: 15,
-    fontWeight: '600',
+    fontFamily: Fonts.semiBold,
     color: Colors.primary,
   },
 });

@@ -8,29 +8,36 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 
 const TOKEN_KEY = 'jimamet_auth_token';
+export const IS_DEV_MODE =
+  typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
 
-// Production builds should set EXPO_PUBLIC_API_URL (https://...) & EXPO_PUBLIC_WS_URL (wss://...)
+// Production builds MUST set EXPO_PUBLIC_API_URL (https://...) & EXPO_PUBLIC_WS_URL (wss://...)
 const envApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/$/, '');
 const envWsUrl = process.env.EXPO_PUBLIC_WS_URL?.trim().replace(/\/$/, '');
+const hasProductionHttpsUrl = Boolean(envApiUrl && /^https:\/\//i.test(envApiUrl));
+const SAFE_HOST_RE = /^[a-zA-Z0-9.-]+$/;
 
-// Automatically detect host IP from Expo Metro bundler or EXPO_PUBLIC_API_HOST env var (local dev)
-const envHost = process.env.EXPO_PUBLIC_API_HOST?.trim();
-const detectedExpoHost =
-  Constants.expoConfig?.hostUri?.split(':')[0] ||
-  (Constants as any)?.manifest2?.extra?.expoGo?.debuggerHost?.split(':')[0] ||
-  (Constants as any)?.manifest?.debuggerHost?.split(':')[0] ||
-  Constants.experienceUrl?.split('://')[1]?.split(':')[0]?.split('/')[0];
+// Automatically detect host IP from Expo Metro bundler or EXPO_PUBLIC_API_HOST env var (dev only)
+const envHost = IS_DEV_MODE ? process.env.EXPO_PUBLIC_API_HOST?.trim() : undefined;
+const detectedExpoHost = IS_DEV_MODE
+  ? Constants.expoConfig?.hostUri?.split(':')[0] ||
+    (Constants as any)?.manifest2?.extra?.expoGo?.debuggerHost?.split(':')[0] ||
+    (Constants as any)?.manifest?.debuggerHost?.split(':')[0] ||
+    Constants.experienceUrl?.split('://')[1]?.split(':')[0]?.split('/')[0]
+  : undefined;
 
-export const HOST_CANDIDATES = Array.from(
-  new Set(
-    [
-      envHost,
-      detectedExpoHost,
-      '10.0.2.2',
-      '127.0.0.1',
-    ].filter(Boolean)
-  )
-) as string[];
+export const HOST_CANDIDATES = IS_DEV_MODE
+  ? (Array.from(
+      new Set(
+        [
+          envHost,
+          detectedExpoHost,
+          '10.0.2.2',
+          '127.0.0.1',
+        ].filter(Boolean)
+      )
+    ) as string[])
+  : [];
 
 let activeHost = envHost || detectedExpoHost || '127.0.0.1';
 
@@ -69,21 +76,44 @@ async function handleUnauthorizedResponse(endpoint: string, res: Response): Prom
 }
 
 export function getActiveHost() {
+  if (!IS_DEV_MODE && envApiUrl) {
+    try {
+      return new URL(envApiUrl).host;
+    } catch {
+      return '';
+    }
+  }
   return Platform.OS === 'web' ? '127.0.0.1' : activeHost;
 }
 
 export function setActiveHost(newHost: string) {
-  if (newHost && newHost.trim()) {
-    activeHost = newHost.trim().replace(/^https?:\/\//, '').replace(/:8000.*$/, '').replace(/\/.*$/, '');
+  if (!IS_DEV_MODE || !newHost || !newHost.trim()) return;
+  const cleaned = newHost
+    .trim()
+    .replace(/^https?:\/\//, '')
+    .replace(/:8000.*$/, '')
+    .replace(/\/.*$/, '');
+  if (cleaned && SAFE_HOST_RE.test(cleaned)) {
+    activeHost = cleaned;
   }
 }
 
 export function getApiBaseUrl() {
+  if (!IS_DEV_MODE) {
+    return hasProductionHttpsUrl && envApiUrl ? envApiUrl : '';
+  }
   if (envApiUrl) return envApiUrl;
   return `http://${getActiveHost()}:8000/api`;
 }
 
 function getWsBaseUrl() {
+  if (!IS_DEV_MODE) {
+    if (envWsUrl && /^wss:\/\//i.test(envWsUrl)) return envWsUrl;
+    if (hasProductionHttpsUrl && envApiUrl) {
+      return envApiUrl.replace(/^https:/i, 'wss:').replace(/\/api$/, '');
+    }
+    return '';
+  }
   if (envWsUrl) return envWsUrl;
   if (envApiUrl) {
     return envApiUrl.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:').replace(/\/api$/, '');
@@ -139,11 +169,18 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
 
   const isChat = cleanEndpoint.includes('/chat');
   const isDetect = cleanEndpoint.includes('detect');
-  // AI chat can fall back across providers (9Router -> Gemini/OpenRouter), so give it extra budget
+  // AI chat calls 9Router (with optional OpenRouter fallback), so give it extra budget
   const timeoutMs = isChat ? 45000 : isDetect ? 35000 : 4000;
 
-  // If an explicit HTTPS/production API URL is configured, use it directly without cleartext LAN fallback
-  if (envApiUrl) {
+  // Production builds never fall back to cleartext HTTP LAN probing (prevents token leaks on public Wi-Fi)
+  if (!IS_DEV_MODE) {
+    if (!hasProductionHttpsUrl || !envApiUrl) {
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({ error: 'Konfigurasi server produksi (HTTPS) belum diatur.' }),
+      } as Response;
+    }
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -158,11 +195,13 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
     }
   }
 
-  if (Platform.OS === 'web') {
+  // Direct request without LAN auto-probe when explicit URL is set or running on Expo Web
+  const directBase = envApiUrl || (Platform.OS === 'web' ? 'http://127.0.0.1:8000/api' : null);
+  if (directBase) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(`http://127.0.0.1:8000/api${cleanEndpoint}`, {
+      const res = await fetch(`${directBase}${cleanEndpoint}`, {
         ...options,
         headers,
         signal: controller.signal,
@@ -216,13 +255,12 @@ export async function apiRegister(data: {
   weight?: number;
   height?: number;
   activity_level?: string;
-  goal?: string;
 }) {
   const res = await apiFetch('/auth/register/', {
     method: 'POST',
     body: JSON.stringify(data),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   if (res.ok && json.token) {
     await setAuthToken(json.token);
   }
@@ -234,7 +272,7 @@ export async function apiLogin(data: { username: string; password: string }) {
     method: 'POST',
     body: JSON.stringify(data),
   });
-  const json = await res.json();
+  const json = await safeJson(res);
   if (res.ok && json.token) {
     await setAuthToken(json.token);
   }
@@ -279,9 +317,8 @@ export async function apiUpdateProfile(data: Record<string, unknown>) {
 //  DASHBOARD & SUMMARY
 // ═══════════════════════════════════════════════════
 
-export async function apiDashboardSummary(date?: string) {
-  const query = date ? `?date=${date}` : '';
-  const res = await apiFetch(`/dashboard/summary/${query}`);
+export async function apiDashboardSummary() {
+  const res = await apiFetch('/dashboard/summary/');
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
@@ -383,7 +420,6 @@ export async function apiSendCoachMessage(sessionId: string, message: string) {
 export async function apiDetectFrame(payload: {
   frame: string;
   conf?: number;
-  imgsz?: number;
   fast?: boolean;
 }) {
   const res = await apiFetch('/detect-frame/', {
@@ -391,7 +427,68 @@ export async function apiDetectFrame(payload: {
     body: JSON.stringify(payload),
   });
   const json = await safeJson(res);
-  return { ok: res.ok, status: res.status, data: json };
+  return { ok: res.ok, data: json };
+}
+
+// ═══════════════════════════════════════════════════
+//  VALIDATED FOOD CATALOG & PATIENT REQUESTS
+// ═══════════════════════════════════════════════════
+
+export interface CatalogFoodItem {
+  id: string;
+  food_name: string;
+  calories_100g: number;
+  protein_100g: number;
+  carbs_100g: number;
+  fat_100g: number;
+  fiber_100g: number;
+  sugar_100g: number;
+  serving_grams: number;
+  source: 'nutritionist' | 'dataset';
+  validated_by: string;
+}
+
+export interface FoodValidationRequest extends CatalogFoodItem {
+  status: 'pending' | 'approved' | 'rejected';
+  requested_by: string | null;
+  requester_name: string;
+  request_notes: string;
+  rejection_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function apiSearchFoodCatalog(query: string, limit = 15) {
+  const qs = new URLSearchParams({ q: query, limit: String(limit) });
+  const res = await apiFetch(`/food/catalog/search/?${qs.toString()}`);
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
+export async function apiListFoodRequests() {
+  const res = await apiFetch('/food/requests/');
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
+export async function apiCreateFoodRequest(payload: {
+  food_name: string;
+  request_notes?: string;
+}) {
+  const res = await apiFetch('/food/requests/', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
+export async function apiDeleteFoodRequest(id: string) {
+  const res = await apiFetch(`/food/requests/${id}/`, {
+    method: 'DELETE',
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
 }
 
 // ═══════════════════════════════════════════════════
@@ -448,9 +545,13 @@ async function apiGetWsToken(): Promise<string | null> {
 }
 
 export async function getWsConsultationUrl(consultationId: string): Promise<string> {
+  const wsBase = getWsBaseUrl();
+  if (!wsBase) {
+    throw new Error('URL WebSocket aman (WSS) belum dikonfigurasi.');
+  }
   // Prefer short-lived single-use ws_token so long-lived session tokens never enter WS URL logs
   const wsToken = await apiGetWsToken();
   const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : '';
-  return `${getWsBaseUrl()}/ws/consultation/${consultationId}/${query}`;
+  return `${wsBase}/ws/consultation/${consultationId}/${query}`;
 }
 

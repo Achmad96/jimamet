@@ -148,6 +148,10 @@ def call_openai_chat(
             if text:
                 return text
             logger.warning("[%s] Multimodal response empty, retrying text-only.", provider_name)
+        except (requests.Timeout, requests.ConnectionError) as e:
+            # Skip text-only retry when the provider itself is unreachable or timed out
+            logger.warning("[%s] Multimodal call unreachable/timed out (%s), skipping retry.", provider_name, e)
+            return None
         except Exception as e:
             logger.warning("[%s] Multimodal call failed (%s), retrying text-only.", provider_name, e)
 

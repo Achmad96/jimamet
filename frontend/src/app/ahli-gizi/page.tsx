@@ -4,48 +4,60 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import styles from "./ahli-gizi.module.css";
-import { apiGetMe, apiListConsultations } from "@/lib/api";
+import { apiGetMe, apiListConsultations, apiListFoodRequests } from "@/lib/api";
 import {
   type Consultation,
   classifyConsultation,
   formatConsultationPreview,
   formatDateTimeWib,
 } from "@/components/coach/types";
+import { useAutoRefresh } from "@/lib/useAutoRefresh";
 
 export default function AhliGiziDashboard() {
   const router = useRouter();
   const [user, setUser] = useState<{ full_name?: string } | null>(null);
   const [items, setItems] = useState<Consultation[]>([]);
+  const [pendingFoods, setPendingFoods] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [today, setToday] = useState("");
   const reqIdRef = useRef(0);
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async (silent = false) => {
     const reqId = ++reqIdRef.current;
-    setLoading(true);
-    setError("");
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
-      const [meRes, listRes] = await Promise.all([apiGetMe(), apiListConsultations()]);
+      const [meRes, listRes, foodRes] = await Promise.all([
+        apiGetMe(),
+        apiListConsultations(),
+        apiListFoodRequests(undefined, true).catch(() => ({ ok: false, data: null })),
+      ]);
       if (reqId !== reqIdRef.current) return;
       if (meRes.ok && meRes.data) setUser(meRes.data);
+      if (foodRes.ok && foodRes.data?.counts) {
+        setPendingFoods(Number(foodRes.data.counts.pending) || 0);
+      }
       if (listRes.ok && Array.isArray(listRes.data)) {
         setItems(listRes.data);
-      } else {
+        if (silent) setError("");
+      } else if (!silent) {
         setError(listRes.data?.error || "Gagal memuat ringkasan konsultasi.");
       }
     } catch {
-      if (reqId === reqIdRef.current) {
+      if (!silent && reqId === reqIdRef.current) {
         setError("Tidak dapat terhubung ke server.");
       }
     } finally {
-      if (reqId === reqIdRef.current) setLoading(false);
+      if (!silent && reqId === reqIdRef.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadOverview();
     const rafId = requestAnimationFrame(() => {
+      void loadOverview(false);
       setToday(
         new Date().toLocaleDateString("id-ID", {
           weekday: "long",
@@ -62,6 +74,10 @@ export default function AhliGiziDashboard() {
     };
   }, [loadOverview]);
 
+  useAutoRefresh(() => {
+    void loadOverview(true);
+  }, 12000);
+
   let firstName = "Ahli Gizi";
   if (user?.full_name) {
     const parts = user.full_name.trim().split(/\s+/);
@@ -70,7 +86,6 @@ export default function AhliGiziDashboard() {
 
   const waitingItems = items.filter((i) => classifyConsultation(i) === "waiting");
   const countActive = items.filter((i) => classifyConsultation(i) === "active").length;
-  const countCompleted = items.filter((i) => classifyConsultation(i) === "completed").length;
 
   return (
     <div>
@@ -80,14 +95,22 @@ export default function AhliGiziDashboard() {
             <h1>Halo, {firstName}!</h1>
             <p>Ringkasan antrean konsultasi pasien Jimamet hari ini.</p>
           </div>
-          {today && <span className={styles.datePill}>{today}</span>}
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            {today && <span className={styles.datePill}>{today}</span>}
+            <button type="button" className={styles.btnSecondary} onClick={() => void loadOverview(false)}>
+              <span className="material-symbols-outlined" style={{ fontSize: 18 }} aria-hidden="true">
+                refresh
+              </span>
+              Refresh
+            </button>
+          </div>
         </div>
       </div>
 
       {error && (
         <div className={styles.errorBanner} role="alert">
           <span>{error}</span>
-          <button type="button" className={styles.retryBtn} onClick={loadOverview}>
+          <button type="button" className={styles.retryBtn} onClick={() => void loadOverview(false)}>
             Coba Lagi
           </button>
         </div>
@@ -98,7 +121,7 @@ export default function AhliGiziDashboard() {
           { label: "Total Masuk", count: items.length, color: "#0d631b" },
           { label: "Menunggu", count: waitingItems.length, color: "#b45309" },
           { label: "Ditangani", count: countActive, color: "#1565c0" },
-          { label: "Selesai", count: countCompleted, color: "#1b6d24" },
+          { label: "Validasi Makanan", count: pendingFoods, color: "#1b6d24" },
         ].map(({ label, count, color }) => (
           <div key={label} className={styles.statCard}>
             <div className={styles.statLabel}>{label}</div>
@@ -112,9 +135,14 @@ export default function AhliGiziDashboard() {
       <div className={styles.card}>
         <div className={styles.sectionHeader}>
           <h2>Antrean Menunggu Penanganan ({waitingItems.length})</h2>
-          <Link href="/ahli-gizi/pasien" className={styles.btnSecondary}>
-            Lihat Semua Konsultasi
-          </Link>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Link href="/ahli-gizi/katalog" className={styles.btnSecondary}>
+              Validasi Makanan ({pendingFoods})
+            </Link>
+            <Link href="/ahli-gizi/pasien" className={styles.btnSecondary}>
+              Lihat Semua Konsultasi
+            </Link>
+          </div>
         </div>
 
         {loading ? (

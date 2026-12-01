@@ -1,12 +1,13 @@
 -- ═══════════════════════════════════════════════════════════════════════════
--- SCHEMA V2.1: Full English naming + UUID user IDs
--- Run in Supabase Dashboard → SQL Editor
+-- SCHEMA V2.2: Full English naming + UUID user IDs + Storage bucket
+-- Run in Supabase Dashboard -> SQL Editor (for a NEW or full-reset project)
 -- WARNING: This drops ALL existing tables and recreates them.
 -- ═══════════════════════════════════════════════════════════════════════════
 
 -- 1. Drop all old tables (CASCADE removes FK dependencies)
 DROP TABLE IF EXISTS public.coach_messages CASCADE;
 DROP TABLE IF EXISTS public.coach_sessions CASCADE;
+DROP TABLE IF EXISTS public.validated_foods CASCADE;
 DROP TABLE IF EXISTS public.coachbot_history CASCADE;
 DROP TABLE IF EXISTS public.consultation_messages CASCADE;
 DROP TABLE IF EXISTS public.chat_konsultasi CASCADE;
@@ -39,7 +40,6 @@ CREATE TABLE public.users (
     goal                 TEXT DEFAULT 'maintain',
     email                TEXT UNIQUE NOT NULL,
     password             TEXT NOT NULL,
-    token                TEXT UNIQUE,
     daily_calorie_target DECIMAL DEFAULT 2000
 );
 
@@ -48,17 +48,17 @@ CREATE TABLE public.users (
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.images (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id     UUID REFERENCES public.users(id) ON DELETE CASCADE,
+    user_id     UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     file_path   TEXT NOT NULL,
     uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 5. Food Records
+-- 4. Food Records
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.food_records (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id     UUID REFERENCES public.users(id) ON DELETE CASCADE,
+    user_id     UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     image_id    UUID REFERENCES public.images(id) ON DELETE SET NULL,
     food_name   TEXT NOT NULL,
     calories    DECIMAL DEFAULT 0,
@@ -78,28 +78,28 @@ CREATE TABLE public.nutritionists (
     full_name      TEXT NOT NULL,
     username       TEXT NOT NULL UNIQUE,
     password       TEXT NOT NULL,
-    email          TEXT NOT NULL,
+    email          TEXT NOT NULL UNIQUE,
     specialization TEXT DEFAULT 'Clinical Nutrition',
     license_number TEXT DEFAULT '',
-    token          TEXT UNIQUE,
     created_at     TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 8. Consultations (CoachBot → Nutritionist referral)
+-- 6. Consultations (NutriCoach -> Nutritionist referral)
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.consultations (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id           UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    coach_message     TEXT NOT NULL,
-    status            TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'cancelled')),
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id            UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    coach_message      TEXT NOT NULL,
+    status             TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'cancelled')),
     nutritionist_notes TEXT DEFAULT '',
-    handled_by        TEXT DEFAULT '',
-    created_at        TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    handled_by         TEXT DEFAULT '',
+    handled_by_id      UUID REFERENCES public.nutritionists(id) ON DELETE SET NULL,
+    created_at         TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 9. Consultation Messages (User ↔ Nutritionist chat)
+-- 7. Consultation Messages (User <-> Nutritionist chat)
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.consultation_messages (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -110,7 +110,7 @@ CREATE TABLE public.consultation_messages (
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 10. Coach Sessions (NutriCoach AI conversation sessions)
+-- 8. Coach Sessions (NutriCoach AI conversation sessions)
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.coach_sessions (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -121,7 +121,7 @@ CREATE TABLE public.coach_sessions (
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 11. Coach Messages (individual messages within a coach session)
+-- 9. Coach Messages (individual messages within a coach session)
 -- ═══════════════════════════════════════════════════════════════════════════
 CREATE TABLE public.coach_messages (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -133,7 +133,30 @@ CREATE TABLE public.coach_messages (
 );
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 12. Enable Row Level Security for all tables
+-- 10. Validated Foods (Nutritionist-validated catalog & patient requests)
+-- ═══════════════════════════════════════════════════════════════════════════
+CREATE TABLE public.validated_foods (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    food_name        TEXT NOT NULL,
+    calories_100g    DECIMAL NOT NULL DEFAULT 0,
+    protein_100g     DECIMAL NOT NULL DEFAULT 0,
+    carbs_100g       DECIMAL NOT NULL DEFAULT 0,
+    fat_100g         DECIMAL NOT NULL DEFAULT 0,
+    fiber_100g       DECIMAL NOT NULL DEFAULT 0,
+    sugar_100g       DECIMAL NOT NULL DEFAULT 0,
+    serving_grams    DECIMAL NOT NULL DEFAULT 100,
+    status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    requested_by     UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    requester_name   TEXT NOT NULL DEFAULT '',
+    request_notes    TEXT NOT NULL DEFAULT '',
+    validated_by     TEXT NOT NULL DEFAULT '',
+    rejection_reason TEXT NOT NULL DEFAULT '',
+    created_at       TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at       TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 11. Enable Row Level Security for all tables
 -- ═══════════════════════════════════════════════════════════════════════════
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.images ENABLE ROW LEVEL SECURITY;
@@ -143,15 +166,15 @@ ALTER TABLE public.consultations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.consultation_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.coach_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.coach_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.validated_foods ENABLE ROW LEVEL SECURITY;
 
 -- Policies: intentionally NONE for anon/authenticated roles.
 -- Backend uses the Supabase service_role key, which bypasses RLS automatically.
 -- Leaving RLS enabled with no public policies blocks direct client/anon access.
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 12b. Secondary Indexes for production scale
+-- 12. Secondary Indexes for production scale
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE INDEX idx_users_token ON public.users (token) WHERE token IS NOT NULL;
 CREATE INDEX idx_images_user_uploaded ON public.images (user_id, uploaded_at DESC);
 CREATE INDEX idx_food_records_user_recorded ON public.food_records (user_id, recorded_at DESC);
 CREATE INDEX idx_consultations_user_created ON public.consultations (user_id, created_at DESC);
@@ -159,16 +182,38 @@ CREATE INDEX idx_consultations_status_created ON public.consultations (status, c
 CREATE INDEX idx_consultation_messages_cid_sent ON public.consultation_messages (consultation_id, sent_at ASC);
 CREATE INDEX idx_coach_sessions_user_updated ON public.coach_sessions (user_id, updated_at DESC);
 CREATE INDEX idx_coach_messages_sid_sent ON public.coach_messages (session_id, sent_at ASC);
+CREATE INDEX idx_validated_foods_status_updated ON public.validated_foods (status, updated_at DESC);
+CREATE INDEX idx_validated_foods_status_created ON public.validated_foods (status, created_at DESC);
+CREATE INDEX idx_validated_foods_requested_by ON public.validated_foods (requested_by, created_at DESC);
+CREATE UNIQUE INDEX idx_validated_foods_approved_unique
+    ON public.validated_foods ((trim(regexp_replace(lower(food_name), '[^a-z0-9]+', ' ', 'g'))))
+    WHERE status = 'approved';
+CREATE UNIQUE INDEX idx_validated_foods_pending_user_unique
+    ON public.validated_foods (requested_by, (trim(regexp_replace(lower(food_name), '[^a-z0-9]+', ' ', 'g'))))
+    WHERE status = 'pending' AND requested_by IS NOT NULL;
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- 13. Seed data: sample nutritionist
+-- 13. Supabase Storage bucket for food photos (public read, service_role write)
 -- ═══════════════════════════════════════════════════════════════════════════
-INSERT INTO public.nutritionists (full_name, username, password, email, specialization, license_number)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
-    'Dr. Sarah Amelia, S.Gz',
-    'drsarah',
-    'pbkdf2_sha256$1200000$zaJwxP9K0f2q2n2UKeiSsU$ZpKu+UgNF89wGlW4LVrAmtRRWuaLSyEAXTaOgHQKN0Y=',
-    'sarah.amelia@jimamet.id',
-    'Clinical Nutrition & Dietetics',
-    'STR-GZ-2024-001'
-) ON CONFLICT (username) DO NOTHING;
+    'food-images',
+    'food-images',
+    true,
+    5242880,
+    ARRAY['image/jpeg', 'image/png', 'image/webp']
+)
+ON CONFLICT (id) DO UPDATE
+SET public = EXCLUDED.public,
+    file_size_limit = EXCLUDED.file_size_limit,
+    allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+-- Refresh PostgREST schema cache immediately so new tables are visible right away
+NOTIFY pgrst, 'reload schema';
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 14. Nutritionist accounts
+-- Production: create real nutritionist accounts with unique PBKDF2 hashes:
+--   python -c "from django.contrib.auth.hashers import make_password; print(make_password('PasswordKuat!'))"
+-- Local development only: run backend/sql/seed_dev.sql separately.
+-- ═══════════════════════════════════════════════════════════════════════════

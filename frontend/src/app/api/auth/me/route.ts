@@ -31,7 +31,7 @@ export async function GET(request: Request) {
         { error: "Token tidak valid." },
         { status: 401 }
       );
-      clearAuthCookies(response, portal);
+      clearAuthCookies(response, portal, request);
       return response;
     }
 

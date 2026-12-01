@@ -13,8 +13,11 @@ import {
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Colors, { Fonts } from '@/constants/Colors';
 import { apiListFoodRecords, apiDeleteFoodRecord, registerCacheReset } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
+import { round1 } from '@/components/profile/profileUtils';
 
 const PAGE_SIZE = 100;
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -43,10 +46,6 @@ interface MealRecord {
   carbs: number;
   fat: number;
   imageUrl: string | null;
-}
-
-function round1(val: number): number {
-  return Math.round(val * 10) / 10;
 }
 
 function toWibParts(date: Date): { dateKey: string; dateLabel: string; timeLabel: string } {
@@ -92,6 +91,7 @@ registerCacheReset(() => {
 });
 
 export default function HistoryScreen() {
+  const insets = useSafeAreaInsets();
   const [filter, setFilter] = useState<'all' | 'today' | 'week'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(cachedHistoryRecords.length === 0);
@@ -244,7 +244,7 @@ export default function HistoryScreen() {
   if (loading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#0d631b" />
+        <ActivityIndicator size="large" color={Colors.primary} />
       </View>
     );
   }
@@ -252,81 +252,21 @@ export default function HistoryScreen() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0d631b']} />}
+      contentContainerStyle={styles.scrollContent}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}
       showsVerticalScrollIndicator={false}
     >
-      <View style={styles.header}>
+      {/* Crisp White Top Header + Figma Search Bar */}
+      <View style={[styles.topHeader, { paddingTop: Math.max(insets.top + 14, 48) }]}>
         <Text style={styles.headerTitle}>Histori Konsumsi</Text>
         <Text style={styles.headerSubtitle}>Lihat dan kelola riwayat asupan makanan Anda.</Text>
-      </View>
-
-      {error && (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity
-            style={styles.retryBtn}
-            onPress={() => {
-              setLoading(true);
-              loadRecords();
-            }}
-            accessibilityRole="button"
-            activeOpacity={0.8}
-          >
-            <Text style={styles.retryBtnText}>Coba Lagi</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      <View style={styles.summaryGrid}>
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Total Kalori</Text>
-          <Text style={[styles.summaryVal, { color: '#0d631b' }]}>{totalCal.toLocaleString('id-ID')}</Text>
-          <Text style={styles.summaryUnit}>kkal</Text>
-        </View>
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Protein</Text>
-          <Text style={styles.summaryVal}>{totalProtein.toLocaleString('id-ID')}</Text>
-          <Text style={styles.summaryUnit}>gram</Text>
-        </View>
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Karbohidrat</Text>
-          <Text style={styles.summaryVal}>{totalCarbs.toLocaleString('id-ID')}</Text>
-          <Text style={styles.summaryUnit}>gram</Text>
-        </View>
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Lemak</Text>
-          <Text style={styles.summaryVal}>{totalFat.toLocaleString('id-ID')}</Text>
-          <Text style={styles.summaryUnit}>gram</Text>
-        </View>
-      </View>
-
-      <View style={styles.toolbar}>
-        <View style={styles.filterTabs}>
-          {(['all', 'today', 'week'] as const).map((key) => {
-            const label = key === 'all' ? 'Semua' : key === 'today' ? 'Hari Ini' : '7 Hari';
-            const active = filter === key;
-            return (
-              <TouchableOpacity
-                key={key}
-                style={[styles.filterTab, active && styles.filterTabActive]}
-                onPress={() => setFilter(key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>{label}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
 
         <View style={styles.searchWrapper}>
-          <Feather name="search" size={16} color="#525b50" style={styles.searchIcon} />
+          <Feather name="search" size={17} color={Colors.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
             placeholder="Cari makanan..."
-            placeholderTextColor="#525b50"
+            placeholderTextColor={Colors.textMuted}
             accessibilityLabel="Cari makanan"
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -339,112 +279,186 @@ export default function HistoryScreen() {
               accessibilityLabel="Hapus pencarian"
               activeOpacity={0.7}
             >
-              <Feather name="x" size={16} color="#525b50" />
+              <Feather name="x" size={16} color={Colors.textMuted} />
             </TouchableOpacity>
           ) : null}
         </View>
+
+        <View style={styles.filterTabs}>
+          {(['all', 'today', 'week'] as const).map((key) => {
+            const label = key === 'all' ? 'Semua' : key === 'today' ? 'Hari Ini' : '7 Hari';
+            const active = filter === key;
+            return (
+              <TouchableOpacity
+                key={key}
+                style={[styles.filterTab, active && styles.filterTabActive]}
+                onPress={() => setFilter(key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                activeOpacity={0.85}
+              >
+                <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
 
-      <View style={styles.historyList}>
-        {grouped.map(({ dateKey, dateLabel, items }) => {
-          const dayTotalCal = Math.round(items.reduce((s, m) => s + m.calories, 0));
-
-          return (
-            <View key={dateKey || dateLabel} style={styles.dateGroupCard}>
-              <View style={styles.dateHeader}>
-                <View style={styles.dateBadge}>
-                  <Text style={styles.dateBadgeText}>{dateLabel}</Text>
-                </View>
-                <Text style={styles.dateCalText}>{dayTotalCal.toLocaleString('id-ID')} kkal</Text>
-              </View>
-
-              <View style={styles.mealsTable}>
-                {items.map((meal, idx) => (
-                  <View
-                    key={meal.id}
-                    style={[styles.mealRow, idx < items.length - 1 && styles.mealRowDivider]}
-                  >
-                    {meal.imageUrl && !brokenImages[meal.id] ? (
-                      <Image
-                        source={{ uri: meal.imageUrl }}
-                        style={styles.mealImage}
-                        resizeMode="cover"
-                        onError={() => setBrokenImages((prev) => ({ ...prev, [meal.id]: true }))}
-                      />
-                    ) : (
-                      <View style={styles.mealPlaceholder}>
-                        <Feather name="coffee" size={18} color="#1b5e20" />
-                      </View>
-                    )}
-
-                    <View style={styles.mealInfo}>
-                      <Text style={styles.mealName} numberOfLines={2}>
-                        {meal.name}
-                      </Text>
-                      <Text style={styles.mealTime}>{meal.timeLabel} WIB</Text>
-                      <View style={styles.nutrientPillsContainer}>
-                        <View style={[styles.nutrientPill, styles.pillProtein]}>
-                          <Text style={[styles.nutrientPillText, styles.pillProteinText]}>
-                            P: {meal.protein.toLocaleString('id-ID')}g
-                          </Text>
-                        </View>
-                        <View style={[styles.nutrientPill, styles.pillCarbs]}>
-                          <Text style={[styles.nutrientPillText, styles.pillCarbsText]}>
-                            K: {meal.carbs.toLocaleString('id-ID')}g
-                          </Text>
-                        </View>
-                        <View style={[styles.nutrientPill, styles.pillFat]}>
-                          <Text style={[styles.nutrientPillText, styles.pillFatText]}>
-                            L: {meal.fat.toLocaleString('id-ID')}g
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-
-                    <View style={styles.mealRight}>
-                      <Text style={styles.mealCal}>{meal.calories.toLocaleString('id-ID')} kkal</Text>
-                      {meal.canDelete && (
-                        <TouchableOpacity
-                          style={[styles.deleteBtn, deletingId === meal.id && styles.btnDisabled]}
-                          onPress={() => confirmDelete(meal)}
-                          disabled={deletingId === meal.id}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Hapus ${meal.name}`}
-                          activeOpacity={0.7}
-                        >
-                          <Feather name="trash-2" size={16} color="#ba1a1a" />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </View>
-          );
-        })}
-
-        {canLoadMore && (
-          <TouchableOpacity
-            style={[styles.loadMoreBtn, loadingMore && styles.btnDisabled]}
-            onPress={handleLoadMore}
-            disabled={loadingMore}
-            accessibilityRole="button"
-            activeOpacity={0.85}
-          >
-            {loadingMore ? (
-              <ActivityIndicator size="small" color="#0d631b" />
-            ) : (
-              <Text style={styles.loadMoreText}>Muat Lebih Banyak</Text>
-            )}
-          </TouchableOpacity>
-        )}
-
-        {!error && filtered.length === 0 && (
-          <View style={styles.emptyContainer}>
-            <Feather name="clock" size={32} color="#525b50" />
-            <Text style={styles.emptyText}>Tidak ada riwayat makanan yang cocok.</Text>
+      <View style={styles.body}>
+        {error && (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => {
+                setLoading(true);
+                loadRecords();
+              }}
+              accessibilityRole="button"
+              activeOpacity={0.8}
+            >
+              <Text style={styles.retryBtnText}>Coba Lagi</Text>
+            </TouchableOpacity>
           </View>
         )}
+
+        {/* 2x2 Summary Grid (flex rows prevent clipping on any screen width) */}
+        <View style={styles.summaryRows}>
+          <View style={styles.summaryRow}>
+            <View style={[styles.summaryCard, styles.summaryCardHighlight]}>
+              <Text style={styles.summaryLabel}>Total Kalori</Text>
+              <Text style={[styles.summaryVal, { color: Colors.primary }]}>
+                {totalCal.toLocaleString('id-ID')}
+              </Text>
+              <Text style={styles.summaryUnit}>kkal</Text>
+            </View>
+            <View style={styles.summaryCard}>
+              <Text style={styles.summaryLabel}>Protein</Text>
+              <Text style={styles.summaryVal}>{totalProtein.toLocaleString('id-ID')}</Text>
+              <Text style={styles.summaryUnit}>gram</Text>
+            </View>
+          </View>
+
+          <View style={styles.summaryRow}>
+            <View style={styles.summaryCard}>
+              <Text style={styles.summaryLabel}>Karbohidrat</Text>
+              <Text style={styles.summaryVal}>{totalCarbs.toLocaleString('id-ID')}</Text>
+              <Text style={styles.summaryUnit}>gram</Text>
+            </View>
+            <View style={styles.summaryCard}>
+              <Text style={styles.summaryLabel}>Lemak</Text>
+              <Text style={styles.summaryVal}>{totalFat.toLocaleString('id-ID')}</Text>
+              <Text style={styles.summaryUnit}>gram</Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.historyList}>
+          {grouped.map(({ dateKey, dateLabel, items }) => {
+            const dayTotalCal = Math.round(items.reduce((s, m) => s + m.calories, 0));
+
+            return (
+              <View key={dateKey || dateLabel} style={styles.dateGroupCard}>
+                <View style={styles.dateHeader}>
+                  <View style={styles.dateBadge}>
+                    <Text style={styles.dateBadgeText}>{dateLabel}</Text>
+                  </View>
+                  <Text style={styles.dateCalText}>{dayTotalCal.toLocaleString('id-ID')} kkal</Text>
+                </View>
+
+                <View style={styles.mealsTable}>
+                  {items.map((meal, idx) => (
+                    <View
+                      key={meal.id}
+                      style={[styles.mealRow, idx < items.length - 1 && styles.mealRowDivider]}
+                    >
+                      {meal.imageUrl && !brokenImages[meal.id] ? (
+                        <Image
+                          source={{ uri: meal.imageUrl }}
+                          style={styles.mealImage}
+                          resizeMode="cover"
+                          onError={() => setBrokenImages((prev) => ({ ...prev, [meal.id]: true }))}
+                        />
+                      ) : (
+                        <View style={styles.mealPlaceholder}>
+                          <Feather name="coffee" size={18} color={Colors.primary} />
+                        </View>
+                      )}
+
+                      <View style={styles.mealInfo}>
+                        <Text style={styles.mealName} numberOfLines={2}>
+                          {meal.name}
+                        </Text>
+                        <Text style={styles.mealTime}>{meal.timeLabel} WIB</Text>
+                        <View style={styles.nutrientPillsContainer}>
+                          <View style={[styles.nutrientPill, styles.pillProtein]}>
+                            <Text style={[styles.nutrientPillText, styles.pillProteinText]}>
+                              P: {meal.protein.toLocaleString('id-ID')}g
+                            </Text>
+                          </View>
+                          <View style={[styles.nutrientPill, styles.pillCarbs]}>
+                            <Text style={[styles.nutrientPillText, styles.pillCarbsText]}>
+                              K: {meal.carbs.toLocaleString('id-ID')}g
+                            </Text>
+                          </View>
+                          <View style={[styles.nutrientPill, styles.pillFat]}>
+                            <Text style={[styles.nutrientPillText, styles.pillFatText]}>
+                              L: {meal.fat.toLocaleString('id-ID')}g
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={styles.mealRight}>
+                        <Text style={styles.mealCal}>{meal.calories.toLocaleString('id-ID')} kkal</Text>
+                        {meal.canDelete && (
+                          <TouchableOpacity
+                            style={[styles.deleteBtn, deletingId === meal.id && styles.btnDisabled]}
+                            onPress={() => confirmDelete(meal)}
+                            disabled={deletingId === meal.id}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Hapus ${meal.name}`}
+                            activeOpacity={0.7}
+                          >
+                            <Feather name="trash-2" size={16} color={Colors.error} />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            );
+          })}
+
+          {canLoadMore && (
+            <TouchableOpacity
+              style={[styles.loadMoreBtn, loadingMore && styles.btnDisabled]}
+              onPress={handleLoadMore}
+              disabled={loadingMore}
+              accessibilityRole="button"
+              activeOpacity={0.85}
+            >
+              {loadingMore ? (
+                <ActivityIndicator size="small" color={Colors.primary} />
+              ) : (
+                <Text style={styles.loadMoreText}>Muat Lebih Banyak</Text>
+              )}
+            </TouchableOpacity>
+          )}
+
+          {!error && filtered.length === 0 && (
+            <View style={styles.emptyContainer}>
+              <View style={styles.emptyIconCircle}>
+                <Feather name="clock" size={26} color={Colors.primary} />
+              </View>
+              <Text style={styles.emptyTitle}>Belum ada riwayat yang cocok</Text>
+              <Text style={styles.emptyText}>
+                Coba ubah filter waktu atau kata kunci pencarian, atau mulai pindai makanan baru.
+              </Text>
+            </View>
+          )}
+        </View>
       </View>
     </ScrollView>
   );
@@ -453,73 +467,137 @@ export default function HistoryScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
   },
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 56,
-    paddingBottom: 40,
-    gap: 16,
+  scrollContent: {
+    paddingBottom: 44,
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#f9f9f9',
+    backgroundColor: Colors.surface,
   },
-  header: {
-    gap: 4,
+  topHeader: {
+    backgroundColor: Colors.surfaceCard,
+    paddingHorizontal: 18,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    gap: 6,
   },
   headerTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#1a1c1c',
-    letterSpacing: -0.5,
+    fontSize: 21,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   headerSubtitle: {
-    fontSize: 14,
-    color: '#40493d',
+    fontSize: 13,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
-
+  searchWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    borderRadius: 10,
+    paddingLeft: 14,
+    paddingRight: 4,
+    height: 48,
+    marginTop: 8,
+  },
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: Fonts.regular,
+    color: Colors.text,
+  },
+  clearBtn: {
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  filterTabs: {
+    flexDirection: 'row',
+    backgroundColor: Colors.surface,
+    borderRadius: 10,
+    padding: 4,
+    marginTop: 4,
+  },
+  filterTab: {
+    flex: 1,
+    minHeight: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  filterTabActive: {
+    backgroundColor: Colors.surfaceCard,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  filterTabText: {
+    fontSize: 13,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
+  },
+  filterTabTextActive: {
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
+  },
+  body: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    gap: 14,
+  },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    backgroundColor: '#ffdad6',
+    backgroundColor: Colors.errorContainer,
+    borderWidth: 1,
+    borderColor: Colors.errorBorder,
     borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
   errorText: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '500',
-    color: '#8c1d18',
+    fontFamily: Fonts.medium,
+    color: Colors.error,
   },
   retryBtn: {
-    backgroundColor: '#ba1a1a',
+    backgroundColor: Colors.error,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    minHeight: 44,
+    justifyContent: 'center',
     borderRadius: 8,
   },
   retryBtnText: {
-    color: '#ffffff',
+    color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: Fonts.semiBold,
   },
-
-  summaryGrid: {
+  summaryRows: {
+    gap: 10,
+  },
+  summaryRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 10,
   },
   summaryCard: {
-    width: '48%',
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
+    flex: 1,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
     padding: 14,
     gap: 2,
     shadowColor: '#000',
@@ -528,87 +606,31 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 1,
   },
+  summaryCardHighlight: {
+    backgroundColor: Colors.primaryLight,
+  },
   summaryLabel: {
     fontSize: 12,
-    color: '#40493d',
-    fontWeight: '500',
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   summaryVal: {
     fontSize: 22,
-    fontWeight: '800',
-    color: '#1a1c1c',
+    fontFamily: Fonts.bold,
+    color: Colors.text,
     lineHeight: 28,
   },
   summaryUnit: {
     fontSize: 11,
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
-
-  toolbar: {
-    gap: 12,
-  },
-  filterTabs: {
-    flexDirection: 'row',
-    backgroundColor: '#eeeeee',
-    borderRadius: 12,
-    padding: 4,
-  },
-  filterTab: {
-    flex: 1,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  filterTabActive: {
-    backgroundColor: '#ffffff',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  filterTabText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#525b50',
-  },
-  filterTabTextActive: {
-    color: '#0d631b',
-  },
-  searchWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 12,
-    paddingLeft: 12,
-    paddingRight: 4,
-    height: 46,
-  },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: '#1a1c1c',
-  },
-  clearBtn: {
-    width: 44,
-    height: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
   historyList: {
-    gap: 16,
+    gap: 14,
   },
   dateGroupCard: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
     padding: 16,
     gap: 12,
     shadowColor: '#000',
@@ -621,25 +643,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingBottom: 8,
+    paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f3f3f3',
+    borderBottomColor: Colors.border,
   },
   dateBadge: {
-    backgroundColor: '#f3f3f3',
+    backgroundColor: Colors.primaryLight,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 6,
   },
   dateBadgeText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   dateCalText: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   mealsTable: {
     gap: 10,
@@ -648,23 +670,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingVertical: 6,
-    gap: 10,
+    gap: 12,
   },
   mealRowDivider: {
     borderBottomWidth: 1,
-    borderBottomColor: '#f5f5f5',
+    borderBottomColor: Colors.border,
   },
   mealImage: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#eeeeee',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: Colors.surface,
   },
   mealPlaceholder: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: 'rgba(27, 94, 32, 0.08)',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: Colors.primaryLight,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -674,45 +696,46 @@ const styles = StyleSheet.create({
   },
   mealName: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   mealTime: {
     fontSize: 11,
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
   },
   nutrientPillsContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 4,
+    gap: 5,
     marginTop: 4,
   },
   nutrientPill: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
   },
   nutrientPillText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: Fonts.semiBold,
   },
   pillProtein: {
-    backgroundColor: 'rgba(27, 94, 32, 0.09)',
+    backgroundColor: Colors.primaryLight,
   },
   pillProteinText: {
-    color: '#1b5e20',
+    color: Colors.primary,
   },
   pillCarbs: {
-    backgroundColor: 'rgba(3, 105, 161, 0.09)',
+    backgroundColor: Colors.infoContainer,
   },
   pillCarbsText: {
-    color: '#0369a1',
+    color: Colors.info,
   },
   pillFat: {
-    backgroundColor: 'rgba(180, 83, 9, 0.1)',
+    backgroundColor: Colors.warningContainer,
   },
   pillFatText: {
-    color: '#b45309',
+    color: Colors.warning,
   },
   mealRight: {
     alignItems: 'flex-end',
@@ -720,8 +743,8 @@ const styles = StyleSheet.create({
   },
   mealCal: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
     textAlign: 'right',
   },
   deleteBtn: {
@@ -735,30 +758,45 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   loadMoreBtn: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#0d631b',
-    borderRadius: 12,
-    height: 46,
+    backgroundColor: Colors.surfaceCard,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    borderRadius: 10,
+    height: 48,
     justifyContent: 'center',
     alignItems: 'center',
   },
   loadMoreText: {
     fontSize: 14,
-    fontWeight: '700',
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   emptyContainer: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 16,
-    padding: 32,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
+    padding: 28,
     alignItems: 'center',
     gap: 8,
   },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
+  },
   emptyText: {
-    fontSize: 13,
-    color: '#525b50',
+    fontSize: 12,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
   },
 });

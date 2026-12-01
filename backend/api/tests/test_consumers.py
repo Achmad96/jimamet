@@ -16,7 +16,10 @@ SAMPLE_CID = "00000000-0000-0000-0000-000000000001"
 
 class TestWebSocketConsumers(unittest.TestCase):
     def setUp(self):
+        from django.core.cache import caches
+
         cache.clear()
+        caches["auth_revocations"].clear()
         self.app = URLRouter(websocket_urlpatterns)
         self.patient_a = SupabaseUser({"id": "user-a", "username": "alice", "email": "a@test.id", "full_name": "Alice"})
         self.patient_b = SupabaseUser({"id": "user-b", "username": "bob", "email": "b@test.id", "full_name": "Bob"})
@@ -184,6 +187,108 @@ class TestWebSocketConsumers(unittest.TestCase):
             self.assertFalse(connected)
             self.assertEqual(code, 4403)
             await comm.disconnect()
+
+        async_to_sync(run)()
+
+    @patch("api.consumers.DetectionService.detect_frame")
+    def test_detection_stream_ws_forces_fast_mode_even_when_client_requests_slow(self, mock_detect):
+        mock_detect.return_value = {"status": "success", "detections": [], "count": 0}
+        ticket = sign_ws_token(self.patient_a)
+
+        async def run():
+            comm = WebsocketCommunicator(self.app, f"/ws/detect-stream/?ws_token={ticket}")
+            connected, _ = await comm.connect()
+            self.assertTrue(connected)
+            await comm.send_json_to({"frame": "ZmFrZQ==", "fast": False, "ts": 77})
+            resp = await comm.receive_json_from()
+            self.assertEqual(resp["status"], "success")
+            self.assertEqual(resp["ts"], 77)
+            await comm.disconnect()
+
+        async_to_sync(run)()
+        self.assertEqual(mock_detect.call_count, 1)
+        # 5th positional argument is fast_mode — must always be True over WS
+        self.assertIs(mock_detect.call_args[0][4], True)
+
+    def test_ws_origin_validator_supports_mobile_and_cors_web_in_production(self):
+        from django.test import override_settings
+        from config.asgi import WebSocketOriginValidator
+
+        guarded_app = WebSocketOriginValidator(self.app)
+
+        with override_settings(
+            DEBUG=False,
+            ALLOWED_HOSTS=["api.jimamet.id"],
+            CORS_ALLOWED_ORIGINS=["https://app.jimamet.id"],
+            CORS_ALLOWED_ORIGIN_REGEXES=[],
+        ):
+            t_mobile = sign_ws_token(self.patient_a)
+            t_web = sign_ws_token(self.patient_a)
+            t_evil = sign_ws_token(self.patient_a)
+            t_empty = sign_ws_token(self.patient_a)
+
+            async def run():
+                # 1. Native mobile client (no Origin header) -> accepted
+                c_mobile = WebsocketCommunicator(guarded_app, f"/ws/detect-stream/?ws_token={t_mobile}")
+                ok_m, _ = await c_mobile.connect()
+                self.assertTrue(ok_m)
+                await c_mobile.disconnect()
+
+                # 2. Browser from CORS_ALLOWED_ORIGINS -> accepted
+                c_web = WebsocketCommunicator(
+                    guarded_app,
+                    f"/ws/detect-stream/?ws_token={t_web}",
+                    headers=[(b"origin", b"https://app.jimamet.id")],
+                )
+                ok_w, _ = await c_web.connect()
+                self.assertTrue(ok_w)
+                await c_web.disconnect()
+
+                # 3. Unlisted browser origin -> rejected before consumer
+                c_evil = WebsocketCommunicator(
+                    guarded_app,
+                    f"/ws/detect-stream/?ws_token={t_evil}",
+                    headers=[(b"origin", b"https://evil.example")],
+                )
+                ok_e, _ = await c_evil.connect()
+                self.assertFalse(ok_e)
+                await c_evil.disconnect()
+
+                # 4. Blank Origin header -> rejected
+                c_empty = WebsocketCommunicator(
+                    guarded_app,
+                    f"/ws/detect-stream/?ws_token={t_empty}",
+                    headers=[(b"origin", b"")],
+                )
+                ok_blank, _ = await c_empty.connect()
+                self.assertFalse(ok_blank)
+                await c_empty.disconnect()
+
+            async_to_sync(run)()
+
+    @patch("api.consumers.ConsultationModel.find_by_id")
+    def test_consultation_ws_blocks_non_owning_nutritionist(self, mock_find):
+        other_doc = AhliGiziUser({"id": "doc-2", "username": "drbudi", "email": "b@test.id", "full_name": "Dr. Budi"})
+        mock_find.return_value = {
+            "id": SAMPLE_CID,
+            "user_id": "user-a",
+            "handled_by": "Dr. Sarah",
+            "handled_by_id": "doc-1",
+        }
+        owner_ticket = sign_ws_token(self.nutritionist)
+        other_ticket = sign_ws_token(other_doc)
+
+        async def run():
+            comm_owner = WebsocketCommunicator(self.app, f"/ws/consultation/{SAMPLE_CID}/?ws_token={owner_ticket}")
+            ok_owner, _ = await comm_owner.connect()
+            self.assertTrue(ok_owner)
+            await comm_owner.disconnect()
+
+            comm_other = WebsocketCommunicator(self.app, f"/ws/consultation/{SAMPLE_CID}/?ws_token={other_ticket}")
+            ok_other, code_other = await comm_other.connect()
+            self.assertFalse(ok_other)
+            self.assertEqual(code_other, 4403)
+            await comm_other.disconnect()
 
         async_to_sync(run)()
 

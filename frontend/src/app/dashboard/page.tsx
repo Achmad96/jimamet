@@ -91,7 +91,10 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    loadDashboard();
+    const raf = requestAnimationFrame(() => {
+      void loadDashboard();
+    });
+    return () => cancelAnimationFrame(raf);
   }, [loadDashboard]);
 
   const target = summary.target_calories || 2000;

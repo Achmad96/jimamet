@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import styles from "@/app/dashboard/food-analysis/food-analysis.module.css";
 import { apiCreateFoodRecord } from "@/lib/api";
 import { formatFoodLabel } from "@/lib/food-labels";
@@ -12,9 +12,14 @@ interface NutritionResultCardProps {
   activeIndex: number;
   isAnalyzing: boolean;
   selectedImage: string | null;
+  inputMode?: "upload" | "camera" | "manual";
+  portionGrams?: number | null;
+  onAdjustPortion?: (nextGrams: number) => void;
   onSelectDetection: (index: number) => void;
   onReset: () => void;
 }
+
+const PORTION_PRESETS = [50, 100, 150, 250];
 
 export function NutritionResultCard({
   result,
@@ -22,19 +27,33 @@ export function NutritionResultCard({
   activeIndex,
   isAnalyzing,
   selectedImage,
+  inputMode = "upload",
+  portionGrams,
+  onAdjustPortion,
   onSelectDetection,
   onReset,
 }: NutritionResultCardProps) {
-  const [saveStatus, setSaveStatus] = useState<"" | "saving" | "saved">("");
+  const [saving, setSaving] = useState(false);
+  const [savedKey, setSavedKey] = useState("");
+  const [portionDraft, setPortionDraft] = useState<{ key: string; text: string } | null>(null);
 
-  // Always reset save state when a different detection or analysis result is shown
-  useEffect(() => {
-    setSaveStatus("");
-  }, [result?.foodName, result?.calories, activeIndex]);
+  const currentFoodKey = result ? `${result.foodName}|${activeIndex}` : "";
+  const currentSaveKey = result ? `${result.foodName}|${result.portion}|${activeIndex}` : "";
+  const isSaved = currentSaveKey !== "" && savedKey === currentSaveKey;
+  const activeDraftText = portionDraft?.key === currentFoodKey ? portionDraft.text : null;
+
+  const commitPortionDraft = () => {
+    if (activeDraftText === null || typeof portionGrams !== "number" || !onAdjustPortion) return;
+    const parsed = Number(activeDraftText);
+    if (activeDraftText.trim() !== "" && Number.isFinite(parsed)) {
+      onAdjustPortion(Math.max(10, Math.min(2000, Math.round(parsed))));
+    }
+    setPortionDraft(null);
+  };
 
   const saveToHistory = async () => {
-    if (!result || saveStatus !== "" || result.nutritionUnavailable) return;
-    setSaveStatus("saving");
+    if (!result || saving || isSaved || result.nutritionUnavailable) return;
+    setSaving(true);
     try {
       const { ok, data } = await apiCreateFoodRecord({
         food_name: result.foodName,
@@ -47,14 +66,14 @@ export function NutritionResultCard({
         image_url: selectedImage || undefined,
       });
       if (ok) {
-        setSaveStatus("saved");
+        setSavedKey(currentSaveKey);
       } else {
-        setSaveStatus("");
         alert(data?.error || "Gagal menyimpan makanan ke riwayat.");
       }
     } catch {
-      setSaveStatus("");
       alert("Gagal terhubung ke server. Periksa koneksi Anda lalu coba simpan lagi.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -66,9 +85,11 @@ export function NutritionResultCard({
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
           </svg>
         </div>
-        <h3>Hasil Analisis Nutrisi</h3>
+        <h3>{inputMode === "manual" ? "Pilih Makanan dari Daftar" : "Hasil Analisis Nutrisi"}</h3>
         <p>
-          Gunakan kamera langsung, putar video, atau unggah foto makanan untuk mendapatkan estimasi komposisi nutrisi.
+          {inputMode === "manual"
+            ? "Cari dan pilih nama makanan di panel sebelah kiri untuk mengatur berat porsi (gram) lalu menyimpannya ke riwayat makan."
+            : "Gunakan kamera langsung, putar video, atau unggah foto makanan untuk mendapatkan estimasi komposisi nutrisi."}
         </p>
       </div>
     );
@@ -137,9 +158,81 @@ export function NutritionResultCard({
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
             <polyline points="22 4 12 14.01 9 11.01" />
           </svg>
-          {result.confidence}% akurat
+          {result.validatedBadge || `${result.confidence}% akurat`}
         </div>
       </div>
+
+      {typeof portionGrams === "number" && onAdjustPortion && (
+        <div className={styles.portionStepperBox}>
+          <label htmlFor="manual-portion-grams" className={styles.portionStepperLabel}>
+            Penyesuaian Porsi Makanan (gram)
+          </label>
+          <div className={styles.portionStepperControls}>
+            <button
+              type="button"
+              className={styles.portionStepBtn}
+              aria-label="Kurangi porsi 10 gram"
+              onClick={() => {
+                setPortionDraft(null);
+                onAdjustPortion(Math.max(10, portionGrams - 10));
+              }}
+            >
+              -10g
+            </button>
+            <input
+              id="manual-portion-grams"
+              type="number"
+              min={10}
+              max={2000}
+              value={activeDraftText ?? String(portionGrams)}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setPortionDraft({ key: currentFoodKey, text: raw });
+                const n = Number(raw);
+                if (raw.trim() !== "" && Number.isFinite(n) && n >= 10 && n <= 2000) {
+                  onAdjustPortion(Math.round(n));
+                }
+              }}
+              onBlur={commitPortionDraft}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitPortionDraft();
+                }
+              }}
+              className={styles.portionInput}
+            />
+            <button
+              type="button"
+              className={styles.portionStepBtn}
+              aria-label="Tambah porsi 10 gram"
+              onClick={() => {
+                setPortionDraft(null);
+                onAdjustPortion(Math.min(2000, portionGrams + 10));
+              }}
+            >
+              +10g
+            </button>
+          </div>
+          <div className={styles.portionPresetsRow}>
+            {PORTION_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`${styles.portionPresetChip} ${
+                  portionGrams === preset ? styles.portionPresetChipActive : ""
+                }`}
+                onClick={() => {
+                  setPortionDraft(null);
+                  onAdjustPortion(preset);
+                }}
+              >
+                {preset}g
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className={styles.calorieSection}>
         <div>
@@ -230,14 +323,14 @@ export function NutritionResultCard({
         <button
           className={`${styles.saveBtn} ${result.nutritionUnavailable ? styles.saveBtnDisabled : ""}`}
           onClick={saveToHistory}
-          disabled={saveStatus !== "" || result.nutritionUnavailable}
+          disabled={saving || isSaved || result.nutritionUnavailable}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
             <polyline points="17 21 17 13 7 13 7 21" />
             <polyline points="7 3 7 8 15 8" />
           </svg>
-          {saveStatus === "saving" ? "Menyimpan..." : saveStatus === "saved" ? "Tersimpan" : "Simpan ke Riwayat"}
+          {saving ? "Menyimpan..." : isSaved ? "Tersimpan" : "Simpan ke Riwayat"}
         </button>
         <button onClick={onReset} className={styles.newBtn}>
           Reset

@@ -42,6 +42,19 @@ class CoachChatService:
             raise PermissionError("Anda tidak memiliki akses ke ruang konsultasi ini.")
         return k
 
+    @staticmethod
+    def _assert_handler_ownership(consultation: dict, user) -> None:
+        if getattr(user, "role", "") != "nutritionist":
+            return
+        from api.services.consultation_service import is_consultation_owned_by_other
+
+        existing_handler = (consultation.get("handled_by") or "").strip()
+        existing_id = str(consultation.get("handled_by_id") or "").strip()
+        if not existing_handler and not existing_id:
+            raise PermissionError("Ambil alih konsultasi terlebih dahulu sebelum mengirim atau menghapus pesan.")
+        if is_consultation_owned_by_other(consultation, user):
+            raise PermissionError(f"Konsultasi ini sedang ditangani oleh {existing_handler or 'Ahli Gizi lain'}.")
+
     @classmethod
     def list_chat(cls, consultation_id, user) -> list:
         """List all chat messages for a consultation session."""
@@ -64,6 +77,7 @@ class CoachChatService:
         k = cls._assert_consultation_access(consultation_id, user)
         if k.get("status") in ("completed", "cancelled"):
             raise ValueError("Konsultasi ini sudah selesai atau dibatalkan.")
+        cls._assert_handler_ownership(k, user)
         sender = "nutritionist" if getattr(user, "role", "") == "nutritionist" else "user"
 
         result = ConsultationMessageModel.create(
@@ -96,6 +110,7 @@ class CoachChatService:
         k = cls._assert_consultation_access(msg["consultation_id"], user)
         if k.get("status") in ("completed", "cancelled"):
             raise ValueError("Konsultasi sudah selesai atau dibatalkan; pesan tidak dapat dihapus.")
+        cls._assert_handler_ownership(k, user)
         expected_sender = "nutritionist" if getattr(user, "role", "") == "nutritionist" else "user"
         if msg.get("sender") != expected_sender:
             raise PermissionError("Anda hanya dapat menghapus pesan Anda sendiri.")

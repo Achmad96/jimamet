@@ -13,6 +13,7 @@ import {
   Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import Colors, { Fonts } from '@/constants/Colors';
 import { apiListChat, apiSendChat, getWsConsultationUrl } from '@/lib/api';
 import {
   ConsultationItem,
@@ -266,14 +267,14 @@ export function ConsultationRoom({
           accessibilityRole="button"
           accessibilityLabel="Kembali ke daftar konsultasi"
         >
-          <Feather name="arrow-left" size={18} color="#1a1c1c" />
+          <Feather name="arrow-left" size={18} color={Colors.text} />
           <Text style={styles.backBtnText}>Kembali</Text>
         </TouchableOpacity>
         <View style={{ alignItems: 'flex-end', gap: 3 }}>
           <View style={styles.roomStatusRow}>
             {!statusMeta.isClosed && (
               <View style={styles.wsStatusPill}>
-                <View style={[styles.wsDot, { backgroundColor: wsConnected ? '#1b6d24' : '#b45309' }]} />
+                <View style={[styles.wsDot, { backgroundColor: wsConnected ? Colors.primary : Colors.warning }]} />
                 <Text style={styles.wsStatusText}>{wsConnected ? 'Real-time' : 'Sinkronisasi'}</Text>
               </View>
             )}
@@ -301,14 +302,14 @@ export function ConsultationRoom({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefresh}
-            colors={['#0d631b']}
-            tintColor="#0d631b"
+            colors={[Colors.primary]}
+            tintColor={Colors.primary}
           />
         }
       >
         <View style={styles.initialCaseBox}>
           <View style={styles.initialCaseTop}>
-            <Feather name="clipboard" size={14} color="#2e7d32" />
+            <Feather name="clipboard" size={14} color={Colors.primary} />
             <Text style={styles.initialCaseTitle}>Ringkasan Rujukan Awal</Text>
           </View>
           <Text style={styles.initialCaseMsg}>{formatConsultationPreview(consultation.coach_message)}</Text>
@@ -317,7 +318,7 @@ export function ConsultationRoom({
         {consultation.nutritionist_notes?.trim() ? (
           <View style={styles.notesBox}>
             <View style={styles.initialCaseTop}>
-              <Feather name="file-text" size={14} color="#1565c0" />
+              <Feather name="file-text" size={14} color={Colors.info} />
               <Text style={styles.notesTitle}>Catatan Ahli Gizi</Text>
             </View>
             <Text style={styles.notesMsg}>{consultation.nutritionist_notes.trim()}</Text>
@@ -325,7 +326,7 @@ export function ConsultationRoom({
         ) : null}
 
         {error && (
-          <View style={styles.errorBanner}>
+          <View style={styles.errorBanner} accessibilityRole="alert">
             <Text style={styles.errorText}>{error}</Text>
             <TouchableOpacity
               style={styles.retryBtn}
@@ -343,7 +344,7 @@ export function ConsultationRoom({
 
         {loading ? (
           <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-            <ActivityIndicator size="small" color="#0d631b" />
+            <ActivityIndicator size="small" color={Colors.primary} />
           </View>
         ) : chats.length > 0 ? (
           chats.map((msg, index) => {
@@ -355,7 +356,7 @@ export function ConsultationRoom({
               >
                 {!isUser && (
                   <View style={styles.avatarDoctor}>
-                    <Feather name="user-check" size={15} color="#0d631b" />
+                    <Feather name="user-check" size={15} color={Colors.primary} />
                   </View>
                 )}
 
@@ -390,7 +391,7 @@ export function ConsultationRoom({
           <Feather
             name={consultation.status === 'cancelled' ? 'x-circle' : 'check-circle'}
             size={15}
-            color={consultation.status === 'cancelled' ? '#525b50' : '#2e7d32'}
+            color={consultation.status === 'cancelled' ? Colors.textMuted : Colors.primary}
           />
           <Text
             style={[
@@ -408,7 +409,7 @@ export function ConsultationRoom({
           <TextInput
             style={styles.textInput}
             placeholder="Balas pesan ahli gizi..."
-            placeholderTextColor="#525b50"
+            placeholderTextColor={Colors.textMuted}
             value={input}
             onChangeText={setInput}
             autoCapitalize="sentences"
@@ -423,7 +424,7 @@ export function ConsultationRoom({
             accessibilityRole="button"
             accessibilityLabel="Kirim pesan ke ahli gizi"
           >
-            <Feather name="send" size={18} color="#fff" />
+            <Feather name="send" size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       )}
@@ -438,9 +439,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: '#ffffff',
+    backgroundColor: Colors.surfaceCard,
     borderBottomWidth: 1,
-    borderBottomColor: '#e8e8e8',
+    borderBottomColor: Colors.border,
   },
   backBtn: {
     flexDirection: 'row',
@@ -450,8 +451,8 @@ const styles = StyleSheet.create({
   },
   backBtnText: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   roomStatusRow: {
     flexDirection: 'row',
@@ -462,10 +463,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
-    backgroundColor: '#f3f3f3',
+    backgroundColor: Colors.surface,
   },
   wsDot: {
     width: 6,
@@ -474,8 +475,8 @@ const styles = StyleSheet.create({
   },
   wsStatusText: {
     fontSize: 10,
-    fontWeight: '600',
-    color: '#40493d',
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
   roomBadge: {
     paddingHorizontal: 8,
@@ -484,25 +485,25 @@ const styles = StyleSheet.create({
   },
   roomBadgeText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: Fonts.semiBold,
   },
   roomDoctorSub: {
     fontSize: 11,
-    fontWeight: '600',
-    color: '#0d631b',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   chatScroll: {
     flex: 1,
   },
   chatContent: {
     padding: 16,
-    paddingBottom: 16,
+    paddingBottom: 24,
   },
   initialCaseBox: {
-    backgroundColor: '#e8f5e9',
+    backgroundColor: Colors.primaryLight,
     borderRadius: 12,
     padding: 12,
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 6,
   },
   initialCaseTop: {
@@ -512,31 +513,33 @@ const styles = StyleSheet.create({
   },
   initialCaseTitle: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#1b6d24',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   initialCaseMsg: {
     fontSize: 12,
-    color: '#1b6d24',
-    lineHeight: 17,
+    fontFamily: Fonts.regular,
+    color: Colors.primaryDark,
+    lineHeight: 18,
   },
   notesBox: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: Colors.infoContainer,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: Colors.infoBorder,
     borderRadius: 12,
     padding: 12,
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 6,
   },
   notesTitle: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#1565c0',
+    fontFamily: Fonts.semiBold,
+    color: Colors.info,
   },
   notesMsg: {
     fontSize: 13,
-    color: '#1e3a8a',
+    fontFamily: Fonts.regular,
+    color: '#1E3A8A',
     lineHeight: 19,
   },
   messageRow: {
@@ -553,10 +556,10 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   avatarDoctor: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#e8f5e9',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
@@ -564,62 +567,68 @@ const styles = StyleSheet.create({
   },
   bubble: {
     flexShrink: 1,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 14,
+    padding: 13,
     gap: 4,
   },
   bubbleUser: {
-    backgroundColor: '#0d631b',
+    backgroundColor: Colors.primary,
     borderBottomRightRadius: 4,
   },
   bubbleDoctor: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1.5,
-    borderColor: '#2e7d32',
+    backgroundColor: Colors.surfaceCard,
+    borderWidth: 1,
+    borderColor: Colors.primaryUi,
     borderBottomLeftRadius: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
+    shadowOpacity: 0.03,
     shadowRadius: 4,
     elevation: 1,
   },
   bubbleDoctorAuthor: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#1b6d24',
+    fontFamily: Fonts.semiBold,
+    color: Colors.primary,
   },
   bubbleText: {
     fontSize: 14,
-    lineHeight: 20,
+    fontFamily: Fonts.regular,
+    lineHeight: 21,
   },
   bubbleTextUser: {
-    color: '#ffffff',
+    color: '#FFFFFF',
   },
   bubbleTextAi: {
-    color: '#1a1c1c',
+    color: Colors.text,
   },
   bubbleTime: {
     fontSize: 10,
+    fontFamily: Fonts.regular,
     marginTop: 2,
     alignSelf: 'flex-end',
   },
   bubbleTimeUser: {
-    color: 'rgba(255,255,255,0.75)',
+    color: Colors.primaryLight,
   },
   bubbleTimeAi: {
-    color: '#525b50',
+    color: Colors.textMuted,
   },
   waitingDoctorBox: {
-    paddingVertical: 28,
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 12,
+    padding: 24,
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    backgroundColor: '#ffdad6',
+    backgroundColor: Colors.errorContainer,
+    borderWidth: 1,
+    borderColor: Colors.errorBorder,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -628,31 +637,31 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     fontSize: 12,
-    fontWeight: '500',
-    color: '#8c1d18',
+    fontFamily: Fonts.medium,
+    color: Colors.error,
   },
   retryBtn: {
-    backgroundColor: '#ba1a1a',
+    backgroundColor: Colors.error,
     paddingHorizontal: 14,
     minHeight: 44,
     justifyContent: 'center',
     borderRadius: 8,
   },
   retryBtnText: {
-    color: '#ffffff',
+    color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: Fonts.semiBold,
   },
   waitingDoctorTitle: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#1a1c1c',
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
   },
   waitingDoctorSubtitle: {
     fontSize: 12,
-    color: '#525b50',
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
     textAlign: 'center',
-    paddingHorizontal: 24,
     lineHeight: 18,
   },
   closedNotice: {
@@ -661,53 +670,52 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     padding: 14,
-    backgroundColor: '#e8f5e9',
+    backgroundColor: Colors.primaryLight,
     borderTopWidth: 1,
-    borderTopColor: '#c8e6c9',
+    borderTopColor: Colors.primarySoft,
   },
   cancelledNotice: {
-    backgroundColor: '#f3f3f3',
-    borderTopColor: '#e0e0e0',
+    backgroundColor: Colors.surfaceContainer,
+    borderTopColor: Colors.border,
   },
   closedNoticeText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#1b6d24',
+    fontFamily: Fonts.medium,
+    color: Colors.primary,
   },
   cancelledNoticeText: {
-    color: '#525b50',
+    color: Colors.textMuted,
   },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    paddingHorizontal: 16,
-    backgroundColor: '#ffffff',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    backgroundColor: Colors.surfaceCard,
     borderTopWidth: 1,
-    borderTopColor: '#e8e8e8',
+    borderTopColor: Colors.border,
     gap: 10,
   },
   textInput: {
     flex: 1,
-    backgroundColor: '#f9f9f9',
-    borderWidth: 1,
-    borderColor: '#e8e8e8',
-    borderRadius: 20,
+    backgroundColor: Colors.surface,
+    borderRadius: 22,
     paddingHorizontal: 16,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#1a1c1c',
+    fontFamily: Fonts.regular,
+    color: Colors.text,
     maxHeight: 100,
   },
   sendButton: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#0d631b',
+    backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendButtonDisabled: {
-    opacity: 0.5,
+    opacity: 0.45,
   },
 });
