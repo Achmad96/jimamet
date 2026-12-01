@@ -44,9 +44,12 @@ class WebSocketOriginValidator:
 
         allowed = list(getattr(settings, "CORS_ALLOWED_ORIGINS", [])) + list(getattr(settings, "ALLOWED_HOSTS", []))
         validator = OriginValidator(self.app, allowed)
-        parsed = urlparse(raw_origin)
-        if validator.valid_origin(parsed):
-            return await self.app(scope, receive, send)
+        try:
+            parsed = urlparse(raw_origin)
+            if validator.valid_origin(parsed):
+                return await self.app(scope, receive, send)
+        except ValueError:
+            return await WebsocketDenier()(scope, receive, send)
 
         if settings.DEBUG:
             for pattern in getattr(settings, "CORS_ALLOWED_ORIGIN_REGEXES", []):

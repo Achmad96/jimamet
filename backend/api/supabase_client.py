@@ -34,6 +34,8 @@ _EMBEDDED_RELATIONS = {
 }
 
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+_BUCKET_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+_STORAGE_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _REL_RE = re.compile(r"^([a-z_][a-z0-9_]*)\(([^()]+)\)$")
 _BINARY_OPS = {
     "eq": "=",
@@ -397,10 +399,30 @@ def _build_update_sql(sql_mod, table: str, data: dict, *, match: dict | None = N
     return query, values
 
 
-def _build_delete_sql(sql_mod, table: str, match: dict):
+def _is_safe_storage_path(bucket: str, object_path: str) -> bool:
+    """Validate Supabase Storage bucket and relative object path against traversal/query injection."""
+    if not isinstance(bucket, str) or not _BUCKET_RE.fullmatch(bucket):
+        return False
+    if not isinstance(object_path, str):
+        return False
+    cleaned = object_path.lstrip("/")
+    if not cleaned or any(ch in cleaned for ch in ("?", "#", "\\", "%")):
+        return False
+    segments = cleaned.split("/")
+    return all(_STORAGE_SEGMENT_RE.fullmatch(seg) is not None for seg in segments)
+
+
+def _build_delete_sql(sql_mod, table: str, match: dict | None = None, *, params: dict | None = None, returning_id: bool = False):
     _validate_table(table)
-    where_sql, values = _build_where_from_match(sql_mod, match)
+    if match is not None:
+        where_sql, values = _build_where_from_match(sql_mod, match)
+    else:
+        where_sql, values = _build_where_from_params(sql_mod, params)
+        if not where_sql.as_string():
+            raise ValueError("Refusing DELETE without filter.")
     query = sql_mod.SQL("DELETE FROM public.{} AS t").format(sql_mod.Identifier(table)) + where_sql
+    if returning_id:
+        query += sql_mod.SQL(" RETURNING id")
     return query, values
 
 
@@ -714,9 +736,12 @@ class SupabaseClient:
             self._url(table),
             params=params,
             json=data,
+            headers={"Prefer": "return=representation"},
             timeout=10,
         )
         self._handle_response(resp, "UPDATE", table)
+        if resp.status_code == 204 or not (resp.text or "").strip():
+            raise RuntimeError(f"Supabase UPDATE on '{table}' returned empty representation.")
         rows = resp.json()
         return rows[0] if isinstance(rows, list) and rows else {}
 
@@ -738,6 +763,27 @@ class SupabaseClient:
         self._handle_response(resp, "DELETE", table)
         return True
 
+    def delete_where(self, table: str, params: dict) -> bool:
+        """DELETE rows using PostgREST-style filter params; returns True only if >=1 row matched."""
+        if self.uses_postgres:
+            from psycopg import sql as pg_sql
+
+            query, values = _build_delete_sql(pg_sql, table, params=params, returning_id=True)
+            rows = self._run_pg("DELETE", table, lambda conn: conn.execute(query, values).fetchall())
+            return bool(rows)
+
+        resp = self._session.delete(
+            self._url(table),
+            params=params,
+            headers={"Prefer": "return=representation"},
+            timeout=10,
+        )
+        self._handle_response(resp, "DELETE", table)
+        if resp.status_code == 204 or not (resp.text or "").strip():
+            raise RuntimeError(f"Supabase DELETE on '{table}' returned empty representation.")
+        rows = resp.json()
+        return bool(rows) if isinstance(rows, list) else bool(rows)
+
     def upload_storage(
         self,
         bucket: str,
@@ -746,9 +792,10 @@ class SupabaseClient:
         content_type: str = "image/jpeg",
     ) -> str | None:
         """Upload binary object to Supabase Storage and return its public URL, or None."""
-        if not self.base_url or not self.api_key:
+        if not self.base_url or not self.api_key or not _is_safe_storage_path(bucket, object_path):
             return None
-        upload_url = f"{self.base_url}/storage/v1/object/{bucket}/{object_path.lstrip('/')}"
+        clean_path = object_path.lstrip("/")
+        upload_url = f"{self.base_url}/storage/v1/object/{bucket}/{clean_path}"
         try:
             resp = self._session.post(
                 upload_url,
@@ -760,11 +807,11 @@ class SupabaseClient:
                 timeout=10,
             )
             if resp.ok:
-                return f"{self.base_url}/storage/v1/object/public/{bucket}/{object_path.lstrip('/')}"
+                return f"{self.base_url}/storage/v1/object/public/{bucket}/{clean_path}"
             logger.warning(
                 "Supabase Storage upload to '%s/%s' failed (%d): %s",
                 bucket,
-                object_path,
+                clean_path,
                 resp.status_code,
                 resp.text[:200],
             )
@@ -776,7 +823,11 @@ class SupabaseClient:
         """Delete a binary object from Supabase Storage; logs and returns False on failure."""
         if not self.base_url or not self.api_key or not object_path:
             return False
-        delete_url = f"{self.base_url}/storage/v1/object/{bucket}/{object_path.lstrip('/')}"
+        if not _is_safe_storage_path(bucket, object_path):
+            logger.warning("Refusing unsafe Supabase Storage delete path: bucket=%r path=%r", bucket, object_path)
+            return False
+        clean_path = object_path.lstrip("/")
+        delete_url = f"{self.base_url}/storage/v1/object/{bucket}/{clean_path}"
         try:
             # Omit session Content-Type: application/json so Supabase Storage Fastify accepts empty-body DELETE
             resp = self._session.delete(delete_url, headers={"Content-Type": None}, timeout=10)
@@ -785,7 +836,7 @@ class SupabaseClient:
             logger.warning(
                 "Supabase Storage delete '%s/%s' failed (%d): %s",
                 bucket,
-                object_path,
+                clean_path,
                 resp.status_code,
                 resp.text[:200],
             )

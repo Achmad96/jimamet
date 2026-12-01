@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { shouldUseSecureCookie } from "@/lib/proxy-guard.mjs";
+import {
+  buildTrustedProxyHeaders,
+  shouldUseSecureCookie,
+} from "@/lib/proxy-guard.mjs";
 
 type PortalRole = "ahli_gizi" | "user";
 
@@ -28,22 +31,7 @@ function getAuthCookieBase(request?: Request) {
 }
 
 export function buildProxyClientHeaders(request: Request): Record<string, string> {
-  const headers: Record<string, string> = {};
-  const rawXff = request.headers.get("x-forwarded-for");
-  // Take rightmost XFF entry (appended by Nginx/reverse proxy) so clients cannot spoof left-hand IPs
-  const clientIp =
-    rawXff?.split(",").at(-1)?.trim() ||
-    request.headers.get("cf-connecting-ip")?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
-    "";
-  if (clientIp) {
-    headers["X-Forwarded-For"] = clientIp;
-  }
-  const secret = process.env.TRUSTED_PROXY_SECRET?.trim();
-  if (secret) {
-    headers["X-Proxy-Secret"] = secret;
-  }
-  return headers;
+  return buildTrustedProxyHeaders(request);
 }
 
 export async function parseJsonSafe(res: Response) {

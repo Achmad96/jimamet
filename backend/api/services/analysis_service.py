@@ -29,10 +29,13 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d
 _DATA_URI_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,(.+)$", re.IGNORECASE | re.DOTALL)
 _FOOD_IMAGES_BUCKET = "food-images"
 _MAX_INLINE_DATA_URI_BYTES = 150 * 1024  # 150 KB hard cap if Storage bucket isn't configured yet
+_SAFE_STORAGE_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 
 def _validate_nutrition_number(val, field_name: str, max_val: float) -> float:
     """Ensure nutrition metric is a finite non-negative number within sane bounds."""
+    if isinstance(val, bool):
+        raise ValueError(f"Nilai '{field_name}' harus berupa angka.")
     try:
         num = float(val)
     except (TypeError, ValueError):
@@ -71,10 +74,27 @@ def _storage_public_prefix() -> str:
     return f"{base}/storage/v1/object/public/{_FOOD_IMAGES_BUCKET}/" if base else ""
 
 
+def _extract_owned_storage_object_path(user_id, raw_url: str) -> str | None:
+    """Return validated '{user_id}/{filename}' object path iff raw_url belongs strictly to user_id."""
+    uid = str(user_id or "").strip()
+    prefix = _storage_public_prefix()
+    if not uid or not prefix or not isinstance(raw_url, str) or len(raw_url) > 2048:
+        return None
+    if not _SAFE_STORAGE_SEGMENT_RE.fullmatch(uid) or not raw_url.startswith(prefix):
+        return None
+    rel = raw_url[len(prefix):]
+    if not rel or any(ch in rel for ch in ("?", "#", "\\", "%")):
+        return None
+    parts = rel.split("/")
+    if len(parts) != 2 or parts[0] != uid or not _SAFE_STORAGE_SEGMENT_RE.fullmatch(parts[1]):
+        return None
+    return rel
+
+
 def _store_food_image(user_id, image_url: str) -> str | None:
     """
     Persist a food photo cleanly:
-    - If http(s) URL: allow only URLs belonging to our own Supabase food-images bucket.
+    - If http(s) URL: allow only URLs inside the caller's own '{user_id}/' namespace in food-images.
     - If base64 data URI: compress to <=800px JPEG, upload to Supabase Storage,
       and fall back to compact inline data URI only when <=150 KB.
     """
@@ -82,11 +102,10 @@ def _store_food_image(user_id, image_url: str) -> str | None:
         return None
     raw = image_url.strip()
 
-    if raw.startswith(("http://", "https://")):
-        prefix = _storage_public_prefix()
-        if prefix and raw.startswith(prefix):
-            return raw[:2048]
-        raise ValueError("URL gambar eksternal tidak diizinkan.")
+    if raw.lower().startswith(("http://", "https://")):
+        if _extract_owned_storage_object_path(user_id, raw):
+            return raw
+        raise ValueError("URL gambar eksternal atau lintas akun tidak diizinkan.")
 
     match = _DATA_URI_RE.match(raw)
     if not match:
@@ -181,7 +200,12 @@ class AnalysisService:
         Compresses and uploads base64 photos to Supabase Storage before linking.
         Invalidates dashboard and food record caches.
         """
-        food_name = (data.get("food_name") or "").strip()[:200]
+        if not isinstance(data, dict):
+            raise ValueError("Payload JSON tidak valid.")
+        raw_food_name = data.get("food_name")
+        if raw_food_name is not None and not isinstance(raw_food_name, str):
+            raise ValueError("food_name harus berupa teks.")
+        food_name = (raw_food_name or "").strip()[:200]
         raw_calories = data.get("calories")
         if not food_name:
             raise ValueError("food_name is required.")
@@ -286,9 +310,9 @@ class AnalysisService:
         if image_id:
             try:
                 file_path = (img_row or {}).get("file_path") or ""
-                prefix = _storage_public_prefix()
-                if prefix and file_path.startswith(prefix):
-                    supabase.delete_storage(_FOOD_IMAGES_BUCKET, file_path[len(prefix):])
+                owned_object_path = _extract_owned_storage_object_path(user_id, file_path)
+                if owned_object_path and not ImageModel.has_path_for_user(user_id, file_path):
+                    supabase.delete_storage(_FOOD_IMAGES_BUCKET, owned_object_path)
             except Exception as e:
                 logger.warning("Failed to delete orphan storage object %s for user %s: %s", image_id, user_id, e)
 

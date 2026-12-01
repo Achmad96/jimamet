@@ -38,6 +38,8 @@ def list_chat(request, consultation_id):
 @throttle_classes([ConsultationChatRateThrottle])
 def send_chat(request, consultation_id):
     """Send a chat message. Sender is derived from authenticated user role."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         result = CoachChatService.send_chat(
             str(consultation_id),

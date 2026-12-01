@@ -20,6 +20,15 @@ class ImageModel:
         return supabase.insert(cls.TABLE, data)
 
     @classmethod
+    def has_path_for_user(cls, user_id, file_path: str) -> bool:
+        """Return True if another image row for user_id still references file_path."""
+        rows = supabase.select(
+            cls.TABLE,
+            {"select": "id", "user_id": f"eq.{user_id}", "file_path": f"eq.{file_path}", "limit": "1"},
+        )
+        return bool(rows)
+
+    @classmethod
     def delete(cls, image_id, user_id) -> bool:
         """Delete an image record owned by user_id."""
         return supabase.delete(cls.TABLE, {"id": image_id, "user_id": user_id})

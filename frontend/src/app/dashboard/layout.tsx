@@ -78,9 +78,13 @@ export default function DashboardLayout({
   const checkSession = useCallback(() => {
     setAuthError(false);
     apiGetMe()
-      .then(({ ok, data }) => {
+      .then(({ ok, status, data }) => {
         if (!ok) {
-          router.replace("/login");
+          if (status === 401) {
+            router.replace("/login");
+          } else {
+            setAuthError(true);
+          }
           return;
         }
         if (data?.role === "nutritionist") {

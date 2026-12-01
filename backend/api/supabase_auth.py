@@ -67,11 +67,12 @@ def verify_nutritionist_token(token: str) -> str | None:
         return None
 
 
-def sign_ws_token(user) -> str:
-    """Issue a short-lived, single-use signed WebSocket ticket."""
+def sign_ws_token(user, auth_token: str = "") -> str:
+    """Issue a short-lived, single-use signed WebSocket ticket bound to the parent session."""
     role = getattr(user, "role", "user")
     nonce = secrets.token_hex(8)
-    return _WS_SIGNER.sign(f"{role}|{user.id}|{nonce}")
+    session_digest = app_cache.token_digest(auth_token) if auth_token else ""
+    return _WS_SIGNER.sign(f"{role}|{user.id}|{nonce}|{session_digest}")
 
 
 def verify_ws_token(ws_token: str) -> dict | None:
@@ -81,15 +82,20 @@ def verify_ws_token(ws_token: str) -> dict | None:
     try:
         unsigned = _WS_SIGNER.unsign(ws_token, max_age=WS_TOKEN_MAX_AGE)
         parts = unsigned.split("|")
-        if len(parts) != 3:
+        if len(parts) != 4:
             return None
-        role, user_id, nonce = parts
+        role, user_id, nonce, session_digest = parts
         if role not in ("user", "nutritionist") or not user_id or not nonce:
+            return None
+        if session_digest and app_cache.revocation_get(app_cache.key_revoked_session_digest(session_digest)):
             return None
         used_key = app_cache.key_used_ws_token(nonce)
         if not app_cache.revocation_add(used_key, True, WS_TOKEN_MAX_AGE):
             return None
-        return {"id": user_id, "role": role}
+        result = {"id": user_id, "role": role}
+        if session_digest:
+            result["session_digest"] = session_digest
+        return result
     except (BadSignature, SignatureExpired, ValueError):
         return None
 
@@ -118,7 +124,10 @@ class SupabaseUser(AnonymousUser):
         self.username = user_data.get("username")
         self.email = user_data.get("email")
         self.full_name = user_data.get("full_name", "")
-        self.raw_data = user_data
+
+    @property
+    def pk(self):
+        return self.id
 
     @property
     def is_anonymous(self):
@@ -144,7 +153,10 @@ class AhliGiziUser(AnonymousUser):
         self.email = user_data.get("email")
         self.full_name = user_data.get("full_name", "")
         self.specialization = user_data.get("specialization", "")
-        self.raw_data = user_data
+
+    @property
+    def pk(self):
+        return self.id
 
     @property
     def is_anonymous(self):

@@ -14,14 +14,76 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_USER="${APP_USER:-${SUDO_USER:-$(stat -c '%U' "${APP_DIR}")}}"
+DIR_OWNER="$(stat -c '%U' "${APP_DIR}")"
+if [[ -z "${APP_USER:-}" ]]; then
+  if [[ -n "${SUDO_USER:-}" ]] && sudo -u "${SUDO_USER}" test -w "${APP_DIR}" 2>/dev/null; then
+    APP_USER="${SUDO_USER}"
+  else
+    APP_USER="${DIR_OWNER}"
+  fi
+fi
 APP_GROUP="$(id -gn "${APP_USER}")"
+BACKEND_USER="${BACKEND_USER:-jimamet-backend}"
+FRONTEND_USER="${FRONTEND_USER:-jimamet-frontend}"
+NINEROUTER_USER="${NINEROUTER_USER:-jimamet-9router}"
 WEB_DOMAIN="${WEB_DOMAIN:-}"
 API_DOMAIN="${API_DOMAIN:-}"
 
+if [[ -n "${WEB_DOMAIN}" || -n "${API_DOMAIN}" ]]; then
+  if [[ -z "${WEB_DOMAIN}" || -z "${API_DOMAIN}" ]]; then
+    echo "[ERROR] WEB_DOMAIN dan API_DOMAIN harus diisi keduanya sekaligus." >&2
+    exit 1
+  fi
+  if [[ ! "${WEB_DOMAIN}" =~ ^[A-Za-z0-9.-]+$ || ! "${API_DOMAIN}" =~ ^[A-Za-z0-9.-]+$ ]]; then
+    echo "[ERROR] Format WEB_DOMAIN atau API_DOMAIN tidak valid." >&2
+    exit 1
+  fi
+fi
+
+if [[ "${BACKEND_USER}" == "${FRONTEND_USER}" || "${BACKEND_USER}" == "${NINEROUTER_USER}" || "${FRONTEND_USER}" == "${NINEROUTER_USER}" ]]; then
+  echo "[ERROR] BACKEND_USER, FRONTEND_USER, dan NINEROUTER_USER harus berbeda untuk isolasi rahasia." >&2
+  exit 1
+fi
+if [[ "${APP_USER}" == "${BACKEND_USER}" || "${APP_USER}" == "${FRONTEND_USER}" || "${APP_USER}" == "${NINEROUTER_USER}" ]]; then
+  echo "[ERROR] APP_USER (${APP_USER}) tidak boleh sama dengan user layanan (${BACKEND_USER}, ${FRONTEND_USER}, ${NINEROUTER_USER})." >&2
+  exit 1
+fi
+
+ensure_service_user() {
+  local svc_user="$1"
+  if ! id -u "${svc_user}" >/dev/null 2>&1; then
+    useradd --system --no-create-home --shell /usr/sbin/nologin --user-group "${svc_user}"
+  fi
+}
+
+ensure_service_user "${BACKEND_USER}"
+ensure_service_user "${FRONTEND_USER}"
+ensure_service_user "${NINEROUTER_USER}"
+BACKEND_GROUP="$(id -gn "${BACKEND_USER}")"
+FRONTEND_GROUP="$(id -gn "${FRONTEND_USER}")"
+NINEROUTER_GROUP="$(id -gn "${NINEROUTER_USER}")"
+if [[ "${APP_GROUP}" == "${BACKEND_GROUP}" || "${APP_GROUP}" == "${FRONTEND_GROUP}" || "${APP_GROUP}" == "${NINEROUTER_GROUP}" ]]; then
+  echo "[ERROR] Grup APP_USER (${APP_GROUP}) tidak boleh sama dengan grup layanan." >&2
+  exit 1
+fi
+
+if [[ "${APP_DIR}" == /home/* || "${APP_DIR}" == /root/* || "${APP_DIR}" == /run/user/* ]]; then
+  PROTECT_HOME="read-only"
+  # Allow dedicated service users to traverse ancestor directories (execute bit only, no directory listing)
+  _cur="${APP_DIR}"
+  while [[ "${_cur}" != "/" && "${_cur}" != "." ]]; do
+    chmod o+x "${_cur}" 2>/dev/null || true
+    _cur="$(dirname "${_cur}")"
+  done
+  echo "[WARN] APP_DIR berada di dalam /home atau /root; ProtectHome=read-only aktif. Gunakan /opt/jimamet untuk ProtectHome=true."
+else
+  PROTECT_HOME="true"
+fi
+
 echo "=== Jimamet VPS Setup ==="
-echo "App dir  : ${APP_DIR}"
-echo "App user : ${APP_USER}:${APP_GROUP}"
+echo "App dir        : ${APP_DIR}"
+echo "Build user     : ${APP_USER}:${APP_GROUP}"
+echo "Service users  : backend=${BACKEND_USER}, frontend=${FRONTEND_USER}, 9router=${NINEROUTER_USER}"
 
 # 1. Create 2GB swap on <=4GB RAM VPS if no swap exists so Next.js build & pip do not OOM
 TOTAL_RAM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
@@ -38,7 +100,7 @@ fi
 echo "[2/7] Memasang paket sistem (Nginx, Redis, Python 3.12+, Node.js 20+)..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y curl git ca-certificates gnupg nginx redis-server libglib2.0-0
+apt-get install -y curl git ca-certificates gnupg nginx redis-server libglib2.0-0 libgl1
 
 PY_BIN=""
 for candidate in python3.13 python3.12 python3; do
@@ -89,6 +151,7 @@ sudo -u "${APP_USER}" "${APP_DIR}/backend/venv/bin/pip" install -r "${APP_DIR}/b
 # 4. Install 9Router headless & build Next.js frontend
 echo "[4/7] Memasang 9Router dan membangun Frontend Next.js..."
 sudo -u "${APP_USER}" bash -lc "cd '${APP_DIR}/9router' && npm ci --no-audit --no-fund"
+rm -rf "${APP_DIR}/frontend/.next/cache"
 sudo -u "${APP_USER}" bash -lc "cd '${APP_DIR}/frontend' && npm ci --no-audit --no-fund && npm run build"
 
 # 5. Generate starter .env files if missing (never overwrites existing secrets)
@@ -101,21 +164,35 @@ PROXY_SECRET_GEN="$("${PY_BIN}" -c 'import secrets; print(secrets.token_urlsafe(
 
 if [[ -n "${WEB_DOMAIN}" && -n "${API_DOMAIN}" ]]; then
   DEFAULT_HOSTS="${WEB_DOMAIN},${API_DOMAIN},127.0.0.1,localhost"
-  DEFAULT_ORIGINS="https://${WEB_DOMAIN},http://${WEB_DOMAIN}"
+  DEFAULT_ORIGINS="https://${WEB_DOMAIN}"
+  DEFAULT_SSL_REDIRECT="True"
+  DEFAULT_HSTS_LINE="SECURE_HSTS_SECONDS=31536000"
+  DEFAULT_COOKIE_LINE="COOKIE_SECURE=true"
 else
   DEFAULT_HOSTS="${VPS_IP},127.0.0.1,localhost"
   DEFAULT_ORIGINS="http://${VPS_IP}"
+  DEFAULT_SSL_REDIRECT="False"
+  # Leave unset in IP mode so upgrading SECURE_SSL_REDIRECT=True auto-enables 1-year HSTS
+  DEFAULT_HSTS_LINE="# SECURE_HSTS_SECONDS=31536000"
+  # Leave unset in IP mode so Next.js auto-detects X-Forwarded-Proto when upgraded to HTTPS
+  DEFAULT_COOKIE_LINE="# COOKIE_SECURE=true"
 fi
 
 BACKEND_ENV="${APP_DIR}/backend/.env"
-if [[ ! -f "${BACKEND_ENV}" ]]; then
+BACKEND_ENV_EXISTED=0
+if [[ -f "${BACKEND_ENV}" ]]; then
+  BACKEND_ENV_EXISTED=1
+else
+  # Pre-create with 0640 root:BACKEND_GROUP so secrets are never briefly world-readable (no TOCTOU window)
+  install -o root -g "${BACKEND_GROUP}" -m 640 /dev/null "${BACKEND_ENV}"
   cat > "${BACKEND_ENV}" <<EOF
 DEBUG=False
 SECRET_KEY=${SECRET_KEY_GEN}
 ALLOWED_HOSTS=${DEFAULT_HOSTS}
 CORS_ALLOWED_ORIGINS=${DEFAULT_ORIGINS}
 CSRF_TRUSTED_ORIGINS=${DEFAULT_ORIGINS}
-SECURE_SSL_REDIRECT=False
+SECURE_SSL_REDIRECT=${DEFAULT_SSL_REDIRECT}
+${DEFAULT_HSTS_LINE}
 NUM_PROXIES=1
 TRUSTED_PROXY_SECRET=${PROXY_SECRET_GEN}
 REDIS_URL=redis://127.0.0.1:6379/0
@@ -131,10 +208,11 @@ NINEROUTER_BASE_URL=http://127.0.0.1:20128/v1
 NINEROUTER_MODEL=oc/nemotron-3.5-super-vl-free
 NINEROUTER_API_KEY=REPLACE_WITH_NINEROUTER_API_KEY
 EOF
-  chown "${APP_USER}:${APP_GROUP}" "${BACKEND_ENV}"
-  chmod 600 "${BACKEND_ENV}"
   echo "  -> Dibuat template ${BACKEND_ENV}"
 fi
+# Isolate backend/.env strictly to root (rw) and jimamet-backend (r); unreadable by frontend & 9router
+chown "root:${BACKEND_GROUP}" "${BACKEND_ENV}"
+chmod 640 "${BACKEND_ENV}"
 
 # Keep frontend TRUSTED_PROXY_SECRET in sync with backend/.env
 EFFECTIVE_PROXY_SECRET="$(grep -E '^TRUSTED_PROXY_SECRET=' "${BACKEND_ENV}" | head -n1 | cut -d'=' -f2- || true)"
@@ -142,22 +220,40 @@ EFFECTIVE_PROXY_SECRET="${EFFECTIVE_PROXY_SECRET:-${PROXY_SECRET_GEN}}"
 
 FRONTEND_ENV="${APP_DIR}/frontend/.env.local"
 if [[ ! -f "${FRONTEND_ENV}" ]]; then
+  install -o "${APP_USER}" -g "${FRONTEND_GROUP}" -m 640 /dev/null "${FRONTEND_ENV}"
   cat > "${FRONTEND_ENV}" <<EOF
 INTERNAL_API_URL=http://127.0.0.1:8000/api
 TRUSTED_PROXY_SECRET=${EFFECTIVE_PROXY_SECRET}
+${DEFAULT_COOKIE_LINE}
 EOF
-  chown "${APP_USER}:${APP_GROUP}" "${FRONTEND_ENV}"
-  chmod 600 "${FRONTEND_ENV}"
   echo "  -> Dibuat ${FRONTEND_ENV}"
+elif [[ -n "${WEB_DOMAIN}" && -n "${API_DOMAIN}" ]]; then
+  # Ensure IP-to-Domain upgrades flip COOKIE_SECURE=true in existing frontend/.env.local
+  if grep -qE '^#?[[:space:]]*COOKIE_SECURE=' "${FRONTEND_ENV}"; then
+    sed -i -E 's|^#?[[:space:]]*COOKIE_SECURE=.*|COOKIE_SECURE=true|' "${FRONTEND_ENV}"
+  else
+    echo "COOKIE_SECURE=true" >> "${FRONTEND_ENV}"
+  fi
 fi
+# Readable by APP_USER (for next build) and jimamet-frontend only; unreadable by backend & 9router
+chown "${APP_USER}:${FRONTEND_GROUP}" "${FRONTEND_ENV}"
+chmod 640 "${FRONTEND_ENV}"
+
+mkdir -p "${APP_DIR}/frontend/.next/cache"
+chown -R "${FRONTEND_USER}:${FRONTEND_GROUP}" "${APP_DIR}/frontend/.next/cache"
 
 # 6. Install systemd units
 echo "[6/7] Memasang layanan systemd..."
 for svc in jimamet-9router.service jimamet-backend.service jimamet-frontend.service; do
   sed \
     -e "s|__APP_DIR__|${APP_DIR}|g" \
-    -e "s|__APP_USER__|${APP_USER}|g" \
-    -e "s|__APP_GROUP__|${APP_GROUP}|g" \
+    -e "s|__BACKEND_USER__|${BACKEND_USER}|g" \
+    -e "s|__BACKEND_GROUP__|${BACKEND_GROUP}|g" \
+    -e "s|__FRONTEND_USER__|${FRONTEND_USER}|g" \
+    -e "s|__FRONTEND_GROUP__|${FRONTEND_GROUP}|g" \
+    -e "s|__NINEROUTER_USER__|${NINEROUTER_USER}|g" \
+    -e "s|__NINEROUTER_GROUP__|${NINEROUTER_GROUP}|g" \
+    -e "s|__PROTECT_HOME__|${PROTECT_HOME}|g" \
     -e "s|__NODE_BIN__|${NODE_BIN}|g" \
     "${APP_DIR}/deploy/systemd/${svc}" > "/etc/systemd/system/${svc}"
 done
@@ -204,10 +300,12 @@ fi
 
 echo ""
 if [[ -n "${WEB_DOMAIN}" && -n "${API_DOMAIN}" ]]; then
-  echo "Aktifkan HTTPS dengan Certbot:"
+  echo "Aktifkan HTTPS dengan Certbot (redirect HTTP->HTTPS & HSTS otomatis):"
   echo "  sudo apt install -y certbot python3-certbot-nginx"
-  echo "  sudo certbot --nginx -d ${WEB_DOMAIN} -d ${API_DOMAIN}"
-  echo "Lalu set SECURE_SSL_REDIRECT=True di ${BACKEND_ENV} dan restart jimamet-backend."
+  echo "  sudo certbot --nginx --redirect --hsts -d ${WEB_DOMAIN} -d ${API_DOMAIN}"
+  if [[ "${BACKEND_ENV_EXISTED}" -eq 1 ]]; then
+    echo "Catatan upgrade dari mode IP: pastikan ${BACKEND_ENV} hanya mencantumkan https://${WEB_DOMAIN} di CORS_ALLOWED_ORIGINS/CSRF_TRUSTED_ORIGINS, SECURE_SSL_REDIRECT=True, dan SECURE_HSTS_SECONDS=31536000 (lalu sudo systemctl restart jimamet-backend)."
+  fi
 else
   echo "Akses sementara (HTTP IP):"
   echo "  Web App    : http://${VPS_IP}"

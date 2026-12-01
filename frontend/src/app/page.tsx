@@ -313,7 +313,6 @@ export default function LandingPage() {
                 <p className="body-md" style={{ color: "var(--on-surface-variant)" }}>
                   {s.desc}
                 </p>
-                {i < steps.length - 1 && <div className={styles.stepConnector} />}
               </div>
             ))}
           </div>

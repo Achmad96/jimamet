@@ -33,6 +33,8 @@ def get_profile(request):
 @permission_classes([IsAuthenticated, IsPatientUser])
 def update_profile(request):
     """Update the current user's profile in Supabase."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         result = ProfileService.update_profile(request.user, request.data, auth_token=request.auth)
         return Response(result)

@@ -23,16 +23,24 @@ def _key(prefix: str, *parts) -> str:
     return f"jm:{prefix}:{':'.join(str(p) for p in parts)}"
 
 
+def token_digest(token: str) -> str:
+    """Stable 16-hex-char SHA-256 prefix identifying a signed session token."""
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
 def key_auth_token(token: str) -> str:
     """Cache key for token auth — hashed for safety."""
-    h = hashlib.sha256(token.encode()).hexdigest()[:16]
-    return _key("auth", h)
+    return _key("auth", token_digest(token))
 
 
 def key_revoked_token(token: str) -> str:
     """Cache key marking a signed token as revoked after logout."""
-    h = hashlib.sha256(token.encode()).hexdigest()[:16]
-    return _key("revoked", h)
+    return _key("revoked", token_digest(token))
+
+
+def key_revoked_session_digest(digest: str) -> str:
+    """Cache key matching key_revoked_token() from an already-computed token digest."""
+    return _key("revoked", digest)
 
 
 def key_used_ws_token(nonce: str) -> str:

@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import {
+  hasValidPortalRoleHeader,
   isAllowedProxyPath,
   isPublicProxyPath,
+  isSafeHttpMethod,
+  isSameOriginRequest,
   readBoundedBody,
 } from "@/lib/proxy-guard.mjs";
 import {
@@ -19,7 +22,7 @@ const MAX_BUFFERED_BYTES = 15 * 1024 * 1024;
 /**
  * Catch-all proxy route.
  * Forwards allowlisted requests from /api/proxy/[...path] -> Django /api/[...path]
- * Enforces auth before reading bodies, bounds upload size to prevent OOM, and forwards client IP.
+ * Enforces same-origin CSRF checks on mutations, auth before reading bodies, bounded uploads, and validated client IP.
  */
 async function handler(
   request: NextRequest,
@@ -28,15 +31,30 @@ async function handler(
   try {
     const { path } = await params;
     if (!isAllowedProxyPath(path)) {
-      return NextResponse.json({ error: "Forbidden proxy path." }, { status: 403 });
+      return NextResponse.json(
+        { error: "Forbidden proxy path." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (!isSafeHttpMethod(request.method)) {
+      if (!isSameOriginRequest(request) || !hasValidPortalRoleHeader(request)) {
+        return NextResponse.json(
+          { error: "Permintaan lintas origin ditolak." },
+          { status: 403, headers: { "Cache-Control": "no-store" } }
+        );
+      }
     }
 
     const cookieStore = await cookies();
     const portal = resolvePortalRole(request);
     const token = readPortalToken(cookieStore, portal);
 
-    if (!isPublicProxyPath(path) && !token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!isPublicProxyPath(path, request.method) && !token) {
+      return NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     const djangoPath = path.join("/");
@@ -64,19 +82,28 @@ async function handler(
     let forwardBody: BodyInit | undefined;
     let useDuplex = false;
     if (hasBody && request.body) {
+      let validContentLength: string | null = null;
       if (contentLength !== null) {
-        const declared = Number(contentLength);
-        if (!Number.isFinite(declared) || declared < 0 || declared > maxBytes) {
+        const trimmedLen = contentLength.trim();
+        if (!/^\d+$/.test(trimmedLen)) {
           return NextResponse.json(
-            { error: "Ukuran permintaan melebihi batas maksimum." },
-            { status: 413 }
+            { error: "Header Content-Length tidak valid." },
+            { status: 400, headers: { "Cache-Control": "no-store" } }
           );
         }
+        const declared = Number(trimmedLen);
+        if (!Number.isFinite(declared) || declared > maxBytes) {
+          return NextResponse.json(
+            { error: "Ukuran permintaan melebihi batas maksimum." },
+            { status: 413, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+        validContentLength = trimmedLen;
       }
 
-      if (isMultipart && contentLength) {
+      if (isMultipart && validContentLength !== null) {
         // Stream large multipart uploads with explicit Content-Length so Daphne/ASGI reads full body
-        headers["Content-Length"] = contentLength;
+        headers["Content-Length"] = validContentLength;
         forwardBody = request.body;
         useDuplex = true;
       } else {
@@ -85,7 +112,7 @@ async function handler(
         if (buf === null) {
           return NextResponse.json(
             { error: "Ukuran permintaan melebihi batas maksimum." },
-            { status: 413 }
+            { status: 413, headers: { "Cache-Control": "no-store" } }
           );
         }
         forwardBody = buf;
@@ -106,18 +133,21 @@ async function handler(
     const djangoRes = await fetch(targetUrl, fetchOptions);
 
     if (djangoRes.status === 401) {
-      const response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      const response = NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
       clearAuthCookies(response, portal, request);
       return response;
     }
 
     if (djangoRes.status === 204) {
-      return new NextResponse(null, { status: 204 });
+      return new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store" } });
     }
 
     const rawText = await djangoRes.text();
     if (!rawText) {
-      return new NextResponse(null, { status: djangoRes.status });
+      return new NextResponse(null, { status: djangoRes.status, headers: { "Cache-Control": "no-store" } });
     }
     try {
       const data = JSON.parse(rawText);
@@ -128,14 +158,17 @@ async function handler(
     } catch {
       return NextResponse.json(
         { error: "Upstream response was not JSON." },
-        { status: djangoRes.status >= 400 ? djangoRes.status : 502 }
+        {
+          status: djangoRes.status >= 400 ? djangoRes.status : 502,
+          headers: { "Cache-Control": "no-store" },
+        }
       );
     }
   } catch (err) {
     const isTimeout = err instanceof Error && err.name === "TimeoutError";
     return NextResponse.json(
       { error: isTimeout ? "Permintaan melebihi batas waktu." : "Tidak dapat terhubung ke server." },
-      { status: isTimeout ? 504 : 502 }
+      { status: isTimeout ? 504 : 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

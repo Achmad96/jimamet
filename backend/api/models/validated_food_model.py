@@ -58,6 +58,9 @@ class ValidatedFoodModel:
 
     @classmethod
     def _sqlite_path(cls) -> str:
+        override = os.getenv("VALIDATED_FOODS_SQLITE_PATH", "").strip()
+        if override:
+            return override
         return os.path.join(str(settings.BASE_DIR), "validated_foods.sqlite3")
 
     @classmethod

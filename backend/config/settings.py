@@ -174,14 +174,14 @@ CORS_ALLOWED_ORIGIN_REGEXES = (
 )
 CORS_ALLOW_CREDENTIALS = True
 
-# CSRF — trust localhost plus any origins provided via CSRF_TRUSTED_ORIGINS env var
+# CSRF — trust localhost in DEBUG plus explicit origins in production
 _extra_csrf = [
     origin.strip()
     for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",")
     if origin.strip()
 ]
 CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(
-    CORS_ALLOWED_ORIGINS + ["https://localhost:3000", "https://127.0.0.1:3000"] + _extra_csrf
+    CORS_ALLOWED_ORIGINS + (["https://localhost:3000", "https://127.0.0.1:3000"] if DEBUG else []) + _extra_csrf
 ))
 
 # Proxy trust for rate-limiting (prevents X-Forwarded-For spoofing while preserving real web client IPs)
@@ -210,7 +210,7 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_THROTTLE_CLASSES": [
         "api.throttles.TrustedAnonRateThrottle",
-        "rest_framework.throttling.UserRateThrottle",
+        "api.throttles.TrustedUserRateThrottle",
     ],
     "NUM_PROXIES": _NUM_PROXIES,
     "DEFAULT_THROTTLE_RATES": {
@@ -234,12 +234,27 @@ REST_FRAMEWORK = {
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 if not DEBUG:
+    def _env_bool(name: str, default: bool = False) -> bool:
+        raw = os.getenv(name)
+        if raw is None:
+            return default
+        return raw.strip().lower() in ("true", "1", "yes")
+
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
-    if os.getenv("SECURE_SSL_REDIRECT", "False") == "True":
+    if _env_bool("SECURE_SSL_REDIRECT", False):
         SECURE_SSL_REDIRECT = True
-        SECURE_HSTS_SECONDS = 31536000
+        SECURE_REDIRECT_EXEMPT = [r"^api/health/$", r"^api/ready/$"]
+
+    # Decouple HSTS from SECURE_SSL_REDIRECT so TLS-terminating proxies can still enforce HSTS
+    _default_hsts = "31536000" if (_env_bool("SECURE_SSL_REDIRECT", False) or _env_bool("SECURE_HSTS_ENABLED", False)) else "0"
+    try:
+        _hsts_seconds = max(0, int(os.getenv("SECURE_HSTS_SECONDS", _default_hsts)))
+    except ValueError:
+        _hsts_seconds = 0
+    if _hsts_seconds > 0:
+        SECURE_HSTS_SECONDS = _hsts_seconds
         SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 
 # Always emit application & error logs to stdout/stderr (even when DEBUG=False on a VPS)

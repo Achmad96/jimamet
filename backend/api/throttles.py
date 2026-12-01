@@ -22,7 +22,11 @@ class TrustedAnonRateThrottle(AnonRateThrottle):
 
         if proxy_secret:
             req_secret = request.headers.get("X-Proxy-Secret", "")
-            if xff and req_secret and hmac.compare_digest(req_secret, proxy_secret):
+            if (
+                xff
+                and req_secret
+                and hmac.compare_digest(req_secret.encode("utf-8"), proxy_secret.encode("utf-8"))
+            ):
                 return xff.split(",")[-1].strip() or remote_addr
             if api_settings.NUM_PROXIES:
                 return super().get_ident(request)
@@ -37,7 +41,17 @@ class TrustedAnonRateThrottle(AnonRateThrottle):
         return remote_addr
 
 
-class LoginRateThrottle(TrustedAnonRateThrottle):
+class TrustedIPRateThrottle(TrustedAnonRateThrottle):
+    """Throttle every request by verified client IP, even if the caller is authenticated."""
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
+
+class LoginRateThrottle(TrustedIPRateThrottle):
     scope = "auth_login"
 
 
@@ -47,7 +61,8 @@ class LoginAccountRateThrottle(SimpleRateThrottle):
     scope = "auth_login_account"
 
     def get_cache_key(self, request, view):
-        raw = request.data.get("username") if hasattr(request, "data") else ""
+        data = getattr(request, "data", None)
+        raw = data.get("username") if isinstance(data, dict) else ""
         ident = str(raw or "").strip().lower()
         if not ident:
             return None
@@ -55,7 +70,16 @@ class LoginAccountRateThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": digest}
 
 
-class RegisterRateThrottle(TrustedAnonRateThrottle):
+class TrustedUserRateThrottle(UserRateThrottle):
+    """Throttle authenticated users by pk; anonymous callers are handled by TrustedAnonRateThrottle."""
+
+    def get_cache_key(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return None
+        return super().get_cache_key(request, view)
+
+
+class RegisterRateThrottle(TrustedIPRateThrottle):
     scope = "auth_register"
 
 

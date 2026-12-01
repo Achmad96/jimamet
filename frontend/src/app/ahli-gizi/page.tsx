@@ -33,7 +33,7 @@ export default function AhliGiziDashboard() {
       const [meRes, listRes, foodRes] = await Promise.all([
         apiGetMe(),
         apiListConsultations(),
-        apiListFoodRequests(undefined, true).catch(() => ({ ok: false, data: null })),
+        apiListFoodRequests(true).catch(() => ({ ok: false, data: null })),
       ]);
       if (reqId !== reqIdRef.current) return;
       if (meRes.ok && meRes.data) setUser(meRes.data);

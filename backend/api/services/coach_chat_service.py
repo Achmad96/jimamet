@@ -38,7 +38,15 @@ class CoachChatService:
         k = ConsultationModel.find_by_id(consultation_id)
         if not k:
             raise ValueError("Consultation not found.")
-        if getattr(user, "role", "") != "nutritionist" and str(k.get("user_id")) != str(user.id):
+        if getattr(user, "role", "") == "nutritionist":
+            from api.services.consultation_service import is_consultation_owned_by_other
+
+            if is_consultation_owned_by_other(k, user):
+                existing_handler = (k.get("handled_by") or "").strip()
+                raise PermissionError(
+                    f"Konsultasi ini sedang ditangani oleh {existing_handler or 'Ahli Gizi lain'}."
+                )
+        elif str(k.get("user_id")) != str(user.id):
             raise PermissionError("Anda tidak memiliki akses ke ruang konsultasi ini.")
         return k
 
@@ -68,6 +76,8 @@ class CoachChatService:
 
         Raises ValueError on validation failure, PermissionError if unauthorized.
         """
+        if message is not None and not isinstance(message, str):
+            raise ValueError("Pesan harus berupa teks.")
         message = (message or "").strip()
         if not message:
             raise ValueError("Message cannot be empty.")
@@ -96,6 +106,8 @@ class CoachChatService:
                 "message": message,
                 "sender": sender,
                 "sent_at": result.get("sent_at", ""),
+                "handled_by": (k.get("handled_by") or "").strip(),
+                "handled_by_id": str(k.get("handled_by_id") or "").strip(),
             },
         )
 
@@ -122,6 +134,8 @@ class CoachChatService:
                 {
                     "type": "chat_deleted",
                     "id": str(message_id),
+                    "handled_by": (k.get("handled_by") or "").strip(),
+                    "handled_by_id": str(k.get("handled_by_id") or "").strip(),
                 },
             )
         return deleted

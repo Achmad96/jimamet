@@ -16,6 +16,21 @@ interface CacheEntry<T> {
 }
 
 const _cache = new Map<string, CacheEntry<unknown>>();
+let _cacheOwnerKey: string | null = null;
+let _cacheGeneration = 0;
+
+// Cross-tab cache invalidation in the browser so switching/logging out in another tab clears stale PII
+const _authBroadcast =
+  typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel("jimamet-auth")
+    : null;
+if (_authBroadcast) {
+  _authBroadcast.onmessage = () => {
+    _cache.clear();
+    _cacheOwnerKey = null;
+    _cacheGeneration += 1;
+  };
+}
 
 /** TTLs in milliseconds */
 const CACHE_TTL = {
@@ -35,8 +50,19 @@ function cacheGet<T>(key: string): T | null {
   return entry.data as T;
 }
 
-function cacheSet(key: string, data: unknown, ttlMs: number) {
+function cacheSet(key: string, data: unknown, ttlMs: number, expectedGeneration: number) {
+  if (expectedGeneration !== _cacheGeneration) return;
   _cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
+
+function syncCacheOwner(ownerKey: string, expectedGeneration: number): number {
+  if (!ownerKey || expectedGeneration !== _cacheGeneration) return expectedGeneration;
+  if (_cacheOwnerKey !== null && _cacheOwnerKey !== ownerKey) {
+    _cache.clear();
+    _cacheGeneration += 1;
+  }
+  _cacheOwnerKey = ownerKey;
+  return _cacheGeneration;
 }
 
 function cacheInvalidate(...prefixes: string[]) {
@@ -47,9 +73,32 @@ function cacheInvalidate(...prefixes: string[]) {
   }
 }
 
-/** Clear all client cache (e.g. on logout) */
-function clearApiCache() {
+/** Clear all client cache (e.g. on logout, account switch, or auth failure) */
+export function clearApiCache(broadcast = false) {
   _cache.clear();
+  _cacheOwnerKey = null;
+  _cacheGeneration += 1;
+  if (broadcast) {
+    try {
+      _authBroadcast?.postMessage("clear");
+    } catch {}
+  }
+}
+
+function extractOwnerIdentity(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "";
+  const record = payload as Record<string, unknown>;
+  const nestedUser =
+    record.user && typeof record.user === "object"
+      ? (record.user as Record<string, unknown>)
+      : null;
+  const candidate =
+    record.id ??
+    record.user_id ??
+    nestedUser?.id ??
+    record.username ??
+    nestedUser?.username;
+  return candidate ? String(candidate) : "";
 }
 
 // ── Base Fetch Helper ──
@@ -114,6 +163,11 @@ export async function apiRegister(data: {
     body: JSON.stringify(data),
   });
   const json = await safeJson(res);
+  if (res.ok) {
+    clearApiCache(true);
+    const uid = extractOwnerIdentity(json);
+    if (uid) syncCacheOwner(`user:${uid}`, _cacheGeneration);
+  }
   return { ok: res.ok, data: json };
 }
 
@@ -124,7 +178,13 @@ export async function apiLogin(data: { username: string; password: string }) {
     body: JSON.stringify(data),
   });
   const json = await safeJson(res);
-  if (res.ok) clearApiCache();
+  if (res.ok) {
+    clearApiCache(true);
+    const role =
+      json?.role === "ahli_gizi" || json?.role === "nutritionist" ? "ahli_gizi" : "user";
+    const uid = extractOwnerIdentity(json);
+    if (uid) syncCacheOwner(`${role}:${uid}`, _cacheGeneration);
+  }
   return { ok: res.ok, data: json };
 }
 
@@ -133,22 +193,30 @@ export async function apiLogout() {
     method: "POST",
     headers: getPortalHeaders(),
   });
-  clearApiCache();
+  clearApiCache(true);
   return { ok: res.ok };
 }
 
 export async function apiGetMe() {
-  const cacheKey = `me:${getPortalRole()}`;
+  const role = getPortalRole();
+  const cacheKey = `me:${role}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const cached = cacheGet<{ ok: boolean; data: any }>(cacheKey);
+  const cached = cacheGet<{ ok: boolean; status: number; data: any }>(cacheKey);
   if (cached) return cached;
 
+  const gen = _cacheGeneration;
   const res = await fetch("/api/auth/me", {
     headers: getPortalHeaders(),
   });
   const json = await safeJson(res);
-  const result = { ok: res.ok, data: json };
-  if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.dashboard);
+  const result = { ok: res.ok, status: res.status, data: json };
+  if (res.ok) {
+    const uid = extractOwnerIdentity(json);
+    const writeGen = uid ? syncCacheOwner(`${role}:${uid}`, gen) : gen;
+    cacheSet(cacheKey, result, CACHE_TTL.dashboard, writeGen);
+  } else {
+    clearApiCache();
+  }
   return result;
 }
 
@@ -161,10 +229,15 @@ export async function apiGetProfile() {
   const cached = cacheGet<{ ok: boolean; data: unknown }>(cacheKey);
   if (cached) return cached;
 
+  const gen = _cacheGeneration;
   const res = await apiFetch("/profile/");
   const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
-  if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.profile);
+  if (res.ok) {
+    const uid = extractOwnerIdentity(json);
+    const writeGen = uid ? syncCacheOwner(`user:${uid}`, gen) : gen;
+    cacheSet(cacheKey, result, CACHE_TTL.profile, writeGen);
+  }
   return result;
 }
 
@@ -198,15 +271,16 @@ export async function apiListFoodRecords(params?: {
     if (cached) return cached;
   }
 
+  const gen = _cacheGeneration;
   const res = await apiFetch(`/food/${query}`);
   const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
-  if (res.ok && !query) cacheSet(cacheKey, result, CACHE_TTL.foodRecords);
+  if (res.ok && !query) cacheSet(cacheKey, result, CACHE_TTL.foodRecords, gen);
   return result;
 }
 
 export async function apiDeleteFoodRecord(id: string) {
-  const res = await apiFetch(`/food/${id}/delete/`, { method: "DELETE" });
+  const res = await apiFetch(`/food/${encodeURIComponent(id)}/delete/`, { method: "DELETE" });
   if (res.ok) cacheInvalidate("foodRecords", "dashboard");
   return { ok: res.ok };
 }
@@ -236,16 +310,16 @@ export async function apiCreateFoodRecord(data: {
 //  DASHBOARD SUMMARY (cached 30s)
 // ═══════════════════════════════════════════════════
 
-export async function apiDashboardSummary(date?: string) {
-  const query = date ? `?date=${date}` : "";
-  const cacheKey = `dashboard:${query}`;
+export async function apiDashboardSummary() {
+  const cacheKey = "dashboard:";
   const cached = cacheGet<{ ok: boolean; data: unknown }>(cacheKey);
   if (cached) return cached;
 
-  const res = await apiFetch(`/dashboard/summary/${query}`);
+  const gen = _cacheGeneration;
+  const res = await apiFetch("/dashboard/summary/");
   const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
-  if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.dashboard);
+  if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.dashboard, gen);
   return result;
 }
 
@@ -272,7 +346,7 @@ export async function apiUpdateConsultation(
   id: string,
   data: { status?: string; nutritionist_notes?: string; handled_by?: string }
 ) {
-  const res = await apiFetch(`/consultations/${id}/update/`, {
+  const res = await apiFetch(`/consultations/${encodeURIComponent(id)}/update/`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
@@ -281,7 +355,7 @@ export async function apiUpdateConsultation(
 }
 
 export async function apiDeleteConsultation(id: string) {
-  const res = await apiFetch(`/consultations/${id}/delete/`, {
+  const res = await apiFetch(`/consultations/${encodeURIComponent(id)}/delete/`, {
     method: "DELETE",
   });
   const json = await safeJson(res);
@@ -289,7 +363,7 @@ export async function apiDeleteConsultation(id: string) {
 }
 
 export async function apiGetPatientDetails(consultationId: string) {
-  const res = await apiFetch(`/consultations/${consultationId}/patient/`);
+  const res = await apiFetch(`/consultations/${encodeURIComponent(consultationId)}/patient/`);
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
@@ -299,13 +373,13 @@ export async function apiGetPatientDetails(consultationId: string) {
 // ═══════════════════════════════════════════════════
 
 export async function apiListChat(consultationId: string) {
-  const res = await apiFetch(`/consultations/${consultationId}/chat/`);
+  const res = await apiFetch(`/consultations/${encodeURIComponent(consultationId)}/chat/`);
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
 export async function apiSendChat(consultationId: string, message: string) {
-  const res = await apiFetch(`/consultations/${consultationId}/chat/send/`, {
+  const res = await apiFetch(`/consultations/${encodeURIComponent(consultationId)}/chat/send/`, {
     method: "POST",
     body: JSON.stringify({ message }),
   });
@@ -314,7 +388,7 @@ export async function apiSendChat(consultationId: string, message: string) {
 }
 
 export async function apiDeleteChat(chatId: string) {
-  const res = await apiFetch(`/chat/${chatId}/delete/`, {
+  const res = await apiFetch(`/chat/${encodeURIComponent(chatId)}/delete/`, {
     method: "DELETE",
   });
   const json = await safeJson(res);
@@ -330,10 +404,11 @@ export async function apiListCoachSessions() {
   const cached = cacheGet<{ ok: boolean; data: unknown }>(cacheKey);
   if (cached) return cached;
 
+  const gen = _cacheGeneration;
   const res = await apiFetch("/coach/sessions/");
   const json = await safeJson(res);
   const result = { ok: res.ok, data: json };
-  if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.coachSessions);
+  if (res.ok) cacheSet(cacheKey, result, CACHE_TTL.coachSessions, gen);
   return result;
 }
 
@@ -348,13 +423,13 @@ export async function apiCreateCoachSession(title?: string) {
 }
 
 export async function apiGetCoachSession(sessionId: string) {
-  const res = await apiFetch(`/coach/sessions/${sessionId}/`);
+  const res = await apiFetch(`/coach/sessions/${encodeURIComponent(sessionId)}/`);
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
 export async function apiDeleteCoachSession(sessionId: string) {
-  const res = await apiFetch(`/coach/sessions/${sessionId}/delete/`, {
+  const res = await apiFetch(`/coach/sessions/${encodeURIComponent(sessionId)}/delete/`, {
     method: "DELETE",
   });
   const json = await safeJson(res);
@@ -363,7 +438,7 @@ export async function apiDeleteCoachSession(sessionId: string) {
 }
 
 export async function apiSendCoachMessage(sessionId: string, message: string) {
-  const res = await apiFetch(`/coach/sessions/${sessionId}/chat/`, {
+  const res = await apiFetch(`/coach/sessions/${encodeURIComponent(sessionId)}/chat/`, {
     method: "POST",
     body: JSON.stringify({ message }),
   });
@@ -411,7 +486,7 @@ function buildWsUrl(path: string, wsToken?: string | null): string {
 }
 
 export function getWsConsultationUrl(consultationId: string, wsToken?: string | null): string {
-  return buildWsUrl(`/ws/consultation/${consultationId}/`, wsToken);
+  return buildWsUrl(`/ws/consultation/${encodeURIComponent(consultationId)}/`, wsToken);
 }
 
 export function isDetectWsSupported(): boolean {
@@ -511,11 +586,8 @@ export async function apiSearchFoodCatalog(query: string, limit = 15) {
   return { ok: res.ok, data: json };
 }
 
-export async function apiListFoodRequests(statusFilter?: string, countsOnly = false) {
-  const params = new URLSearchParams();
-  if (statusFilter) params.set("status", statusFilter);
-  if (countsOnly) params.set("counts_only", "1");
-  const qs = params.toString() ? `?${params.toString()}` : "";
+export async function apiListFoodRequests(countsOnly = false) {
+  const qs = countsOnly ? "?counts_only=1" : "";
   const res = await apiFetch(`/food/requests/${qs}`);
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
@@ -531,7 +603,7 @@ export async function apiCreateFoodRequest(payload: Record<string, unknown>) {
 }
 
 export async function apiUpdateFoodRequest(id: string, payload: Record<string, unknown>) {
-  const res = await apiFetch(`/food/requests/${id}/`, {
+  const res = await apiFetch(`/food/requests/${encodeURIComponent(id)}/`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
@@ -540,7 +612,7 @@ export async function apiUpdateFoodRequest(id: string, payload: Record<string, u
 }
 
 export async function apiDeleteFoodRequest(id: string) {
-  const res = await apiFetch(`/food/requests/${id}/`, {
+  const res = await apiFetch(`/food/requests/${encodeURIComponent(id)}/`, {
     method: "DELETE",
   });
   const json = await safeJson(res);

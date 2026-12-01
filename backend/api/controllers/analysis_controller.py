@@ -57,6 +57,8 @@ def list_food_records(request):
 @throttle_classes([FoodCreateRateThrottle])
 def create_food_record(request):
     """Create a new food consumption record."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         result = AnalysisService.create_food_record(
             request.user.id,

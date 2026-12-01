@@ -39,6 +39,8 @@ def list_sessions(request):
 @permission_classes([IsAuthenticated, IsPatientUser])
 def create_session(request):
     """Create a new AI chat session."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         raw_title = request.data.get("title")
         title = (raw_title.strip()[:100] if isinstance(raw_title, str) else "") or "Sesi NutriCoach"
@@ -83,11 +85,16 @@ def delete_session(request, session_id):
 @throttle_classes([CoachChatRateThrottle])
 def coachbot_chat(request, session_id):
     """Endpoint untuk ngobrol dengan NutriCoach AI."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
+    raw_msg = request.data.get("message", "")
+    if raw_msg is not None and not isinstance(raw_msg, str):
+        return Response({"error": "Pesan harus berupa teks."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         result = PredictionService.chat(
             request.user.id,
             str(session_id),
-            request.data.get("message", ""),
+            raw_msg or "",
         )
         return Response(result)
     except ValueError as e:

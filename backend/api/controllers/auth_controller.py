@@ -6,7 +6,7 @@ Thin HTTP layer - delegates to AuthService.
 import logging
 import os
 
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
@@ -70,10 +70,13 @@ def readiness_check(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 @throttle_classes([RegisterRateThrottle])
 def register_user(request):
     """Register user baru — semua data disimpan ke Supabase."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         extra_data = {
             "age": request.data.get("age") or None,
@@ -109,10 +112,13 @@ def register_user(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 @throttle_classes([LoginRateThrottle, LoginAccountRateThrottle])
 def login_user(request):
     """Login — validasi kredensial dari Supabase."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         result = AuthService.login(
             username=request.data.get("username", ""),
@@ -145,5 +151,8 @@ def get_current_user(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_ws_token(request):
-    """Issue a short-lived single-use signed WebSocket ticket."""
-    return Response({"ws_token": sign_ws_token(request.user)})
+    """Issue a short-lived single-use signed WebSocket ticket bound to the active session token."""
+    auth_token = request.auth if isinstance(request.auth, str) else ""
+    if not auth_token:
+        return Response({"error": "Sesi tidak valid."}, status=status.HTTP_401_UNAUTHORIZED)
+    return Response({"ws_token": sign_ws_token(request.user, auth_token=auth_token)})

@@ -31,6 +31,13 @@ def _doctor_identity(user) -> str:
     return (user.get_full_name() or user.username or "").strip()
 
 
+def _is_missing_handler_id_column_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "handled_by_id" in msg and any(
+        marker in msg for marker in ("42703", "pgrst204", "does not exist", "could not find")
+    )
+
+
 def is_consultation_owned_by_other(consultation: dict, user) -> bool:
     """Check consultation handler ownership by nutritionist UUID first, falling back to legacy name."""
     existing_id = str(consultation.get("handled_by_id") or "").strip()
@@ -68,6 +75,8 @@ class ConsultationService:
 
         Raises ValueError if coach_message is empty or exceeds MAX_COACH_MESSAGE_LENGTH.
         """
+        if coach_message is not None and not isinstance(coach_message, str):
+            raise ValueError("coach_message harus berupa teks.")
         coach_message = (coach_message or "").strip()
         if not coach_message:
             raise ValueError("coach_message is required.")
@@ -88,20 +97,26 @@ class ConsultationService:
 
     @classmethod
     def list_consultations(cls, user) -> list:
-        """List consultations: all for nutritionists, only own consultations for patients."""
+        """List consultations: all for nutritionists (redacting other doctors' private notes/email), own only for patients."""
         if _is_nutritionist(user):
             cache_key = app_cache.key_consultations_list()
             cached = app_cache.get(cache_key)
-            if cached is not None:
-                return cached
-            rows = ConsultationModel.find_all()
-        else:
-            cache_key = app_cache.key_user_consultations(user.id)
-            cached = app_cache.get(cache_key)
-            if cached is not None:
-                return cached
-            rows = ConsultationModel.find_by_user(user.id)
+            if cached is None:
+                rows = ConsultationModel.find_all()
+                cached = [_format_consultation_row(r) for r in rows]
+                app_cache.set(cache_key, cached, 30)
+            return [
+                {**item, "nutritionist_notes": "", "email": "", "coach_message": ""}
+                if is_consultation_owned_by_other(item, user)
+                else item
+                for item in cached
+            ]
 
+        cache_key = app_cache.key_user_consultations(user.id)
+        cached = app_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        rows = ConsultationModel.find_by_user(user.id)
         result = [_format_consultation_row(r) for r in rows]
         app_cache.set(cache_key, result, 30)
         return result
@@ -115,6 +130,8 @@ class ConsultationService:
         """
         if not _is_nutritionist(user):
             raise PermissionError("Hanya ahli gizi yang dapat mengubah status konsultasi.")
+        if not isinstance(data, dict):
+            raise ValueError("Payload JSON tidak valid.")
 
         consultation = ConsultationModel.find_by_id(consultation_id)
         if not consultation:
@@ -147,45 +164,70 @@ class ConsultationService:
             if getattr(user, "id", None):
                 update_data["handled_by_id"] = str(user.id)
 
-        # Record closing nutritionist automatically if completing an unclaimed consultation
-        if update_data.get("status") == "completed" and not has_handler and "handled_by" not in update_data:
+        if not update_data:
+            raise ValueError("No fields to update.")
+
+        # Any mutation on an unclaimed consultation must atomically claim & attribute ownership
+        needs_atomic_claim = not has_handler
+        if needs_atomic_claim:
             update_data["handled_by"] = doctor_name
             if getattr(user, "id", None):
                 update_data["handled_by_id"] = str(user.id)
 
-        if not update_data:
-            raise ValueError("No fields to update.")
-
-        is_claiming = (
-            not has_handler
-            and "handled_by" in update_data
+        emit_welcome = (
+            needs_atomic_claim
+            and "handled_by" in data
             and old_status == "pending"
             and update_data.get("status") not in ("completed", "cancelled")
         )
 
-        def _persist_update(payload: dict) -> dict:
-            if is_claiming:
-                return ConsultationModel.claim_if_unclaimed(consultation_id, payload)
-            return ConsultationModel.update(consultation_id, payload)
+        def _persist_update(payload: dict, *, include_handler_id: bool = True) -> dict:
+            if needs_atomic_claim:
+                return ConsultationModel.claim_if_unclaimed(
+                    consultation_id,
+                    payload,
+                    include_handler_id=include_handler_id,
+                )
+            return ConsultationModel.update_if_owned(
+                consultation_id,
+                payload,
+                owner_id=existing_handler_id,
+                owner_name=existing_handler,
+                include_handler_id=include_handler_id,
+            )
 
         try:
-            updated = _persist_update(update_data)
+            updated = _persist_update(update_data, include_handler_id=True)
         except RuntimeError as exc:
-            # Backward compatibility if live DB has not added consultations.handled_by_id yet
-            if "handled_by_id" in str(exc).lower() and "handled_by_id" in update_data:
+            # Backward compatibility only if live DB has not added consultations.handled_by_id column yet
+            if _is_missing_handler_id_column_error(exc) and (needs_atomic_claim or existing_handler):
                 logger.warning("consultations.handled_by_id missing on live DB; retrying without handled_by_id.")
                 fallback_data = {k: v for k, v in update_data.items() if k != "handled_by_id"}
-                updated = _persist_update(fallback_data)
+                updated = _persist_update(fallback_data, include_handler_id=False)
             else:
                 raise
 
-        if is_claiming and not updated:
+        if not updated:
             raise PermissionError("Konsultasi ini baru saja diambil alih oleh Ahli Gizi lain.")
 
         app_cache.delete(app_cache.key_consultations_list())
         app_cache.delete(app_cache.key_user_consultations(consultation["user_id"]))
 
-        if is_claiming:
+        final_handler = updated.get("handled_by", existing_handler)
+        final_handler_id = str(updated.get("handled_by_id") or existing_handler_id or "")
+
+        # Evict any pre-connected non-owning nutritionists BEFORE broadcasting welcome/closing messages
+        if needs_atomic_claim:
+            broadcast_consultation_event(
+                str(consultation_id),
+                {
+                    "type": "handler_claimed",
+                    "handled_by": final_handler,
+                    "handled_by_id": final_handler_id,
+                },
+            )
+
+        if emit_welcome:
             welcome_text = WELCOME_CHAT_TEMPLATE.format(doctor_name=doctor_name or "Ahli Gizi")
             try:
                 welcome_msg = ConsultationMessageModel.create(
@@ -203,6 +245,8 @@ class ConsultationService:
                         "message": welcome_msg.get("message", welcome_text),
                         "sender": "nutritionist",
                         "sent_at": welcome_msg.get("sent_at", ""),
+                        "handled_by": final_handler,
+                        "handled_by_id": final_handler_id,
                     },
                 )
                 updated = {**updated, "welcome_message": welcome_msg}
@@ -231,6 +275,8 @@ class ConsultationService:
                         "message": closing_msg.get("message", CLOSING_CHAT_MESSAGE),
                         "sender": "nutritionist",
                         "sent_at": closing_msg.get("sent_at", ""),
+                        "handled_by": final_handler,
+                        "handled_by_id": final_handler_id,
                     },
                 )
             except Exception:
@@ -245,7 +291,8 @@ class ConsultationService:
             {
                 "type": "consultation_updated",
                 "status": updated.get("status", old_status),
-                "handled_by": updated.get("handled_by", existing_handler),
+                "handled_by": final_handler,
+                "handled_by_id": final_handler_id,
                 "nutritionist_notes": updated.get(
                     "nutritionist_notes", consultation.get("nutritionist_notes", "")
                 ),
@@ -255,20 +302,50 @@ class ConsultationService:
 
     @classmethod
     def delete_consultation(cls, consultation_id, user) -> bool:
-        """Delete a consultation record (owning nutritionist or owning patient)."""
+        """Delete a consultation record atomically (owning nutritionist, unclaimed nutritionist, or owning patient)."""
         consultation = ConsultationModel.find_by_id(consultation_id)
         if not consultation:
             raise ValueError("Consultation not found.")
         if _is_nutritionist(user):
+            existing_handler = (consultation.get("handled_by") or "").strip()
+            existing_handler_id = str(consultation.get("handled_by_id") or "").strip()
             if is_consultation_owned_by_other(consultation, user):
-                existing_handler = (consultation.get("handled_by") or "").strip()
                 raise PermissionError(f"Konsultasi ini sedang ditangani oleh {existing_handler or 'Ahli Gizi lain'}.")
+            has_handler = bool(existing_handler or existing_handler_id)
+
+            def _persist_delete(*, include_handler_id: bool = True) -> bool:
+                if not has_handler:
+                    return ConsultationModel.delete_if_unclaimed(
+                        consultation_id,
+                        include_handler_id=include_handler_id,
+                    )
+                return ConsultationModel.delete_if_owned(
+                    consultation_id,
+                    owner_id=existing_handler_id,
+                    owner_name=existing_handler,
+                    include_handler_id=include_handler_id,
+                )
+
+            try:
+                deleted = _persist_delete(include_handler_id=True)
+            except RuntimeError as exc:
+                if _is_missing_handler_id_column_error(exc) and (not has_handler or existing_handler):
+                    logger.warning("consultations.handled_by_id missing on live DB; retrying delete without handled_by_id.")
+                    deleted = _persist_delete(include_handler_id=False)
+                else:
+                    raise
+            if not deleted:
+                raise PermissionError("Konsultasi ini baru saja diambil alih oleh Ahli Gizi lain.")
         elif str(consultation.get("user_id")) != str(user.id):
             raise PermissionError("Anda tidak memiliki akses untuk menghapus konsultasi ini.")
+        else:
+            deleted = ConsultationModel.delete_if_owned(consultation_id, user_id=str(user.id))
+            if not deleted:
+                raise ValueError("Consultation not found.")
 
-        deleted = ConsultationModel.delete(consultation_id)
         app_cache.delete(app_cache.key_consultations_list())
         app_cache.delete(app_cache.key_user_consultations(consultation["user_id"]))
+        broadcast_consultation_event(str(consultation_id), {"type": "consultation_deleted"})
         return deleted
 
     @classmethod
@@ -279,7 +356,13 @@ class ConsultationService:
             raise ValueError("Consultation not found.")
 
         user_id = consultation["user_id"]
-        if not _is_nutritionist(user) and str(user_id) != str(user.id):
+        if _is_nutritionist(user):
+            if is_consultation_owned_by_other(consultation, user):
+                existing_handler = (consultation.get("handled_by") or "").strip()
+                raise PermissionError(
+                    f"Konsultasi ini sedang ditangani oleh {existing_handler or 'Ahli Gizi lain'}."
+                )
+        elif str(user_id) != str(user.id):
             raise PermissionError("Anda tidak memiliki akses ke data pasien ini.")
 
         # Get normalized, cached user profile (never exposes password/token)

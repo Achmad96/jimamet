@@ -60,8 +60,11 @@ def food_requests_list_create(request):
             status=status.HTTP_429_TOO_MANY_REQUESTS,
         )
 
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
+
     try:
-        body = request.data if isinstance(request.data, dict) else {}
+        body = request.data
         if is_nutritionist:
             created = FoodCatalogService.create_nutritionist_entry(request.user, body)
         else:
@@ -84,8 +87,10 @@ def food_request_detail(request, item_id):
     DELETE: Nutritionist deletes any entry, or patient cancels own pending/rejected request.
     """
     if request.method == "PATCH":
+        if not isinstance(request.data, dict):
+            return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            body = request.data if isinstance(request.data, dict) else {}
+            body = request.data
             updated = FoodCatalogService.review_or_update_entry(request.user, str(item_id), body)
             return Response(updated)
         except PermissionError as e:

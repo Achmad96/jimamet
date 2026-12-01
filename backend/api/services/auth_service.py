@@ -41,6 +41,10 @@ class AuthService:
         Returns dict with keys: token, user_id, username, email, full_name.
         Raises ValueError on validation failure.
         """
+        for field in (username, email, password, full_name):
+            if field is not None and not isinstance(field, str):
+                raise ValueError("Input teks registrasi tidak valid.")
+
         username = (username or "").strip().lower()
         email = (email or "").strip().lower()
         password = password or ""
@@ -123,6 +127,11 @@ class AuthService:
         Authenticate a user (nutritionist or regular user).
         Issues a per-device signed token so Web and Mobile stay logged in simultaneously.
         """
+        if (username is not None and not isinstance(username, str)) or (
+            password is not None and not isinstance(password, str)
+        ):
+            raise ValueError("Username atau password salah.")
+
         raw_username = (username or "").strip()
         lower_username = raw_username.lower()
 
@@ -179,7 +188,7 @@ class AuthService:
 
     @classmethod
     def logout(cls, user, token: str = "") -> None:
-        """Revoke the active device token immediately without logging out other devices."""
+        """Revoke the active device token immediately and close WebSockets bound to that session."""
         if not token:
             return
         app_cache.delete(app_cache.key_auth_token(token))
@@ -187,6 +196,19 @@ class AuthService:
             app_cache.revocation_set(app_cache.key_revoked_token(token), True, NUTRITIONIST_TOKEN_MAX_AGE)
         elif token.startswith("usr_"):
             app_cache.revocation_set(app_cache.key_revoked_token(token), True, USER_TOKEN_MAX_AGE)
+
+        try:
+            from asgiref.sync import async_to_sync
+            from channels.layers import get_channel_layer
+
+            channel_layer = get_channel_layer()
+            if channel_layer:
+                async_to_sync(channel_layer.group_send)(
+                    f"ws_session_{app_cache.token_digest(token)}",
+                    {"type": "session_revoked"},
+                )
+        except Exception:
+            logger.warning("Failed to broadcast WebSocket session_revoked event", exc_info=True)
 
     @classmethod
     def get_current_user(cls, user) -> dict:

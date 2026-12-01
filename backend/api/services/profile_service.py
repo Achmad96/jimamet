@@ -114,7 +114,7 @@ class ProfileService:
             elif k in cls.PROFILE_ENUMS:
                 if v is None or v == "":
                     continue
-                if v not in cls.PROFILE_ENUMS[k]:
+                if not isinstance(v, str) or v not in cls.PROFILE_ENUMS[k]:
                     raise ValueError(f"Nilai {k} tidak valid.")
                 normalized[k] = v
 

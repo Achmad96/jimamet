@@ -6,6 +6,7 @@ import base64
 import logging
 import os
 import threading
+import time
 
 import requests
 
@@ -17,6 +18,9 @@ DEFAULT_NINEROUTER_BASE_URL = "http://127.0.0.1:20128/v1"
 DEFAULT_NINEROUTER_MODEL = "oc/nemotron-3.5-super-vl-free"
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash"
+DEFAULT_MAX_TOKENS = 1024
+MAX_RETRY_TOKENS = 2048
+MAX_POST_ATTEMPTS = 3
 
 
 def _get_session() -> requests.Session:
@@ -34,13 +38,16 @@ def _resolve_completions_url(base_url: str) -> str:
     return f"{cleaned}/chat/completions"
 
 
-def _extract_result(payload: dict) -> tuple[str | None, str | None]:
-    choices = payload.get("choices") or []
-    if not choices:
+def _extract_result(payload: object) -> tuple[str | None, str | None]:
+    if not isinstance(payload, dict):
+        return None, None
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         return None, None
     first = choices[0]
     finish_reason = first.get("finish_reason")
-    content = (first.get("message") or {}).get("content")
+    msg = first.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
     if isinstance(content, str):
         text = content.strip()
         return (text or None), finish_reason
@@ -90,22 +97,30 @@ def call_openai_chat(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
+    deadline = time.monotonic() + max(1.0, float(timeout))
+    attempts = 0
+    effective_max_tokens = DEFAULT_MAX_TOKENS if max_tokens is None else max(1, min(MAX_RETRY_TOKENS, int(max_tokens)))
 
-    def _post(req_messages: list[dict], effort: str | None, tokens: int | None) -> tuple[str | None, str | None]:
-        body: dict = {"model": model, "messages": req_messages, "stream": False}
-        if tokens is not None:
-            body["max_tokens"] = tokens
+    def _post(req_messages: list[dict], effort: str | None, tokens: int) -> tuple[str | None, str | None]:
+        nonlocal attempts
+        if attempts >= MAX_POST_ATTEMPTS:
+            raise requests.Timeout("AI router retry attempt budget exceeded")
+        remaining = deadline - time.monotonic()
+        if remaining < 1.0:
+            raise requests.Timeout("AI router shared deadline exceeded")
+        attempts += 1
+        body: dict = {"model": model, "messages": req_messages, "stream": False, "max_tokens": tokens}
         if effort:
             body["reasoning_effort"] = effort
         if temperature is not None:
             body["temperature"] = temperature
-        resp = _get_session().post(url, headers=headers, json=body, timeout=timeout)
+        resp = _get_session().post(url, headers=headers, json=body, timeout=remaining)
         resp.raise_for_status()
         return _extract_result(resp.json())
 
     def _send(req_messages: list[dict]) -> str | None:
         used_effort = reasoning_effort
-        used_tokens = max_tokens
+        used_tokens = effective_max_tokens
         try:
             text, finish_reason = _post(req_messages, used_effort, used_tokens)
         except requests.HTTPError as e:
@@ -114,19 +129,18 @@ def call_openai_chat(
             if used_effort and status in (400, 422):
                 logger.warning("[%s] Rejected reasoning_effort=%s (%s), retrying default.", provider_name, used_effort, status)
                 used_effort = None
-                if used_tokens is not None:
-                    used_tokens = max(2048, used_tokens)
+                used_tokens = min(MAX_RETRY_TOKENS, max(used_tokens, DEFAULT_MAX_TOKENS))
                 text, finish_reason = _post(req_messages, used_effort, used_tokens)
             else:
                 raise
 
-        # Retry once with a larger token budget if a reasoning model hits max_tokens mid-reply.
+        # Retry once with a larger capped token budget if a reasoning model hits max_tokens mid-reply.
         is_cut_off = finish_reason == "length" and (
             not text or len(text) < 60 or not text.endswith((".", "!", "?", '"', "'", ")", "}"))
         )
         if is_cut_off:
-            retry_tokens = min(4096, max(2048, (used_tokens or 1024) * 2))
-            if used_tokens is None or retry_tokens > used_tokens:
+            retry_tokens = MAX_RETRY_TOKENS
+            if retry_tokens > used_tokens:
                 logger.warning(
                     "[%s] Truncated response (len=%s, max_tokens=%s), retrying with max_tokens=%s.",
                     provider_name,

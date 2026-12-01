@@ -14,6 +14,8 @@ from api.services.ai_router import call_ninerouter, call_openrouter, is_ninerout
 logger = logging.getLogger(__name__)
 
 _TOTAL_AI_DEADLINE_SEC = 25.0
+_PORTION_MAX_TOKENS = 512
+_AI_NUTRITION_MAX_TOKENS = 512
 
 
 def get_nutrition_data(food_name: str, pil_image=None) -> dict:
@@ -111,26 +113,36 @@ def estimate_portion_and_extras(food_name: str, pil_image=None) -> dict:
             logger.error("Failed to encode image for AI: %s", e)
 
     deadline = time.monotonic() + _TOTAL_AI_DEADLINE_SEC
+    ninerouter_responded = False
 
     if is_ninerouter_configured():
         rem = deadline - time.monotonic()
         if rem >= 2.0:
             raw = call_ninerouter(
                 [{"role": "user", "content": prompt_text}],
+                max_tokens=_PORTION_MAX_TOKENS,
                 timeout=max(4, int(min(18, rem))),
                 image_bytes=image_bytes,
                 reasoning_effort="none",
             )
+            if raw is not None:
+                ninerouter_responded = True
+                parsed = parse_portion_response(raw)
+                if parsed:
+                    return parsed
+
+    # Fall back to paid OpenRouter only when 9Router is unconfigured or unreachable, not on parse errors
+    if not ninerouter_responded:
+        rem = deadline - time.monotonic()
+        if rem >= 2.0:
+            raw = call_openrouter(
+                [{"role": "user", "content": prompt_text}],
+                max_tokens=_PORTION_MAX_TOKENS,
+                timeout=max(4, int(min(10, rem))),
+            )
             parsed = parse_portion_response(raw) if raw else None
             if parsed:
                 return parsed
-
-    rem = deadline - time.monotonic()
-    if rem >= 2.0:
-        raw = call_openrouter([{"role": "user", "content": prompt_text}], timeout=max(4, int(min(10, rem))))
-        parsed = parse_portion_response(raw) if raw else None
-        if parsed:
-            return parsed
 
     logger.warning("Portion estimation failed for '%s', using defaults.", food_name)
     return defaults
@@ -151,6 +163,8 @@ def _strip_json_fences(raw_text: str) -> str:
 
 
 def _safe_nonneg_float(val, default: float = 0.0, max_val: float = 20000.0) -> float:
+    if isinstance(val, bool):
+        return default
     try:
         num = float(val)
     except (TypeError, ValueError):
@@ -204,25 +218,34 @@ def get_nutrition_from_ai(food_name: str) -> dict:
     )
 
     deadline = time.monotonic() + _TOTAL_AI_DEADLINE_SEC
+    ninerouter_responded = False
 
     if is_ninerouter_configured():
         rem = deadline - time.monotonic()
         if rem >= 2.0:
             raw = call_ninerouter(
                 [{"role": "user", "content": system_prompt}],
+                max_tokens=_AI_NUTRITION_MAX_TOKENS,
                 timeout=max(4, int(min(18, rem))),
                 reasoning_effort="none",
             )
-            parsed = parse_ai_nutrition_response(raw, "ai_9router") if raw else None
+            if raw is not None:
+                ninerouter_responded = True
+                parsed = parse_ai_nutrition_response(raw, "ai_9router")
+                if parsed:
+                    return parsed
+
+    if not ninerouter_responded:
+        rem = deadline - time.monotonic()
+        if rem >= 2.0:
+            raw = call_openrouter(
+                [{"role": "user", "content": system_prompt}],
+                max_tokens=_AI_NUTRITION_MAX_TOKENS,
+                timeout=max(4, int(min(10, rem))),
+            )
+            parsed = parse_ai_nutrition_response(raw, "ai_openrouter") if raw else None
             if parsed:
                 return parsed
-
-    rem = deadline - time.monotonic()
-    if rem >= 2.0:
-        raw = call_openrouter([{"role": "user", "content": system_prompt}], timeout=max(4, int(min(10, rem))))
-        parsed = parse_ai_nutrition_response(raw, "ai_openrouter") if raw else None
-        if parsed:
-            return parsed
 
     logger.error("All AI providers failed for '%s'.", food_name)
     return {

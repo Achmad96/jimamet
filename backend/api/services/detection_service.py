@@ -7,6 +7,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import io
 import logging
+import math
 import os
 import threading
 import time
@@ -19,12 +20,37 @@ from PIL import Image, ImageOps
 Image.MAX_IMAGE_PIXELS = 16_000_000
 MAX_IMAGE_BASE64_CHARS = 14_000_000
 
+# Restrict bundled FFmpeg inside OpenCV strictly to local files (never http/https/tcp/rtp/concat)
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "protocol_whitelist;file")
+
 from api.services import detection_nutrition
 
 logger = logging.getLogger(__name__)
 
 # shortcut: cap synchronous video analysis at 60 sampled frames; move to Celery/RQ queue when video volume grows
 MAX_SYNC_VIDEO_FRAMES = 60
+MAX_AI_NUTRITION_LABELS_PER_FRAME = 4
+MAX_VIDEO_BYTES = 25 * 1024 * 1024
+MAX_VIDEO_PIXELS = 8_294_400  # 3840x2160 (4K UHD)
+MIN_VIDEO_FPS = 1.0
+MAX_VIDEO_FPS = 120.0
+MAX_VIDEO_DECODE_FRAMES = 3600
+MAX_VIDEO_WALL_CLOCK_SEC = 45.0
+ALLOWED_VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".webm"})
+_ISO_BMFF_ATOMS = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip")
+
+
+def _validate_video_header(ext: str, header: bytes) -> None:
+    """Verify container magic bytes match the allowlisted video extension before handing to OpenCV/FFmpeg."""
+    if ext in (".mp4", ".mov"):
+        if len(header) < 8 or header[4:8] not in _ISO_BMFF_ATOMS:
+            raise ValueError("Header file video MP4/MOV tidak valid.")
+        return
+    if ext == ".webm":
+        if len(header) < 4 or not header.startswith(b"\x1a\x45\xdf\xa3"):
+            raise ValueError("Header file video WebM tidak valid.")
+        return
+    raise ValueError("Format video tidak didukung. Gunakan .mp4, .webm, atau .mov.")
 
 
 class DetectionService:
@@ -227,15 +253,24 @@ class DetectionService:
         return dict(result)
 
     @classmethod
-    def load_image(cls, image_input: Any) -> Tuple[Image.Image, int, int]:
+    def load_image(cls, image_input: Any, max_pixels: int | None = None) -> Tuple[Image.Image, int, int]:
         """Accept PIL Image, numpy array (cv2), bytes, base64 data string, or file-like object."""
         import cv2
 
+        pixel_limit = max_pixels if max_pixels is not None else Image.MAX_IMAGE_PIXELS
+
+        def _check_pixels(w: int, h: int) -> None:
+            if pixel_limit and (w * h) > pixel_limit:
+                raise ValueError(f"Resolusi gambar terlalu besar (maksimal {pixel_limit:,} piksel).")
+
         if isinstance(image_input, Image.Image):
+            _check_pixels(image_input.width, image_input.height)
             img = image_input.convert("RGB")
             return img, img.width, img.height
 
         if isinstance(image_input, np.ndarray):
+            h, w = image_input.shape[:2]
+            _check_pixels(w, h)
             if len(image_input.shape) == 2:
                 img = Image.fromarray(image_input).convert("RGB")
             elif image_input.shape[2] == 4:
@@ -247,29 +282,44 @@ class DetectionService:
         if isinstance(image_input, (bytes, bytearray)):
             try:
                 raw_img = Image.open(io.BytesIO(image_input))
+                _check_pixels(raw_img.width, raw_img.height)
                 img = ImageOps.exif_transpose(raw_img).convert("RGB")
             except Image.DecompressionBombError as exc:
                 raise ValueError("Resolusi gambar terlalu besar (maksimal 16 megapiksel).") from exc
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError("Format gambar tidak valid atau rusak.") from exc
             return img, img.width, img.height
 
         if isinstance(image_input, str):
             if len(image_input) > MAX_IMAGE_BASE64_CHARS:
                 raise ValueError("Ukuran gambar terlalu besar (maksimal 10MB).")
             if image_input.startswith("data:image"):
+                if "," not in image_input:
+                    raise ValueError("Format data URL gambar tidak valid.")
                 _, base64_str = image_input.split(",", 1)
-                img_bytes = base64.b64decode(base64_str)
-                return cls.load_image(img_bytes)
+                try:
+                    img_bytes = base64.b64decode(base64_str.strip(), validate=True)
+                except Exception as exc:
+                    raise ValueError("Input gambar base64 tidak valid.") from exc
+                return cls.load_image(img_bytes, max_pixels=max_pixels)
             try:
                 img_bytes = base64.b64decode(image_input, validate=True)
             except Exception as exc:
                 raise ValueError("Input gambar string harus berupa base64 yang valid.") from exc
-            return cls.load_image(img_bytes)
+            return cls.load_image(img_bytes, max_pixels=max_pixels)
 
         try:
             raw_img = Image.open(image_input)
+            _check_pixels(raw_img.width, raw_img.height)
             img = ImageOps.exif_transpose(raw_img).convert("RGB")
         except Image.DecompressionBombError as exc:
             raise ValueError("Resolusi gambar terlalu besar (maksimal 16 megapiksel).") from exc
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("Format gambar tidak valid atau rusak.") from exc
         return img, img.width, img.height
 
     @classmethod
@@ -280,13 +330,14 @@ class DetectionService:
         conf_threshold: float = 0.35,
         iou_threshold: float = 0.45,
         fast_mode: bool = True,
+        max_pixels: int | None = None,
     ) -> dict:
         """Thread-safe frame detection with human false-positive suppression."""
         model = cls.get_model()
         if not model:
             raise RuntimeError("Model deteksi makanan belum siap atau file model tidak ditemukan.")
 
-        img, width, height = cls.load_image(image_input)
+        img, width, height = cls.load_image(image_input, max_pixels=max_pixels)
 
         t0 = time.perf_counter()
         with cls._food_infer_lock:
@@ -328,20 +379,31 @@ class DetectionService:
             if not cls._is_human_false_positive(cand["xyxy"], person_boxes)
         ]
 
-        # Deduplicate labels and run slow AI nutrition lookups concurrently across detected items
+        # Deduplicate labels ranked by highest confidence and cap AI lookups per frame
         nutrition_by_label: Dict[str, dict] = {}
-        unique_labels = list(dict.fromkeys(c["raw_label"] for c in valid_candidates))
+        best_conf_by_label: Dict[str, float] = {}
+        for cand in valid_candidates:
+            lbl = cand["raw_label"]
+            if cand["confidence"] > best_conf_by_label.get(lbl, -1.0):
+                best_conf_by_label[lbl] = cand["confidence"]
+        unique_labels = sorted(best_conf_by_label.keys(), key=lambda l: best_conf_by_label[l], reverse=True)
+
         if fast_mode:
             for label in unique_labels:
                 nutrition_by_label[label] = cls.get_fast_nutrition(label)
-        elif len(unique_labels) <= 1:
-            for label in unique_labels:
-                nutrition_by_label[label] = detection_nutrition.get_nutrition_data(label, pil_image=img)
         else:
-            with ThreadPoolExecutor(max_workers=min(4, len(unique_labels))) as pool:
-                futures = {pool.submit(detection_nutrition.get_nutrition_data, lbl, img): lbl for lbl in unique_labels}
-                for fut, lbl in futures.items():
-                    nutrition_by_label[lbl] = fut.result()
+            ai_labels = unique_labels[:MAX_AI_NUTRITION_LABELS_PER_FRAME]
+            overflow_labels = unique_labels[MAX_AI_NUTRITION_LABELS_PER_FRAME:]
+            if len(ai_labels) <= 1:
+                for label in ai_labels:
+                    nutrition_by_label[label] = detection_nutrition.get_nutrition_data(label, pil_image=img)
+            else:
+                with ThreadPoolExecutor(max_workers=min(4, len(ai_labels))) as pool:
+                    futures = {pool.submit(detection_nutrition.get_nutrition_data, lbl, img): lbl for lbl in ai_labels}
+                    for fut, lbl in futures.items():
+                        nutrition_by_label[lbl] = fut.result()
+            for label in overflow_labels:
+                nutrition_by_label[label] = cls.get_fast_nutrition(label)
 
         detected_foods = []
         for cand in valid_candidates:
@@ -386,42 +448,94 @@ class DetectionService:
         conf_threshold: float = 0.35,
         imgsz: int = 384,
         max_duration_sec: float = 60.0,
+        max_wall_clock_sec: float = MAX_VIDEO_WALL_CLOCK_SEC,
     ) -> dict:
-        """Process a video file with bounded frame sampling for batch food analysis."""
+        """Process a validated video file with strict container, pixel, frame, and wall-clock bounds."""
         import tempfile
         import cv2
 
+        os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "protocol_whitelist;file")
+        started_at = time.monotonic()
         temp_path = None
-        if hasattr(video_source, "read"):
-            suffix = os.path.splitext(getattr(video_source, "name", "video.mp4"))[1] or ".mp4"
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                for chunk in (video_source.chunks() if hasattr(video_source, "chunks") else [video_source.read()]):
-                    tmp.write(chunk)
-                temp_path = tmp.name
-            video_path = temp_path
-        else:
-            video_path = str(video_source)
-
         cap = None
+
         try:
+            if hasattr(video_source, "read"):
+                raw_name = os.path.basename(str(getattr(video_source, "name", "") or ""))
+                suffix = os.path.splitext(raw_name)[1].lower()
+                if suffix not in ALLOWED_VIDEO_EXTENSIONS:
+                    raise ValueError("Format video tidak didukung. Gunakan .mp4, .webm, atau .mov.")
+
+                chunks_iter = video_source.chunks() if hasattr(video_source, "chunks") else [video_source.read()]
+                header = bytearray()
+                header_validated = False
+                total_bytes = 0
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    temp_path = tmp.name
+                    for chunk in chunks_iter:
+                        if not chunk:
+                            continue
+                        total_bytes += len(chunk)
+                        if total_bytes > MAX_VIDEO_BYTES:
+                            raise ValueError("Ukuran video maksimal 25MB.")
+                        if len(header) < 32:
+                            header.extend(chunk[: 32 - len(header)])
+                        if not header_validated and len(header) >= 8:
+                            _validate_video_header(suffix, bytes(header))
+                            header_validated = True
+                        tmp.write(chunk)
+                if not header_validated:
+                    _validate_video_header(suffix, bytes(header))
+                video_path = temp_path
+            else:
+                video_path = str(video_source)
+                suffix = os.path.splitext(os.path.basename(video_path))[1].lower()
+                if suffix not in ALLOWED_VIDEO_EXTENSIONS:
+                    raise ValueError("Format video tidak didukung. Gunakan .mp4, .webm, atau .mov.")
+                with open(video_path, "rb") as fh:
+                    _validate_video_header(suffix, fh.read(32))
+
             cap = cv2.VideoCapture(video_path)
             if not cap.isOpened():
                 raise ValueError("Gagal membuka file video. Format mungkin tidak didukung.")
 
-            fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-            duration_sec = total_frames / fps if fps > 0 else 0
+            def _safe_nonneg_int(val: Any) -> int:
+                try:
+                    num = float(val or 0)
+                except (TypeError, ValueError):
+                    return 0
+                return max(0, int(num)) if math.isfinite(num) else 0
+
+            raw_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+            fps = (
+                max(MIN_VIDEO_FPS, min(MAX_VIDEO_FPS, raw_fps))
+                if math.isfinite(raw_fps) and raw_fps > 0
+                else 25.0
+            )
+            total_frames = _safe_nonneg_int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            width = _safe_nonneg_int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            height = _safe_nonneg_int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            if width > 0 and height > 0 and (width * height) > MAX_VIDEO_PIXELS:
+                raise ValueError("Resolusi video terlalu besar (maksimal 4K / 8.3 megapiksel).")
+
+            duration_sec = total_frames / fps if total_frames > 0 and fps > 0 else 0.0
+            if duration_sec > max_duration_sec:
+                raise ValueError(f"Durasi video terlalu panjang (maksimal {int(max_duration_sec)} detik).")
 
             sample_step = max(1, int(round(fps / max(0.5, sample_fps))))
             max_sampled_frames = min(int(max_duration_sec * sample_fps), MAX_SYNC_VIDEO_FRAMES)
+            max_decoded_frames = min(int(math.ceil(max_duration_sec * fps)) + 1, MAX_VIDEO_DECODE_FRAMES)
 
             unique_foods: Dict[str, dict] = {}
             frame_idx = 0
             sampled_count = 0
 
-            while cap.isOpened() and sampled_count < max_sampled_frames:
+            while (
+                cap.isOpened()
+                and sampled_count < max_sampled_frames
+                and frame_idx < max_decoded_frames
+                and (time.monotonic() - started_at) < max_wall_clock_sec
+            ):
                 ret, frame = cap.read()
                 if not ret:
                     break
@@ -433,6 +547,7 @@ class DetectionService:
                         imgsz=imgsz,
                         conf_threshold=conf_threshold,
                         fast_mode=True,
+                        max_pixels=MAX_VIDEO_PIXELS,
                     )
                     detections = frame_res.get("detections", [])
                     for det in detections:

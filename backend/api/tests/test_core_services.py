@@ -139,16 +139,16 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(len(doc_rows), 2)
 
     @patch("api.services.consultation_service.ConsultationMessageModel.create")
-    @patch("api.services.consultation_service.ConsultationModel.delete", return_value=True)
+    @patch("api.services.consultation_service.ConsultationModel.delete_if_owned", return_value=True)
     @patch("api.services.consultation_service.ConsultationModel.claim_if_unclaimed")
-    @patch("api.services.consultation_service.ConsultationModel.update")
+    @patch("api.services.consultation_service.ConsultationModel.update_if_owned")
     @patch("api.services.consultation_service.ConsultationModel.find_by_id")
     def test_update_consultation_derives_handled_by_from_authenticated_nutritionist(
         self, mock_find, mock_update, mock_claim, mock_del_c, mock_msg_create
     ):
         mock_find.return_value = {"id": "c-a", "user_id": "user-a", "status": "pending"}
-        mock_claim.side_effect = lambda cid, payload: {"id": cid, **payload}
-        mock_update.side_effect = lambda cid, payload: {"id": cid, **payload}
+        mock_claim.side_effect = lambda cid, payload, **_kw: {"id": cid, **payload}
+        mock_update.side_effect = lambda cid, payload, **_kw: {"id": cid, **payload}
         mock_msg_create.return_value = {"id": "m-auto", "message": "Halo!", "sent_at": "2026-11-30T12:00:00Z"}
 
         res = ConsultationService.update_consultation("c-a", {"handled_by": "Fake Doctor"}, self.nutritionist)
@@ -183,7 +183,12 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         ConsultationService.update_consultation("c-a", {"status": "completed", "nutritionist_notes": "Revisi"}, self.nutritionist)
         self.assertEqual(mock_msg_create.call_count, 2)
         self.assertTrue(ConsultationService.delete_consultation("c-a", self.nutritionist))
-        mock_del_c.assert_called_once_with("c-a")
+        mock_del_c.assert_called_once_with(
+            "c-a",
+            owner_id="",
+            owner_name="Dr. Sarah",
+            include_handler_id=True,
+        )
 
     @patch("api.services.consultation_service.FoodRecordModel.find_by_user", return_value=[])
     @patch("api.services.profile_service.UserModel.find_by_id")
@@ -1000,8 +1005,9 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         huge_img = Image.new("RGB", (2400, 1600), color=(200, 150, 100))
         captured_bytes = {}
 
-        def fake_9router(_msgs, timeout=20, image_bytes=None, reasoning_effort=None):
+        def fake_9router(_msgs, max_tokens=None, timeout=20, image_bytes=None, reasoning_effort=None):
             captured_bytes["data"] = image_bytes
+            captured_bytes["max_tokens"] = max_tokens
             return '{"portion_grams": 180, "fiber_per_100g": 3.2, "sugar_per_100g": 1.5}'
 
         with patch("api.services.detection_nutrition.is_ninerouter_configured", return_value=True), \
@@ -1009,6 +1015,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             res = detection_nutrition.estimate_portion_and_extras("nasi_goreng", pil_image=huge_img)
 
         self.assertEqual(res["portion_grams"], 180.0)
+        self.assertEqual(captured_bytes["max_tokens"], 512)
         sent_img = Image.open(io.BytesIO(captured_bytes["data"]))
         self.assertLessEqual(max(sent_img.size), 800)
 
@@ -1030,9 +1037,9 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         class DummyUpload:
             name = "meal.mp4"
             def chunks(self):
-                yield b"fake-video-bytes"
+                yield b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"
             def read(self):
-                return b"fake-video-bytes"
+                return b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"
 
         with patch("cv2.VideoCapture", side_effect=fake_capture), \
              patch.object(DetectionService, "detect_frame", side_effect=RuntimeError("inference boom")):
@@ -1225,7 +1232,10 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         }
         with (
             patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value=owned_row),
-            patch("api.services.consultation_service.ConsultationModel.update", side_effect=lambda cid, p: {**owned_row, **p}),
+            patch(
+                "api.services.consultation_service.ConsultationModel.update_if_owned",
+                side_effect=lambda cid, p, **_kw: {**owned_row, **p},
+            ),
         ):
             updated = ConsultationService.update_consultation("c-uuid", {"nutritionist_notes": "Tetap aman"}, renamed_doc1)
             self.assertEqual(updated["nutritionist_notes"], "Tetap aman")
@@ -1274,6 +1284,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
                     return_value={"id": "img-1", "file_path": own_url},
                 ),
                 patch("api.services.analysis_service.ImageModel.delete", return_value=True),
+                patch("api.services.analysis_service.ImageModel.has_path_for_user", return_value=False),
                 patch("api.services.analysis_service.supabase.delete_storage", return_value=True) as mock_del_store,
             ):
                 AnalysisService.delete_food_record("user-a", "r1")
@@ -1528,6 +1539,742 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         with patch.object(storage_client._session, "delete", return_value=fake_resp) as mock_del:
             self.assertTrue(storage_client.delete_storage("food-images", "u1/test.jpg"))
         self.assertEqual(mock_del.call_args.kwargs["headers"], {"Content-Type": None})
+
+    @patch("api.services.consultation_service.ConsultationModel.create")
+    def test_security_kategori_a_throttle_isolation_and_auth_ip_limits(self, mock_create):
+        from django.core.cache import cache
+        from rest_framework.test import APIRequestFactory
+        from rest_framework.throttling import UserRateThrottle
+        from api.supabase_auth import sign_user_token
+        from api.throttles import TrustedAnonRateThrottle
+
+        # 1. SupabaseUser and AhliGiziUser expose non-None pk matching id (no shared throttle_*_None bucket)
+        self.assertEqual(self.patient_a.pk, "user-a")
+        self.assertEqual(self.patient_b.pk, "user-b")
+        self.assertEqual(self.nutritionist.pk, "doc-1")
+
+        rf = APIRequestFactory()
+        ut = UserRateThrottle()
+        anon_t = TrustedAnonRateThrottle()
+        req_a = rf.get("/api/profile/")
+        req_a.user = self.patient_a
+        req_b = rf.get("/api/profile/")
+        req_b.user = self.patient_b
+        req_doc = rf.get("/api/consultations/")
+        req_doc.user = self.nutritionist
+
+        key_a = ut.get_cache_key(req_a, None)
+        key_b = ut.get_cache_key(req_b, None)
+        key_doc = ut.get_cache_key(req_doc, None)
+        self.assertEqual(len({key_a, key_b, key_doc}), 3)
+        self.assertNotIn("None", key_a)
+        self.assertIn("user-a", key_a)
+        self.assertIn("doc-1", key_doc)
+        # Default TrustedAnonRateThrottle must still skip authenticated users (no shared NAT 120/min cap)
+        self.assertIsNone(anon_t.get_cache_key(req_a, None))
+
+        # 2. Exhausting ConsultationCreateRateThrottle as patient_a must NOT throttle patient_b
+        mock_create.side_effect = lambda row: {"id": SAMPLE_UUID, **row}
+        self.client.force_authenticate(user=self.patient_a)
+        statuses_a = [
+            self.client.post("/api/consultations/create/", {"coach_message": "Halo"}, format="json").status_code
+            for _ in range(11)
+        ]
+        self.assertEqual(statuses_a[:10], [201] * 10)
+        self.assertEqual(statuses_a[10], 429)
+
+        self.client.force_authenticate(user=self.patient_b)
+        resp_b = self.client.post("/api/consultations/create/", {"coach_message": "Halo B"}, format="json")
+        self.assertEqual(resp_b.status_code, 201)
+
+        # 3. Valid or garbage Authorization header cannot bypass RegisterRateThrottle or LoginRateThrottle
+        anon_client = APIClient()
+        cache.clear()
+        valid_tok = sign_user_token("user-a")
+        fake_reg = {
+            "token": "usr_new",
+            "user_id": "u-new",
+            "username": "u_new",
+            "email": "u@test.id",
+            "full_name": "U",
+        }
+        with (
+            patch("api.services.auth_service.AuthService.register", return_value=fake_reg),
+            patch("api.supabase_auth.supabase.select") as mock_auth_db,
+        ):
+            reg_statuses = [
+                anon_client.post(
+                    "/api/auth/register/",
+                    {"username": f"newuser{i}", "email": f"u{i}@test.id", "password": "StrongPass1!"},
+                    format="json",
+                    HTTP_AUTHORIZATION=f"Token {valid_tok}",
+                ).status_code
+                for i in range(6)
+            ]
+        self.assertEqual(reg_statuses[:5], [201] * 5)
+        self.assertEqual(reg_statuses[5], 429)
+        mock_auth_db.assert_not_called()
+
+        cache.clear()
+        with (
+            patch("api.services.auth_service.AuthService.login", side_effect=ValueError("Salah")),
+            patch("api.supabase_auth.supabase.select") as mock_auth_db,
+        ):
+            login_statuses = [
+                anon_client.post(
+                    "/api/auth/login/",
+                    {"username": f"target{i}", "password": "wrong"},
+                    format="json",
+                    HTTP_AUTHORIZATION=f"Token {valid_tok}",
+                ).status_code
+                for i in range(11)
+            ]
+        self.assertEqual(login_statuses[:10], [401] * 10)
+        self.assertEqual(login_statuses[10], 429)
+        mock_auth_db.assert_not_called()
+
+        # 4. Force-authenticated caller (even bypassing authentication_classes) still hits TrustedIPRateThrottle
+        cache.clear()
+        self.client.force_authenticate(user=self.patient_a)
+        with patch("api.services.auth_service.AuthService.login", side_effect=ValueError("Salah")):
+            forced_statuses = [
+                self.client.post(
+                    "/api/auth/login/",
+                    {"username": f"forced{i}", "password": "wrong"},
+                    format="json",
+                ).status_code
+                for i in range(11)
+            ]
+        self.assertEqual(forced_statuses[:10], [401] * 10)
+        self.assertEqual(forced_statuses[10], 429)
+
+        # 5. Stale/garbage Authorization header on /api/auth/login/ does not block valid login; non-dict JSON returns 400
+        cache.clear()
+        with patch("api.services.auth_service.AuthService.login", return_value={"token": "usr_ok", "user": {}}):
+            resp_ok = anon_client.post(
+                "/api/auth/login/",
+                {"username": "alice", "password": "StrongPass1!"},
+                format="json",
+                HTTP_AUTHORIZATION="Token garbage-expired-token",
+            )
+        self.assertEqual(resp_ok.status_code, 200)
+
+        resp_bad_json = anon_client.post("/api/auth/login/", ["not", "an", "object"], format="json")
+        self.assertEqual(resp_bad_json.status_code, 400)
+
+        # 6. TrustedUserRateThrottle skips anonymous callers (no BFF REMOTE_ADDR collapse on /api/health/)
+        from django.contrib.auth.models import AnonymousUser
+        from django.test import override_settings
+        from api.throttles import TrustedUserRateThrottle
+
+        tut = TrustedUserRateThrottle()
+        req_anon = rf.get("/api/health/")
+        req_anon.user = AnonymousUser()
+        self.assertIsNone(tut.get_cache_key(req_anon, None))
+        self.assertIn("user-a", tut.get_cache_key(req_a, None))
+
+        # 7. Non-ASCII X-Proxy-Secret header must not crash hmac.compare_digest with 500 TypeError
+        cache.clear()
+        with override_settings(DEBUG=False, TRUSTED_PROXY_SECRET="s3cr3t"):
+            resp_non_ascii = anon_client.get(
+                "/api/health/",
+                HTTP_X_FORWARDED_FOR="203.0.113.5",
+                HTTP_X_PROXY_SECRET="\xff\xfe",
+            )
+        self.assertEqual(resp_non_ascii.status_code, 200)
+
+        # 8. Non-string JSON field values on register/login return 400/401 instead of 500 AttributeError/TypeError
+        cache.clear()
+        resp_bad_reg = anon_client.post(
+            "/api/auth/register/",
+            {"username": ["alice"], "email": "a@test.id", "password": "StrongPass1!"},
+            format="json",
+        )
+        self.assertEqual(resp_bad_reg.status_code, 400)
+        with (
+            patch("api.services.auth_service.UserModel.find_by_username", return_value=None),
+            patch("api.services.auth_service.UserModel.find_by_email", return_value=None),
+            patch("api.services.auth_service.supabase.select", return_value=[]),
+        ):
+            resp_bad_enum = anon_client.post(
+                "/api/auth/register/",
+                {
+                    "username": "alice_ok",
+                    "email": "alice_ok@test.id",
+                    "password": "StrongPass1!",
+                    "activity_level": ["moderate"],
+                },
+                format="json",
+            )
+        self.assertEqual(resp_bad_enum.status_code, 400)
+        resp_bad_login = anon_client.post(
+            "/api/auth/login/",
+            {"username": ["alice"], "password": ["secret"]},
+            format="json",
+        )
+        self.assertEqual(resp_bad_login.status_code, 401)
+
+    def test_security_kategori_b_storage_tenant_isolation_and_consultation_rbac(self):
+        from unittest.mock import MagicMock
+        from psycopg import sql as pg_sql
+        from api.models.consultation_model import ConsultationModel
+        from api.services.analysis_service import _store_food_image
+        from api.supabase_client import SupabaseClient, _build_delete_sql
+
+        # 1. Storage URL validation enforces strict {user_id}/{filename} prefix & blocks traversal/query/encoding
+        base = "https://example.supabase.co"
+        prefix = f"{base}/storage/v1/object/public/food-images/"
+        with patch("api.services.analysis_service.supabase.base_url", base):
+            self.assertEqual(_store_food_image("user-a", f"{prefix}user-a/pic.jpg"), f"{prefix}user-a/pic.jpg")
+            for bad_url in (
+                f"{prefix}user-b/pic.jpg",
+                f"{prefix}user-a/../user-b/pic.jpg",
+                f"{prefix}user-a/..%2fuser-b%2fpic.jpg",
+                f"{prefix}user-a/pic.jpg?download=1",
+                f"{prefix}user-a/pic.jpg#frag",
+                f"{prefix}user-a/nested/pic.jpg",
+                f"{prefix}user-a/..",
+                f"{prefix}user-a/.hidden.jpg",
+                "HTTPS://evil.example/a.jpg",
+            ):
+                with self.assertRaises(ValueError, msg=f"Should reject URL: {bad_url}"):
+                    _store_food_image("user-a", bad_url)
+
+            # Pre-existing poisoned image row must NOT trigger service_role delete_storage across tenants
+            for poisoned in (f"{prefix}user-a/victim.jpg", f"{prefix}user-b/../user-a/victim.jpg"):
+                with (
+                    patch(
+                        "api.services.analysis_service.FoodRecordModel.find_by_id_and_user",
+                        return_value={"id": "r-p", "image_id": "img-p", "recorded_at": "2026-12-01T10:00:00Z"},
+                    ),
+                    patch("api.services.analysis_service.FoodRecordModel.delete", return_value=True),
+                    patch(
+                        "api.services.analysis_service.ImageModel.find_by_id_and_user",
+                        return_value={"id": "img-p", "file_path": poisoned},
+                    ),
+                    patch("api.services.analysis_service.ImageModel.delete", return_value=True),
+                    patch("api.services.analysis_service.supabase.delete_storage") as mock_del_store,
+                ):
+                    AnalysisService.delete_food_record("user-b", "r-p")
+                mock_del_store.assert_not_called()
+
+        # Defense-in-depth at SupabaseClient.delete_storage / upload_storage sink
+        storage_client = SupabaseClient(database_url="")
+        storage_client.base_url = base
+        storage_client.api_key = "sb_secret_test"
+        with patch.object(storage_client._session, "delete") as mock_http_del:
+            for bad_path in ("../other/pic.jpg", "u1/..%2fpic.jpg", "u1/pic.jpg?x=1", "u1/pic.jpg#a", "u1\\pic.jpg"):
+                self.assertFalse(storage_client.delete_storage("food-images", bad_path))
+            self.assertFalse(storage_client.delete_storage("../bad-bucket", "u1/pic.jpg"))
+        mock_http_del.assert_not_called()
+
+        # 2. Non-owning nutritionist is blocked (403) from reading claimed patient details & chat, and queue redacts notes/email
+        other_doc = AhliGiziUser({"id": "doc-2", "username": "drbudi", "email": "b@test.id", "full_name": "Dr. Budi"})
+        claimed_row = {
+            "id": SAMPLE_UUID,
+            "user_id": "user-a",
+            "status": "pending",
+            "handled_by": "Dr. Sarah",
+            "handled_by_id": "doc-1",
+            "coach_message": "Rujukan diabetes",
+            "nutritionist_notes": "Catatan privat Dr. Sarah",
+            "users": {"full_name": "Alice", "email": "alice@private.id"},
+        }
+        with (
+            patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value=claimed_row),
+            patch("api.services.coach_chat_service.ConsultationModel.find_by_id", return_value=claimed_row),
+            patch("api.services.coach_chat_service.ConsultationMessageModel.find_by_consultation", return_value=[{"id": "m1"}]),
+            patch("api.services.profile_service.UserModel.find_by_id", return_value={"id": "user-a", "full_name": "Alice"}),
+            patch("api.services.consultation_service.FoodRecordModel.find_by_user", return_value=[]),
+        ):
+            self.client.force_authenticate(user=other_doc)
+            self.assertEqual(self.client.get(f"/api/consultations/{SAMPLE_UUID}/patient/").status_code, 403)
+            self.assertEqual(self.client.get(f"/api/consultations/{SAMPLE_UUID}/chat/").status_code, 403)
+
+            self.client.force_authenticate(user=self.nutritionist)
+            self.assertEqual(self.client.get(f"/api/consultations/{SAMPLE_UUID}/patient/").status_code, 200)
+            self.assertEqual(self.client.get(f"/api/consultations/{SAMPLE_UUID}/chat/").status_code, 200)
+
+            self.client.force_authenticate(user=self.patient_a)
+            self.assertEqual(self.client.get(f"/api/consultations/{SAMPLE_UUID}/patient/").status_code, 200)
+            self.assertEqual(self.client.get(f"/api/consultations/{SAMPLE_UUID}/chat/").status_code, 200)
+
+        with patch("api.services.consultation_service.ConsultationModel.find_all", return_value=[claimed_row]):
+            doc1_list = ConsultationService.list_consultations(self.nutritionist)
+            doc2_list = ConsultationService.list_consultations(other_doc)
+        self.assertEqual(doc1_list[0]["nutritionist_notes"], "Catatan privat Dr. Sarah")
+        self.assertEqual(doc1_list[0]["email"], "alice@private.id")
+        self.assertEqual(doc1_list[0]["coach_message"], "Rujukan diabetes")
+        self.assertEqual(doc2_list[0]["nutritionist_notes"], "")
+        self.assertEqual(doc2_list[0]["email"], "")
+        self.assertEqual(doc2_list[0]["coach_message"], "")
+
+        # 3. Unclaimed updates (notes-only, cancel, complete) MUST auto-attribute & use atomic claim_if_unclaimed
+        self.assertFalse(hasattr(ConsultationModel, "update"))
+        self.assertFalse(hasattr(ConsultationModel, "delete"))
+        unclaimed = {"id": SAMPLE_UUID, "user_id": "user-a", "status": "pending", "handled_by": "", "handled_by_id": None}
+        for payload in (
+            {"nutritionist_notes": "Catatan awal"},
+            {"status": "cancelled"},
+            {"status": "completed", "nutritionist_notes": "Selesai langsung"},
+        ):
+            with (
+                patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value=unclaimed),
+                patch("api.services.consultation_service.ConsultationModel.claim_if_unclaimed") as mock_claim,
+                patch("api.services.consultation_service.ConsultationMessageModel.create", return_value={"id": "m-c"}),
+            ):
+                mock_claim.side_effect = lambda cid, data, **_kw: {"id": cid, **data}
+                res = ConsultationService.update_consultation(SAMPLE_UUID, payload, self.nutritionist)
+                self.assertEqual(res["handled_by"], "Dr. Sarah")
+                self.assertEqual(res["handled_by_id"], "doc-1")
+                mock_claim.assert_called_once()
+
+                # Lost concurrent race (claim_if_unclaimed returns {}) must raise PermissionError
+                mock_claim.side_effect = None
+                mock_claim.return_value = {}
+                with self.assertRaises(PermissionError):
+                    ConsultationService.update_consultation(SAMPLE_UUID, payload, other_doc)
+
+        # 4. Atomic delete_if_unclaimed & delete_if_owned SQL predicates + race rejection
+        with (
+            patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value=unclaimed),
+            patch("api.services.consultation_service.ConsultationModel.delete_if_unclaimed", return_value=False) as mock_del_uncl,
+        ):
+            with self.assertRaises(PermissionError):
+                ConsultationService.delete_consultation(SAMPLE_UUID, other_doc)
+            mock_del_uncl.assert_called_once_with(SAMPLE_UUID, include_handler_id=True)
+
+        with (
+            patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value=claimed_row),
+            patch("api.services.consultation_service.ConsultationModel.delete_if_owned", return_value=True) as mock_del_own,
+        ):
+            self.assertTrue(ConsultationService.delete_consultation(SAMPLE_UUID, self.patient_a))
+            mock_del_own.assert_called_once_with(SAMPLE_UUID, user_id="user-a")
+
+        # Verify SQL params generated by ConsultationModel._unclaimed_params & _build_delete_sql
+        unclaimed_params = ConsultationModel._unclaimed_params(SAMPLE_UUID, include_handler_id=True)
+        self.assertEqual(unclaimed_params["handled_by_id"], "is.null")
+        self.assertEqual(unclaimed_params["or"], "(handled_by.is.null,handled_by.eq.)")
+        del_q, del_vals = _build_delete_sql(pg_sql, "consultations", params=unclaimed_params, returning_id=True)
+        rendered = del_q.as_string()
+        self.assertIn('"handled_by_id" IS NULL', rendered)
+        self.assertIn("RETURNING id", rendered)
+        self.assertEqual(del_vals, [SAMPLE_UUID, ""])
+
+        # 5. Bool nutrition metrics rejected; shared Storage object preserved while another record references it
+        with self.assertRaises(ValueError):
+            AnalysisService.create_food_record("user-a", {"food_name": "Nasi", "calories": True})
+        with (
+            patch("api.services.analysis_service.supabase.base_url", base),
+            patch(
+                "api.services.analysis_service.FoodRecordModel.find_by_id_and_user",
+                return_value={"id": "r-shared", "image_id": "img-s", "recorded_at": "2026-12-01T10:00:00Z"},
+            ),
+            patch("api.services.analysis_service.FoodRecordModel.delete", return_value=True),
+            patch(
+                "api.services.analysis_service.ImageModel.find_by_id_and_user",
+                return_value={"id": "img-s", "file_path": f"{prefix}user-a/shared.jpg"},
+            ),
+            patch("api.services.analysis_service.ImageModel.delete", return_value=True),
+            patch("api.services.analysis_service.ImageModel.has_path_for_user", return_value=True),
+            patch("api.services.analysis_service.supabase.delete_storage") as mock_del_shared,
+        ):
+            AnalysisService.delete_food_record("user-a", "r-shared")
+        mock_del_shared.assert_not_called()
+
+        # 6. FK error mentioning handled_by_id must NOT trigger legacy missing-column fallback
+        with (
+            patch("api.services.consultation_service.ConsultationModel.find_by_id", return_value=claimed_row),
+            patch(
+                "api.services.consultation_service.ConsultationModel.update_if_owned",
+                side_effect=RuntimeError("Supabase UPDATE failed (23503): consultations_handled_by_id_fkey"),
+            ) as mock_fk_upd,
+        ):
+            with self.assertRaises(RuntimeError):
+                ConsultationService.update_consultation(SAMPLE_UUID, {"nutritionist_notes": "x"}, self.nutritionist)
+            self.assertEqual(mock_fk_upd.call_count, 1)
+
+        # 7. PostgREST delete_where/update_where fail closed with RuntimeError on 204/empty body
+        rest_client = SupabaseClient(database_url="")
+        rest_client.rest_url = f"{base}/rest/v1"
+        rest_client.api_key = "sb_secret_test"
+        empty_resp = MagicMock(ok=True, status_code=204, text="")
+        with patch.object(rest_client._session, "delete", return_value=empty_resp):
+            with self.assertRaises(RuntimeError):
+                rest_client.delete_where("consultations", {"id": f"eq.{SAMPLE_UUID}"})
+        with patch.object(rest_client._session, "patch", return_value=empty_resp):
+            with self.assertRaises(RuntimeError):
+                rest_client.update_where("consultations", {"id": f"eq.{SAMPLE_UUID}"}, {"status": "completed"})
+
+        # 8. Non-dict JSON body on food catalog PATCH/POST & profile PATCH returns 400 (never auto-approves)
+        self.client.force_authenticate(user=self.nutritionist)
+        self.assertEqual(
+            self.client.patch(f"/api/food/requests/{SAMPLE_UUID}/", ["not-a-dict"], format="json").status_code,
+            400,
+        )
+        self.assertEqual(self.client.post("/api/food/requests/", ["not-a-dict"], format="json").status_code, 400)
+        self.client.force_authenticate(user=self.patient_a)
+        self.assertEqual(self.client.patch("/api/profile/update/", ["not-a-dict"], format="json").status_code, 400)
+
+    def test_security_kategori_d_ai_router_frame_cap_and_video_validation(self):
+        import base64
+        import json
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        import numpy as np
+        import requests
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+        from api.services import ai_router, detection_nutrition, detection_service
+
+        # 1. /api/detect-frame/ MUST force fast_mode=True even when caller sends fast=false (JSON & multipart)
+        self.client.force_authenticate(user=self.patient_a)
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color=(120, 180, 90)).save(img_buf, format="JPEG")
+        jpeg_bytes = img_buf.getvalue()
+        b64_frame = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
+
+        with patch.object(
+            DetectionService,
+            "detect_frame",
+            return_value={"status": "success", "detections": [], "count": 0},
+        ) as mock_detect:
+            raw_payload = json.dumps({"frame": b64_frame, "fast": False, "conf": True})[:-1] + ', "imgsz": 1e400}'
+            resp_json = self.client.post(
+                "/api/detect-frame/",
+                data=raw_payload,
+                content_type="application/json",
+            )
+            self.assertEqual(resp_json.status_code, 200)
+            self.assertIs(mock_detect.call_args.kwargs["fast_mode"], True)
+            self.assertEqual(mock_detect.call_args.kwargs["conf_threshold"], 0.35)
+            self.assertEqual(mock_detect.call_args.kwargs["imgsz"], 384)
+
+            upload_frame = SimpleUploadedFile("cam.jpg", jpeg_bytes, content_type="image/jpeg")
+            resp_mp = self.client.post(
+                "/api/detect-frame/",
+                {"frame": upload_frame, "fast": "false"},
+                format="multipart",
+            )
+            self.assertEqual(resp_mp.status_code, 200)
+            self.assertIs(mock_detect.call_args.kwargs["fast_mode"], True)
+
+        # Non-dict JSON and non-string frame return 400 instead of 500
+        self.assertEqual(self.client.post("/api/detect-frame/", ["bad"], format="json").status_code, 400)
+        self.assertEqual(self.client.post("/api/detect-frame/", {"frame": 12345}, format="json").status_code, 400)
+        self.assertEqual(self.client.post("/api/coach/sessions/create/", ["bad"], format="json").status_code, 400)
+        self.assertEqual(self.client.post(f"/api/coach/sessions/{SAMPLE_UUID}/chat/", ["bad"], format="json").status_code, 400)
+        self.assertEqual(
+            self.client.post(f"/api/coach/sessions/{SAMPLE_UUID}/chat/", {"message": ["bad"]}, format="json").status_code,
+            400,
+        )
+
+        # 2. detect_frame(fast_mode=False) caps AI nutrition fan-out to MAX_AI_NUTRITION_LABELS_PER_FRAME (4) by confidence
+        fake_boxes = [
+            SimpleNamespace(
+                conf=[SimpleNamespace(item=lambda c=0.50 + i * 0.05: c)],
+                cls=[SimpleNamespace(item=lambda idx=i: idx)],
+                xyxy=[SimpleNamespace(tolist=lambda idx=i: [idx * 10.0, 0.0, idx * 10.0 + 9.0, 9.0])],
+            )
+            for i in range(7)
+        ]
+        names = {i: f"food_{i}" for i in range(7)}
+        fake_model = MagicMock(return_value=[SimpleNamespace(boxes=fake_boxes, names=names)])
+        ai_called = []
+        fast_called = []
+
+        def fake_ai_nut(lbl, pil_image=None):
+            ai_called.append(lbl)
+            return {"calories": 100.0, "source": "ai_9router", "matched_food_name": lbl}
+
+        def fake_fast_nut(lbl):
+            fast_called.append(lbl)
+            return {"calories": 50.0, "source": "csv", "matched_food_name": lbl}
+
+        with (
+            patch.object(DetectionService, "get_model", return_value=fake_model),
+            patch.object(DetectionService, "get_person_model", return_value=None),
+            patch("api.services.detection_nutrition.get_nutrition_data", side_effect=fake_ai_nut),
+            patch.object(DetectionService, "get_fast_nutrition", side_effect=fake_fast_nut),
+        ):
+            out = DetectionService.detect_frame(Image.new("RGB", (100, 100)), fast_mode=False)
+        self.assertEqual(out["count"], 7)
+        self.assertEqual(len(ai_called), detection_service.MAX_AI_NUTRITION_LABELS_PER_FRAME)
+        self.assertEqual(set(ai_called), {"food_6", "food_5", "food_4", "food_3"})
+        self.assertEqual(set(fast_called), {"food_2", "food_1", "food_0"})
+
+        # 3. AI router enforces default max_tokens=1024, caps retries at 2048, shares wall-clock deadline, max 3 POSTs
+        fake_session = MagicMock()
+        trunc_resp = MagicMock()
+        trunc_resp.raise_for_status.return_value = None
+        trunc_resp.json.return_value = {"choices": [{"finish_reason": "length", "message": {"content": "Terpotong"}}]}
+        fake_session.post.return_value = trunc_resp
+
+        # Calling with max_tokens=2048 + finish_reason="length" must NOT retry with 4096
+        with patch("api.services.ai_router._get_session", return_value=fake_session):
+            res_cap = ai_router.call_openai_chat(
+                "http://127.0.0.1:20128/v1",
+                "k",
+                "m",
+                [{"role": "user", "content": "hi"}],
+                max_tokens=2048,
+                timeout=10,
+            )
+        self.assertIsNone(res_cap)
+        self.assertEqual(fake_session.post.call_count, 1)
+        self.assertEqual(fake_session.post.call_args.kwargs["json"]["max_tokens"], 2048)
+
+        # Calling with max_tokens=None defaults to 1024 and shares one deadline across multimodal + text retries
+        fake_session.reset_mock()
+        err_400 = requests.HTTPError("400")
+        err_400.response = SimpleNamespace(status_code=400)
+        bad_resp = MagicMock()
+        bad_resp.raise_for_status.side_effect = err_400
+        ok_resp = MagicMock()
+        ok_resp.raise_for_status.return_value = None
+        ok_resp.json.return_value = {"choices": [{"finish_reason": "stop", "message": {"content": "Jawaban lengkap gizi."}}]}
+        # Multimodal 400 (reasoning_effort) -> retry without effort hits length -> retry 2048 hits attempt cap (3 POSTs max)
+        fake_session.post.side_effect = [bad_resp, trunc_resp, trunc_resp, ok_resp]
+        clock = iter([100.0, 100.0, 103.0, 106.0, 109.0])
+        with (
+            patch("api.services.ai_router._get_session", return_value=fake_session),
+            patch("api.services.ai_router.time.monotonic", side_effect=lambda: next(clock, 120.0)),
+        ):
+            res_budget = ai_router.call_openai_chat(
+                "http://127.0.0.1:20128/v1",
+                "k",
+                "m",
+                [{"role": "user", "content": "hi"}],
+                max_tokens=None,
+                timeout=10,
+                image_bytes=b"img",
+                reasoning_effort="none",
+            )
+        self.assertIsNone(res_budget)
+        self.assertEqual(fake_session.post.call_count, ai_router.MAX_POST_ATTEMPTS)
+        self.assertEqual(fake_session.post.call_args_list[0].kwargs["json"]["max_tokens"], ai_router.DEFAULT_MAX_TOKENS)
+        self.assertLess(
+            fake_session.post.call_args_list[1].kwargs["timeout"],
+            fake_session.post.call_args_list[0].kwargs["timeout"],
+        )
+
+        # 4. detection_nutrition passes max_tokens=512 and skips paid OpenRouter when 9Router replied with unparseable text
+        with (
+            patch("api.services.detection_nutrition.is_ninerouter_configured", return_value=True),
+            patch("api.services.detection_nutrition.call_ninerouter", return_value="bukan json sama sekali") as mock_9r,
+            patch("api.services.detection_nutrition.call_openrouter") as mock_or,
+        ):
+            p_res = detection_nutrition.estimate_portion_and_extras("nasi")
+            n_res = detection_nutrition.get_nutrition_from_ai("nasi")
+        self.assertEqual(p_res["portion_grams"], 100)
+        self.assertEqual(n_res["source"], "unavailable")
+        self.assertEqual(mock_9r.call_args_list[0].kwargs["max_tokens"], 512)
+        self.assertEqual(mock_9r.call_args_list[1].kwargs["max_tokens"], 512)
+        mock_or.assert_not_called()
+        # Bool metrics in AI JSON must not coerce to 1.0
+        self.assertEqual(detection_nutrition._safe_nonneg_float(True, default=0.0), 0.0)
+
+        # 5. Video upload blocks FFmpeg SSRF formats/magic bytes, oversized files, >4K frames, crazy FPS, & wall-clock DoS
+        self.assertEqual(os.environ.get("OPENCV_FFMPEG_CAPTURE_OPTIONS"), "protocol_whitelist;file")
+
+        class FakeUpload:
+            def __init__(self, name: str, data: bytes):
+                self.name = name
+                self._data = data
+
+            def chunks(self):
+                yield self._data
+
+            def read(self):
+                return self._data
+
+        with patch("cv2.VideoCapture") as mock_cv_cap:
+            for bad_name, bad_bytes in (
+                ("playlist.m3u8", b"#EXTM3U\nhttp://169.254.169.254/latest/meta-data/"),
+                ("stream.sdp", b"v=0\nc=IN IP4 127.0.0.1"),
+                ("manifest.mpd", b"<MPD></MPD>"),
+                ("noext", b"\x00\x00\x00\x18ftypisom"),
+                ("fake.mp4", b"#EXTM3U\nhttp://127.0.0.1/ssrf"),
+                ("fake.mov", b"not-iso-bmff-header"),
+                ("fake.webm", b"not-ebml-header-bytes"),
+                ("empty.mp4", b""),
+            ):
+                with self.assertRaises(ValueError, msg=f"Should reject {bad_name}"):
+                    DetectionService.process_video(FakeUpload(bad_name, bad_bytes))
+        mock_cv_cap.assert_not_called()
+
+        # Oversized chunk stream (>25 MB) is rejected before invoking OpenCV
+        class OversizedUpload:
+            name = "huge.mp4"
+
+            def chunks(self):
+                yield b"\x00\x00\x00\x18ftypisom" + (b"\x00" * (detection_service.MAX_VIDEO_BYTES + 1))
+
+            def read(self):
+                return b""
+
+        with patch("cv2.VideoCapture") as mock_cv_cap:
+            with self.assertRaises(ValueError):
+                DetectionService.process_video(OversizedUpload())
+        mock_cv_cap.assert_not_called()
+
+        # >4K container metadata rejected; duration > max_duration_sec rejected; WebM header accepted & crazy FPS clamped
+        valid_mp4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"
+        valid_webm = b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01"
+
+        cap_8k = MagicMock()
+        cap_8k.isOpened.return_value = True
+        cap_8k.get.side_effect = [25.0, 25, 7680, 4320]
+        with patch("cv2.VideoCapture", return_value=cap_8k):
+            with self.assertRaises(ValueError):
+                DetectionService.process_video(FakeUpload("8k.mp4", valid_mp4))
+        cap_8k.release.assert_called_once()
+
+        cap_long = MagicMock()
+        cap_long.isOpened.return_value = True
+        cap_long.get.side_effect = [30.0, 30 * 120, 640, 480]
+        with patch("cv2.VideoCapture", return_value=cap_long):
+            with self.assertRaises(ValueError):
+                DetectionService.process_video(FakeUpload("long.mp4", valid_mp4), max_duration_sec=60.0)
+        cap_long.release.assert_called_once()
+
+        # Crazy 100000 FPS metadata clamped to 120 FPS; wall-clock cutoff stops immediately when budget=0
+        cap_fps = MagicMock()
+        cap_fps.isOpened.return_value = True
+        cap_fps.get.side_effect = [100000.0, 5, 640, 480]
+        cap_fps.read.return_value = (True, np.zeros((480, 640, 3), dtype=np.uint8))
+        with (
+            patch("cv2.VideoCapture", return_value=cap_fps),
+            patch.object(DetectionService, "detect_frame", return_value={"detections": []}) as mock_df,
+        ):
+            res_webm = DetectionService.process_video(
+                FakeUpload("clip.webm", valid_webm),
+                max_wall_clock_sec=0.0,
+            )
+        self.assertEqual(res_webm["video_info"]["fps"], 120.0)
+        self.assertEqual(res_webm["video_info"]["sampled_frames"], 0)
+        mock_df.assert_not_called()
+        cap_fps.release.assert_called_once()
+
+        # >4K actual decoded numpy frame rejected by load_image even if container metadata lied (0x0)
+        with self.assertRaises(ValueError):
+            DetectionService.load_image(
+                np.zeros((2161, 3840, 3), dtype=np.uint8),
+                max_pixels=detection_service.MAX_VIDEO_PIXELS,
+            )
+
+    def test_security_kategori_f_deploy_templates_and_https_settings(self):
+        import os
+        import re
+        import subprocess
+        import sys
+        from pathlib import Path
+        from api.models.validated_food_model import ValidatedFoodModel
+
+        repo_root = Path(__file__).resolve().parents[3]
+        deploy_dir = repo_root / "deploy"
+
+        # 1. All deploy shell scripts, systemd units, and Nginx configs must use pure LF (no CRLF)
+        for rel in (
+            "setup-vps.sh",
+            "redeploy.sh",
+            "systemd/jimamet-backend.service",
+            "systemd/jimamet-frontend.service",
+            "systemd/jimamet-9router.service",
+            "nginx/jimamet-domain.conf",
+            "nginx/jimamet-ip.conf",
+        ):
+            raw_bytes = (deploy_dir / rel).read_bytes()
+            self.assertNotIn(b"\r", raw_bytes, f"CRLF found in deploy/{rel}")
+
+        setup_sh = (deploy_dir / "setup-vps.sh").read_text(encoding="utf-8")
+
+        # 2. Systemd services use 3 isolated OS users, strict filesystem sandboxing, and FFmpeg/SQLite env hardening
+        units = {
+            "backend": ((deploy_dir / "systemd/jimamet-backend.service").read_text(encoding="utf-8"), "__BACKEND_USER__", "__BACKEND_GROUP__"),
+            "frontend": ((deploy_dir / "systemd/jimamet-frontend.service").read_text(encoding="utf-8"), "__FRONTEND_USER__", "__FRONTEND_GROUP__"),
+            "9router": ((deploy_dir / "systemd/jimamet-9router.service").read_text(encoding="utf-8"), "__NINEROUTER_USER__", "__NINEROUTER_GROUP__"),
+        }
+        for name, (text, user_ph, group_ph) in units.items():
+            self.assertNotIn("__APP_USER__", text, f"{name} unit still shares __APP_USER__")
+            self.assertIn(f"User={user_ph}", text)
+            self.assertIn(f"Group={group_ph}", text)
+            self.assertIn("ProtectSystem=strict", text)
+            self.assertIn("ProtectHome=__PROTECT_HOME__", text)
+            self.assertIn("PrivateTmp=true", text)
+            self.assertIn("NoNewPrivileges=true", text)
+            self.assertIn("StateDirectory=", text)
+            for placeholder in set(re.findall(r"__[A-Z0-9_]+__", text)):
+                self.assertIn(placeholder, setup_sh, f"Unreplaced placeholder {placeholder} in {name} unit")
+
+        self.assertIn('OPENCV_FFMPEG_CAPTURE_OPTIONS=protocol_whitelist;file', units["backend"][0])
+        self.assertIn("VALIDATED_FOODS_SQLITE_PATH=/var/lib/jimamet-backend/validated_foods.sqlite3", units["backend"][0])
+        self.assertIn("Restart=always", units["9router"][0])
+
+        # 3. Domain mode in setup-vps.sh excludes cleartext http:// origin and enforces SSL redirect, HSTS, Secure cookies, libgl1, and TOCTOU-free .env creation
+        self.assertNotIn('http://${WEB_DOMAIN}', setup_sh)
+        self.assertIn('DEFAULT_ORIGINS="https://${WEB_DOMAIN}"', setup_sh)
+        self.assertIn('DEFAULT_SSL_REDIRECT="True"', setup_sh)
+        self.assertIn('DEFAULT_HSTS_LINE="SECURE_HSTS_SECONDS=31536000"', setup_sh)
+        self.assertIn('DEFAULT_COOKIE_LINE="COOKIE_SECURE=true"', setup_sh)
+        self.assertIn('install -o root -g "${BACKEND_GROUP}" -m 640 /dev/null "${BACKEND_ENV}"', setup_sh)
+        self.assertIn('chown "root:${BACKEND_GROUP}" "${BACKEND_ENV}"', setup_sh)
+        self.assertIn('chmod 640 "${BACKEND_ENV}"', setup_sh)
+        self.assertIn("libgl1", setup_sh)
+        self.assertIn('APP_USER}" == "${BACKEND_USER}"', setup_sh)
+        self.assertIn("certbot --nginx --redirect --hsts", setup_sh)
+
+        # 4. ValidatedFoodModel._sqlite_path honors VALIDATED_FOODS_SQLITE_PATH for ProtectSystem=strict
+        with patch.dict(os.environ, {"VALIDATED_FOODS_SQLITE_PATH": "/var/lib/jimamet-backend/validated_foods.sqlite3"}):
+            self.assertEqual(ValidatedFoodModel._sqlite_path(), "/var/lib/jimamet-backend/validated_foods.sqlite3")
+
+        # 5. Production settings decouple HSTS from SECURE_SSL_REDIRECT and strip localhost CSRF origins when DEBUG=False
+        env_base = os.environ.copy()
+        env_base.update(
+            {
+                "DEBUG": "False",
+                "SECRET_KEY": "test-prod-secret-key-at-least-50-chars-long-0123456789",
+                "ALLOWED_HOSTS": "jimamet.my.id,api.jimamet.my.id",
+                "CORS_ALLOWED_ORIGINS": "https://jimamet.my.id",
+                "CSRF_TRUSTED_ORIGINS": "https://jimamet.my.id",
+                "SECURE_SSL_REDIRECT": "False",
+                "SECURE_HSTS_SECONDS": "31536000",
+                "PYTHONPATH": str(repo_root / "backend"),
+            }
+        )
+        probe = (
+            "import json, config.settings as s; "
+            "print(json.dumps({"
+            "'hsts': getattr(s, 'SECURE_HSTS_SECONDS', 0), "
+            "'hsts_sub': getattr(s, 'SECURE_HSTS_INCLUDE_SUBDOMAINS', False), "
+            "'ssl_redir': getattr(s, 'SECURE_SSL_REDIRECT', False), "
+            "'csrf': s.CSRF_TRUSTED_ORIGINS"
+            "}))"
+        )
+        out = subprocess.check_output([sys.executable, "-c", probe], env=env_base, text=True)
+        parsed = __import__("json").loads(out.strip())
+        self.assertEqual(parsed["hsts"], 31536000)
+        self.assertIs(parsed["hsts_sub"], True)
+        self.assertIs(parsed["ssl_redir"], False)
+        self.assertEqual(parsed["csrf"], ["https://jimamet.my.id"])
+
+        env_redir = dict(env_base, SECURE_SSL_REDIRECT="True")
+        env_redir.pop("SECURE_HSTS_SECONDS", None)
+        probe_redir = (
+            "import json, config.settings as s; "
+            "print(json.dumps({"
+            "'hsts': getattr(s, 'SECURE_HSTS_SECONDS', 0), "
+            "'ssl_redir': getattr(s, 'SECURE_SSL_REDIRECT', False), "
+            "'exempt': getattr(s, 'SECURE_REDIRECT_EXEMPT', [])"
+            "}))"
+        )
+        out_redir = subprocess.check_output([sys.executable, "-c", probe_redir], env=env_redir, text=True)
+        parsed_redir = __import__("json").loads(out_redir.strip())
+        self.assertEqual(parsed_redir["hsts"], 31536000)
+        self.assertIs(parsed_redir["ssl_redir"], True)
+        self.assertIn(r"^api/health/$", parsed_redir["exempt"])
+        self.assertIn(r"^api/ready/$", parsed_redir["exempt"])
 
 
 if __name__ == "__main__":

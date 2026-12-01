@@ -40,7 +40,7 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
     try {
       const [consulRes, foodRes] = await Promise.all([
         apiListConsultations().catch(() => ({ ok: false, data: null })),
-        apiListFoodRequests(undefined, true).catch(() => ({ ok: false, data: null })),
+        apiListFoodRequests(true).catch(() => ({ ok: false, data: null })),
       ]);
       const waitingConsultations =
         consulRes.ok && Array.isArray(consulRes.data)
@@ -60,8 +60,16 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
   const checkSession = useCallback(() => {
     setAuthError(false);
     apiGetMe()
-      .then(({ ok, data }) => {
-        if (!ok || (data?.role !== "nutritionist" && data?.role !== "ahli_gizi")) {
+      .then(({ ok, status, data }) => {
+        if (!ok) {
+          if (status === 401) {
+            router.replace("/login?role=ahli_gizi");
+          } else {
+            setAuthError(true);
+          }
+          return;
+        }
+        if (data?.role !== "nutritionist" && data?.role !== "ahli_gizi") {
           router.replace("/login?role=ahli_gizi");
           return;
         }

@@ -23,6 +23,8 @@ _SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
 @throttle_classes([ConsultationCreateRateThrottle])
 def create_consultation(request):
     """User (CoachBot) creates a consultation request to nutritionist."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         result = ConsultationService.create_consultation(
             request.user.id,
@@ -55,6 +57,8 @@ def list_consultations(request):
 @permission_classes([IsAuthenticated])
 def update_consultation(request, consultation_id):
     """Nutritionist updates consultation status & notes."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         result = ConsultationService.update_consultation(
             str(consultation_id),

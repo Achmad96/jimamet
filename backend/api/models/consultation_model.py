@@ -61,23 +61,96 @@ class ConsultationModel:
         return supabase.insert(cls.TABLE, data)
 
     @classmethod
-    def claim_if_unclaimed(cls, consultation_id, data: dict) -> dict:
-        """Atomically claim a consultation only if handled_by is still empty or null."""
+    def _unclaimed_params(cls, consultation_id, *, include_handler_id: bool = True) -> dict:
+        params = {
+            "id": f"eq.{consultation_id}",
+            "or": "(handled_by.is.null,handled_by.eq.)",
+        }
+        if include_handler_id:
+            params["handled_by_id"] = "is.null"
+        return params
+
+    @classmethod
+    def _owned_params(
+        cls,
+        consultation_id,
+        *,
+        owner_id: str = "",
+        owner_name: str = "",
+        user_id: str = "",
+        include_handler_id: bool = True,
+    ) -> dict:
+        params = {"id": f"eq.{consultation_id}"}
+        if user_id:
+            params["user_id"] = f"eq.{user_id}"
+            return params
+        if owner_id and include_handler_id:
+            params["handled_by_id"] = f"eq.{owner_id}"
+            return params
+        if owner_name:
+            params["handled_by"] = f"eq.{owner_name}"
+            if include_handler_id:
+                params["handled_by_id"] = "is.null"
+            return params
+        raise ValueError("Refusing ownership-scoped consultation query without owner predicate.")
+
+    @classmethod
+    def claim_if_unclaimed(cls, consultation_id, data: dict, *, include_handler_id: bool = True) -> dict:
+        """Atomically claim/update an unclaimed consultation only if no handler has claimed it."""
         return supabase.update_where(
             cls.TABLE,
-            {
-                "id": f"eq.{consultation_id}",
-                "or": "(handled_by.is.null,handled_by.eq.)",
-            },
+            cls._unclaimed_params(consultation_id, include_handler_id=include_handler_id),
             data,
         )
 
     @classmethod
-    def update(cls, consultation_id, data: dict) -> dict:
-        """Update a consultation record by id."""
-        return supabase.update(cls.TABLE, {"id": consultation_id}, data)
+    def update_if_owned(
+        cls,
+        consultation_id,
+        data: dict,
+        *,
+        owner_id: str = "",
+        owner_name: str = "",
+        include_handler_id: bool = True,
+    ) -> dict:
+        """Atomically update a consultation only if the row is still owned by the caller."""
+        return supabase.update_where(
+            cls.TABLE,
+            cls._owned_params(
+                consultation_id,
+                owner_id=owner_id,
+                owner_name=owner_name,
+                include_handler_id=include_handler_id,
+            ),
+            data,
+        )
 
     @classmethod
-    def delete(cls, consultation_id) -> bool:
-        """Delete a consultation record by id."""
-        return supabase.delete(cls.TABLE, {"id": consultation_id})
+    def delete_if_unclaimed(cls, consultation_id, *, include_handler_id: bool = True) -> bool:
+        """Atomically delete an unclaimed consultation only if still unclaimed."""
+        return supabase.delete_where(
+            cls.TABLE,
+            cls._unclaimed_params(consultation_id, include_handler_id=include_handler_id),
+        )
+
+    @classmethod
+    def delete_if_owned(
+        cls,
+        consultation_id,
+        *,
+        owner_id: str = "",
+        owner_name: str = "",
+        user_id: str = "",
+        include_handler_id: bool = True,
+    ) -> bool:
+        """Atomically delete a consultation only if still owned by the calling patient or nutritionist."""
+        return supabase.delete_where(
+            cls.TABLE,
+            cls._owned_params(
+                consultation_id,
+                owner_id=owner_id,
+                owner_name=owner_name,
+                user_id=user_id,
+                include_handler_id=include_handler_id,
+            ),
+        )
