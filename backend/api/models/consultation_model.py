@@ -63,18 +63,14 @@ class ConsultationModel:
     @classmethod
     def claim_if_unclaimed(cls, consultation_id, data: dict) -> dict:
         """Atomically claim a consultation only if handled_by is still empty or null."""
-        resp = supabase._session.patch(
-            supabase._url(cls.TABLE),
-            params={
+        return supabase.update_where(
+            cls.TABLE,
+            {
                 "id": f"eq.{consultation_id}",
                 "or": "(handled_by.is.null,handled_by.eq.)",
             },
-            json=data,
-            timeout=10,
+            data,
         )
-        supabase._handle_response(resp, "UPDATE", cls.TABLE)
-        rows = resp.json()
-        return rows[0] if isinstance(rows, list) and rows else {}
 
     @classmethod
     def update(cls, consultation_id, data: dict) -> dict:

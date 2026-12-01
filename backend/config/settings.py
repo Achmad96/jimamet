@@ -4,6 +4,7 @@ Django settings for Jimamet Medical Nutrition Platform.
 
 import os
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -72,23 +73,37 @@ DATABASES = {
 DATA_UPLOAD_MAX_MEMORY_SIZE = 26 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 26 * 1024 * 1024
 
+def _redis_url_for_db(url: str, db: int) -> str:
+    """Return a Redis URL targeting a specific logical DB index without losing auth or TLS query params."""
+    parts = urlsplit(url)
+    if parts.scheme == "unix":
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "db"]
+        query.append(("db", str(db)))
+        return f"unix://{parts.path}?{urlencode(query)}"
+    return urlunsplit((parts.scheme, parts.netloc, f"/{db}", parts.query, parts.fragment))
+
+
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
 if REDIS_URL:
+    # Isolate Redis logical DBs so cache.clear() on /1 never flushes Channels (/0) or revoked tokens (/2)
+    REDIS_CHANNELS_URL = _redis_url_for_db(REDIS_URL, 0)
+    REDIS_CACHE_URL = _redis_url_for_db(REDIS_URL, 1)
+    REDIS_REVOCATIONS_URL = _redis_url_for_db(REDIS_URL, 2)
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
-            "LOCATION": REDIS_URL,
+            "LOCATION": REDIS_CACHE_URL,
         },
         "auth_revocations": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
-            "LOCATION": REDIS_URL,
+            "LOCATION": REDIS_REVOCATIONS_URL,
             "KEY_PREFIX": "rev",
         },
     }
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
-            "CONFIG": {"hosts": [REDIS_URL]},
+            "CONFIG": {"hosts": [REDIS_CHANNELS_URL]},
         }
     }
 else:
@@ -111,12 +126,15 @@ else:
         },
     }
 
-# Supabase configuration
+# Supabase & Direct PostgreSQL configuration
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
 SUPABASE_REST_URL = os.getenv("SUPABASE_REST_URL", "").strip()
-if not DEBUG and not (SUPABASE_URL and SUPABASE_KEY and SUPABASE_REST_URL):
-    raise RuntimeError("SUPABASE_URL, SUPABASE_KEY, and SUPABASE_REST_URL must be set when DEBUG=False.")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+if not DEBUG and not (SUPABASE_URL and SUPABASE_KEY and (DATABASE_URL or SUPABASE_REST_URL)):
+    raise RuntimeError(
+        "SUPABASE_URL, SUPABASE_KEY, and either DATABASE_URL or SUPABASE_REST_URL must be set when DEBUG=False."
+    )
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [

@@ -195,19 +195,10 @@ class AnalysisService:
         fiber = _validate_nutrition_number(data.get("fiber") if data.get("fiber") is not None else 0, "fiber", 5000.0)
         sugar = _validate_nutrition_number(data.get("sugar") if data.get("sugar") is not None else 0, "sugar", 5000.0)
 
-        image_id = None
+        stored_path = None
         image_url = data.get("image_url")
         if image_url:
             stored_path = _store_food_image(user_id, image_url)
-            if stored_path:
-                try:
-                    image_record = ImageModel.create({
-                        "user_id": user_id,
-                        "file_path": stored_path,
-                    })
-                    image_id = image_record.get("id")
-                except Exception as e:
-                    logger.error("Failed to save image record: %s", e)
 
         raw_recorded_at = data.get("recorded_at") if data.get("recorded_at") not in (None, "") else data.get("consumed_at")
         if raw_recorded_at not in (None, ""):
@@ -228,19 +219,36 @@ class AnalysisService:
             "recorded_at": recorded_at,
         }
 
-        if image_id:
-            record["image_id"] = image_id
+        # Keep image + food_record inserts atomic (Storage upload already finished outside the DB transaction)
+        with supabase.transaction():
+            image_id = None
+            if stored_path:
+                try:
+                    with supabase.transaction():
+                        image_record = ImageModel.create(
+                            {
+                                "user_id": user_id,
+                                "file_path": stored_path,
+                            }
+                        )
+                        image_id = image_record.get("id")
+                except Exception as e:
+                    logger.error("Failed to save image record: %s", e)
 
-        try:
-            result = FoodRecordModel.create(record)
-        except RuntimeError as e:
-            # Backward compatibility if live DB has not run harden_and_index.sql (fiber column) yet
-            if "fiber" in str(e).lower():
-                logger.warning("food_records.fiber column missing on live DB; retrying without fiber.")
-                record.pop("fiber", None)
-                result = FoodRecordModel.create(record)
-            else:
-                raise
+            if image_id:
+                record["image_id"] = image_id
+
+            try:
+                with supabase.transaction():
+                    result = FoodRecordModel.create(record)
+            except RuntimeError as e:
+                # Backward compatibility if live DB has not run harden_and_index.sql (fiber column) yet
+                if "fiber" in str(e).lower():
+                    logger.warning("food_records.fiber column missing on live DB; retrying without fiber.")
+                    record.pop("fiber", None)
+                    result = FoodRecordModel.create(record)
+                else:
+                    raise
 
         # Invalidate caches for today and the recorded meal's WIB date
         app_cache.delete(app_cache.key_food_records(user_id))
@@ -258,23 +266,31 @@ class AnalysisService:
         existing = FoodRecordModel.find_by_id_and_user(record_id, user_id)
         if not existing:
             raise ValueError("Record not found.")
-        result = FoodRecordModel.delete(record_id, user_id)
 
         image_id = existing.get("image_id")
+        img_row = None
+        with supabase.transaction():
+            result = FoodRecordModel.delete(record_id, user_id)
+            if image_id:
+                try:
+                    with supabase.transaction():
+                        img_row = ImageModel.find_by_id_and_user(image_id, user_id)
+                except Exception as e:
+                    logger.warning("Failed to inspect image %s for user %s: %s", image_id, user_id, e)
+                try:
+                    with supabase.transaction():
+                        ImageModel.delete(image_id, user_id)
+                except Exception as e:
+                    logger.warning("Failed to delete orphan image %s for user %s: %s", image_id, user_id, e)
+
         if image_id:
-            img_row = None
             try:
-                img_row = ImageModel.find_by_id_and_user(image_id, user_id)
-            except Exception as e:
-                logger.warning("Failed to inspect image %s for user %s: %s", image_id, user_id, e)
-            try:
-                ImageModel.delete(image_id, user_id)
                 file_path = (img_row or {}).get("file_path") or ""
                 prefix = _storage_public_prefix()
                 if prefix and file_path.startswith(prefix):
                     supabase.delete_storage(_FOOD_IMAGES_BUCKET, file_path[len(prefix):])
             except Exception as e:
-                logger.warning("Failed to delete orphan image %s for user %s: %s", image_id, user_id, e)
+                logger.warning("Failed to delete orphan storage object %s for user %s: %s", image_id, user_id, e)
 
         app_cache.delete(app_cache.key_food_records(user_id))
         today = datetime.now(WIB).strftime("%Y-%m-%d")

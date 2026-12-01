@@ -6,8 +6,9 @@ Django>=6.0
 djangorestframework>=3.17
 django-cors-headers>=4.9
 
-# Supabase REST API
+# Supabase REST / Storage API & Direct PostgreSQL (Transaction Pooler :6543)
 requests>=2.32
+psycopg[binary,pool]>=3.2
 
 # Environment Variables
 python-dotenv>=1.0

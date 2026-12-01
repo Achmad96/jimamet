@@ -30,7 +30,12 @@ def normalize_food_key(name: str) -> str:
 
 def _is_missing_table_error(exc: Exception) -> bool:
     msg = str(exc)
-    return "PGRST205" in msg or "(404)" in msg or ("validated_foods" in msg and "Could not find" in msg)
+    return (
+        "PGRST205" in msg
+        or "42P01" in msg
+        or "(404)" in msg
+        or ("validated_foods" in msg and ("Could not find" in msg or "does not exist" in msg))
+    )
 
 
 def _is_unique_violation(exc: Exception) -> bool:
@@ -112,7 +117,9 @@ class ValidatedFoodModel:
 
     @classmethod
     def _try_supabase(cls, fn):
-        if cls._use_sqlite_fallback or not settings.SUPABASE_REST_URL or not settings.SUPABASE_KEY:
+        if cls._use_sqlite_fallback or (
+            not supabase.uses_postgres and (not settings.SUPABASE_REST_URL or not settings.SUPABASE_KEY)
+        ):
             return _FALLBACK_SENTINEL
         try:
             return fn()

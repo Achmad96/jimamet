@@ -1345,6 +1345,7 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body["status"], "ready")
+        self.assertEqual(body["db_mode"], "rest")
         self.assertTrue(body["checks"]["supabase"])
         self.assertFalse(body["checks"]["validated_foods_cloud"])
 
@@ -1364,6 +1365,160 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             fake_torch.set_num_threads.assert_called_once_with(2)
         finally:
             DetectionService._torch_configured = orig_configured
+
+    def test_redis_db_isolation_and_direct_postgres_engine(self):
+        from contextlib import contextmanager
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from unittest.mock import MagicMock
+        from uuid import UUID
+
+        from psycopg import sql as pg_sql
+
+        from config.settings import _redis_url_for_db
+        from api.supabase_client import (
+            SupabaseClient,
+            _build_count_sql,
+            _build_delete_sql,
+            _build_insert_sql,
+            _build_select_sql,
+            _build_update_sql,
+            _normalize_row,
+        )
+
+        # 1. Redis DB isolation preserves auth, TLS query params, and unix socket path
+        self.assertEqual(_redis_url_for_db("redis://127.0.0.1:6379/0", 0), "redis://127.0.0.1:6379/0")
+        self.assertEqual(_redis_url_for_db("redis://127.0.0.1:6379/0", 1), "redis://127.0.0.1:6379/1")
+        self.assertEqual(
+            _redis_url_for_db("rediss://:pw@cache.example:6380/0?ssl_cert_reqs=required", 2),
+            "rediss://:pw@cache.example:6380/2?ssl_cert_reqs=required",
+        )
+        self.assertEqual(
+            _redis_url_for_db("unix:///var/run/redis/redis.sock?db=0", 2),
+            "unix:///var/run/redis/redis.sock?db=2",
+        )
+
+        # 2. Direct Postgres SQL builders: joins, filters, atomic claim, and SQLi guards
+        q_cons, v_cons = _build_select_sql(
+            pg_sql,
+            "consultations",
+            {
+                "select": "*,users(full_name,email)",
+                "status": "in.(completed,cancelled)",
+                "order": "created_at.desc",
+                "limit": "50",
+            },
+        )
+        s_cons = q_cons.as_string()
+        self.assertIn('LEFT JOIN public."users" AS "j0" ON t."user_id" = "j0"."id"', s_cons)
+        self.assertIn("jsonb_build_object('full_name', \"j0\".\"full_name\", 'email', \"j0\".\"email\")", s_cons)
+        self.assertIn('t."status" IN (%s, %s)', s_cons)
+        self.assertIn('ORDER BY t."created_at" DESC', s_cons)
+        self.assertEqual(v_cons, ["completed", "cancelled", 50])
+
+        q_food, v_food = _build_select_sql(
+            pg_sql,
+            "food_records",
+            {
+                "user_id": f"eq.{SAMPLE_UUID}",
+                "select": "*,images(file_path)",
+                "and": "(recorded_at.gte.2026-11-01T00:00:00Z,recorded_at.lt.2026-11-02T00:00:00Z)",
+                "order": "recorded_at.desc",
+                "limit": "20",
+                "offset": "5",
+            },
+        )
+        s_food = q_food.as_string()
+        self.assertIn('LEFT JOIN public."images" AS "j0" ON t."image_id" = "j0"."id"', s_food)
+        self.assertIn('(t."recorded_at" >= %s AND t."recorded_at" < %s)', s_food)
+        self.assertEqual(v_food, [SAMPLE_UUID, "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", 20, 5])
+
+        q_claim, v_claim = _build_update_sql(
+            pg_sql,
+            "consultations",
+            {"handled_by": "Dr. Sari"},
+            params={"id": f"eq.{SAMPLE_UUID}", "or": "(handled_by.is.null,handled_by.eq.)"},
+        )
+        s_claim = q_claim.as_string()
+        self.assertIn('SET "handled_by" = %s', s_claim)
+        self.assertIn('(t."handled_by" IS NULL OR t."handled_by" = %s)', s_claim)
+        self.assertEqual(v_claim, ["Dr. Sari", SAMPLE_UUID, ""])
+
+        q_cnt, v_cnt = _build_count_sql(pg_sql, "validated_foods", {"status": "eq.pending"})
+        self.assertIn('SELECT COUNT(*) AS cnt FROM public."validated_foods"', q_cnt.as_string())
+        self.assertEqual(v_cnt, ["pending"])
+
+        q_ins, v_ins = _build_insert_sql(
+            pg_sql,
+            "coach_messages",
+            [
+                {"session_id": SAMPLE_UUID, "sender": "user", "message": "hi"},
+                {"session_id": SAMPLE_UUID, "sender": "ai", "message": "halo"},
+            ],
+        )
+        self.assertIn("VALUES (%s, %s, %s), (%s, %s, %s) RETURNING *", q_ins.as_string())
+        self.assertEqual(len(v_ins), 6)
+
+        with self.assertRaises(ValueError):
+            _build_select_sql(pg_sql, "pg_shadow", {})
+        with self.assertRaises(ValueError):
+            _build_select_sql(pg_sql, "users", {"id; DROP TABLE users": "eq.1"})
+        with self.assertRaises(ValueError):
+            _build_update_sql(pg_sql, "users", {"full_name": "x"}, params={})
+        with self.assertRaises(ValueError):
+            _build_delete_sql(pg_sql, "users", {})
+
+        # 3. Row normalization matches PostgREST JSON shapes
+        norm = _normalize_row(
+            {
+                "id": UUID(SAMPLE_UUID),
+                "calories": Decimal("325.5"),
+                "recorded_at": datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+                "users": {"full_name": "Sari"},
+            }
+        )
+        self.assertEqual(norm["id"], SAMPLE_UUID)
+        self.assertEqual(norm["calories"], 325.5)
+        self.assertEqual(norm["recorded_at"], "2026-12-01T12:00:00Z")
+        self.assertEqual(norm["users"], {"full_name": "Sari"})
+
+        # 4. Transaction Pooler enforces prepare_threshold=None & sslmode=require; transaction() reuses 1 conn
+        pool_calls = {}
+        fake_conn = MagicMock()
+        tx_depth = {"opens": 0}
+
+        @contextmanager
+        def _fake_tx():
+            tx_depth["opens"] += 1
+            yield
+
+        fake_conn.transaction.side_effect = _fake_tx
+        fake_conn.execute.return_value.fetchone.return_value = {"id": UUID(SAMPLE_UUID)}
+
+        class _FakePool:
+            def __init__(self, **kwargs):
+                pool_calls.update(kwargs)
+
+            @contextmanager
+            def connection(self):
+                yield fake_conn
+
+            def close(self):
+                pass
+
+        pg_client = SupabaseClient(
+            database_url="postgresql://postgres.ref:pw@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+        )
+        with patch("psycopg_pool.ConnectionPool", _FakePool):
+            with pg_client.transaction():
+                with pg_client.transaction():
+                    row = pg_client.insert("users", {"username": "uji"})
+            self.assertEqual(row["id"], SAMPLE_UUID)
+            self.assertIsNone(getattr(pg_client._local, "tx_conn", None))
+            self.assertEqual(tx_depth["opens"], 2)
+            self.assertIsNone(pool_calls["kwargs"]["prepare_threshold"])
+            self.assertEqual(pool_calls["kwargs"]["sslmode"], "require")
+            pg_client.close()
 
 
 if __name__ == "__main__":

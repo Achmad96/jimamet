@@ -18,6 +18,7 @@ from api.models import FoodRecordModel, CoachSessionModel, CoachMessageModel
 from api.services.ai_router import call_ninerouter, call_openrouter, is_ninerouter_configured
 from api.services.analysis_service import AnalysisService
 from api.services.profile_service import ProfileService
+from api.supabase_client import supabase
 from api import cache as app_cache
 
 WIB = timezone(timedelta(hours=7))
@@ -238,10 +239,15 @@ class PredictionService:
                 "needs_consultation": needs_consultation,
             },
         ]
-        fut_msgs = _DB_POOL.submit(CoachMessageModel.create_many, msg_rows)
-        fut_sess = _DB_POOL.submit(CoachSessionModel.update, session_id, session_updates)
-        fut_msgs.result()
-        updated_session = fut_sess.result() or session
+        if supabase.uses_postgres:
+            with supabase.transaction():
+                CoachMessageModel.create_many(msg_rows)
+                updated_session = CoachSessionModel.update(session_id, session_updates) or session
+        else:
+            fut_msgs = _DB_POOL.submit(CoachMessageModel.create_many, msg_rows)
+            fut_sess = _DB_POOL.submit(CoachSessionModel.update, session_id, session_updates)
+            fut_msgs.result()
+            updated_session = fut_sess.result() or session
         # Invalidate detail cache so concurrent tabs never overwrite each other's messages
         app_cache.delete(detail_key)
         app_cache.delete(app_cache.key_coach_sessions(user_id))

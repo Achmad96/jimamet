@@ -60,7 +60,11 @@ def readiness_check(request):
     )
     ok = checks["supabase"] and checks["yolo_model"]
     return Response(
-        {"status": "ready" if ok else "degraded", "checks": checks},
+        {
+            "status": "ready" if ok else "degraded",
+            "db_mode": "postgres" if supabase.uses_postgres else "rest",
+            "checks": checks,
+        },
         status=status.HTTP_200_OK if ok else status.HTTP_503_SERVICE_UNAVAILABLE,
     )
 
