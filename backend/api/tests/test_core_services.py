@@ -1520,6 +1520,15 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             self.assertEqual(pool_calls["kwargs"]["sslmode"], "require")
             pg_client.close()
 
+        # 5. delete_storage strips session Content-Type so Supabase Storage Fastify accepts empty-body DELETE
+        storage_client = SupabaseClient(database_url="")
+        storage_client.base_url = "https://example.supabase.co"
+        storage_client.api_key = "sb_secret_test"
+        fake_resp = MagicMock(ok=True, status_code=200)
+        with patch.object(storage_client._session, "delete", return_value=fake_resp) as mock_del:
+            self.assertTrue(storage_client.delete_storage("food-images", "u1/test.jpg"))
+        self.assertEqual(mock_del.call_args.kwargs["headers"], {"Content-Type": None})
+
 
 if __name__ == "__main__":
     unittest.main()

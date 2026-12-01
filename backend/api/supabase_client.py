@@ -778,7 +778,8 @@ class SupabaseClient:
             return False
         delete_url = f"{self.base_url}/storage/v1/object/{bucket}/{object_path.lstrip('/')}"
         try:
-            resp = self._session.delete(delete_url, timeout=10)
+            # Omit session Content-Type: application/json so Supabase Storage Fastify accepts empty-body DELETE
+            resp = self._session.delete(delete_url, headers={"Content-Type": None}, timeout=10)
             if resp.ok or resp.status_code == 404:
                 return True
             logger.warning(
