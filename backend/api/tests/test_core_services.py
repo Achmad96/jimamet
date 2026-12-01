@@ -1279,9 +1279,11 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
                 AnalysisService.delete_food_record("user-a", "r1")
             mock_del_store.assert_called_once_with("food-images", "user-a/pic.jpg")
 
-        # 16. Common password rejected on register; unknown username still invokes verify_password timing guard
+        # 16. Common & user-similar passwords rejected on register (must raise ValueError, not AttributeError on _meta)
         with self.assertRaises(ValueError):
             AuthService.register("alice_ok", "alice@test.id", "password")
+        with self.assertRaises(ValueError):
+            AuthService.register("memet", "memet@gmail.com", "memet1234", full_name="memet")
 
         with (
             patch("api.services.auth_service.supabase.select", return_value=[]),

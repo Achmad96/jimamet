@@ -5,8 +5,7 @@ Supports simultaneous multi-device sessions via signed, individually revocable t
 
 import logging
 import re
-from types import SimpleNamespace
-
+from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -65,7 +64,7 @@ class AuthService:
         try:
             validate_password(
                 password,
-                user=SimpleNamespace(username=username, email=email, first_name=full_name, last_name=""),
+                user=User(username=username, email=email, first_name=full_name, last_name=""),
             )
         except ValidationError as exc:
             raise ValueError(exc.messages[0] if exc.messages else "Password terlalu lemah.")
