@@ -1,5 +1,12 @@
 import { useEffect, useRef, type ComponentProps } from 'react';
-import { Animated, Platform, StyleSheet } from 'react-native';
+import {
+  AccessibilityInfo,
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  type GestureResponderEvent,
+} from 'react-native';
 import { Tabs } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,6 +14,59 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
 
 type FeatherName = ComponentProps<typeof Feather>['name'];
+
+function AnimatedTabButton(props: Record<string, any>) {
+  const { children, style, onPressIn, onPressOut, ...rest } = props;
+  const pressScale = useRef(new Animated.Value(1)).current;
+  const reducedMotionRef = useRef(false);
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((val) => {
+        reducedMotionRef.current = val;
+      })
+      .catch(() => {});
+  }, []);
+
+  const handlePressIn = (e: GestureResponderEvent) => {
+    if (!reducedMotionRef.current) {
+      Animated.spring(pressScale, {
+        toValue: 0.9,
+        damping: 18,
+        stiffness: 320,
+        mass: 0.6,
+        useNativeDriver: true,
+      }).start();
+    }
+    onPressIn?.(e);
+  };
+
+  const handlePressOut = (e: GestureResponderEvent) => {
+    if (!reducedMotionRef.current) {
+      Animated.spring(pressScale, {
+        toValue: 1,
+        damping: 14,
+        stiffness: 260,
+        mass: 0.65,
+        useNativeDriver: true,
+      }).start();
+    }
+    onPressOut?.(e);
+  };
+
+  return (
+    <Pressable
+      {...rest}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      style={style}
+    >
+      <Animated.View style={[styles.tabButtonInner, { transform: [{ scale: pressScale }] }]}>
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
+}
 
 function AnimatedTabIcon({
   name,
@@ -31,12 +91,12 @@ function AnimatedTabIcon({
 
   const iconScale = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.1],
+    outputRange: [1, 1.12],
   });
 
   const iconTranslateY = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -1.5],
+    outputRange: [0, -2],
   });
 
   return (
@@ -108,7 +168,8 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        animation: 'shift',
+        animation: 'none',
+        tabBarButton: (props) => <AnimatedTabButton {...props} />,
         tabBarHideOnKeyboard: Platform.OS === 'android',
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textMuted,
@@ -182,6 +243,11 @@ const styles = StyleSheet.create({
   },
   tabBarItem: {
     paddingVertical: 2,
+  },
+  tabButtonInner: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabBarLabel: {
     fontFamily: Fonts.medium,
