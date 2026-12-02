@@ -270,11 +270,25 @@ export default function ScanScreen() {
   const detection = detections[activeIndex] ?? null;
 
   const compressImage = async (uri: string) => {
-    return ImageManipulator.manipulateAsync(
-      uri,
-      [{ resize: { width: 1080 } }],
-      { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true }
-    );
+    // Downsample during decode so high-MP Android camera photos never OOM before resize
+    const context = ImageManipulator.ImageManipulator.manipulate(uri, {
+      maxWidth: 1080,
+      maxHeight: 1080,
+    });
+    try {
+      const rendered = await context.renderAsync();
+      try {
+        return await rendered.saveAsync({
+          compress: 0.8,
+          format: ImageManipulator.SaveFormat.JPEG,
+          base64: true,
+        });
+      } finally {
+        rendered.release();
+      }
+    } finally {
+      context.release();
+    }
   };
 
   const processImageUpload = async (uri: string) => {
@@ -288,6 +302,8 @@ export default function ScanScreen() {
       const manipResult = await compressImage(uri);
       if (requestIdRef.current !== reqId) return;
 
+      // Unmount CameraView only once preview image is ready so failed compress never freezes shutter
+      setCameraReady(false);
       setImageUri(manipResult.uri);
       imageBase64Ref.current = manipResult.base64 || null;
 
@@ -297,7 +313,7 @@ export default function ScanScreen() {
       }
 
       // Use /detect-food/ multipart endpoint (30/min) for full AI portion & non-CSV nutrition estimation
-      const { ok, data } = await apiDetectFood(manipResult.uri, 0.30);
+      const { ok, data } = await apiDetectFood(manipResult.uri, 0.30, manipResult.base64);
       if (requestIdRef.current !== reqId) return;
 
       if (ok && data) {
@@ -334,9 +350,16 @@ export default function ScanScreen() {
           ]
         );
       }
-    } catch {
+    } catch (err) {
       if (requestIdRef.current === reqId) {
-        Alert.alert('Error', 'Gagal memproses gambar ke server.');
+        const isAbort = err instanceof Error && err.name === 'AbortError';
+        console.warn('processImageUpload failed:', err);
+        Alert.alert(
+          'Error',
+          isAbort
+            ? 'Koneksi timeout saat menganalisis gambar. Pastikan internet stabil lalu coba lagi.'
+            : 'Gagal memproses gambar ke server. Periksa koneksi internet dan coba lagi.'
+        );
       }
     } finally {
       if (requestIdRef.current === reqId) {
@@ -389,7 +412,6 @@ export default function ScanScreen() {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
       if (photo?.uri) {
         setTorchOn(false);
-        setCameraReady(false);
         await processImageUpload(photo.uri);
       }
     } catch {

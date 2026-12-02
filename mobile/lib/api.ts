@@ -170,8 +170,8 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
 
   const isChat = cleanEndpoint.includes('/chat');
   const isDetect = cleanEndpoint.includes('detect');
-  // AI chat & full detection call 9Router (with optional fallback); normal 4G API calls get 12s
-  const timeoutMs = isChat ? 45000 : isDetect ? 35000 : 12000;
+  // AI chat & full detection call 9Router (with cold YOLO load on mobile 4G); normal calls get 12s
+  const timeoutMs = isChat ? 45000 : isDetect ? 50000 : 12000;
 
   // Production builds never fall back to cleartext HTTP LAN probing (prevents token leaks on public Wi-Fi)
   if (!IS_DEV_MODE) {
@@ -420,7 +420,28 @@ export async function apiSendCoachMessage(sessionId: string, message: string) {
 //  FOOD DETECTION (VISION & CAMERA)
 // ═══════════════════════════════════════════════════
 
-export async function apiDetectFood(imageUri: string, conf = 0.30) {
+// expo/fetch's convertFormDataAsync rejects RN's legacy { uri } part unless it provides bytes()
+async function readImageBytes(imageUri: string, base64?: string): Promise<Uint8Array> {
+  try {
+    const fileRes = await fetch(imageUri);
+    if (fileRes.ok) {
+      const buf = await fileRes.arrayBuffer();
+      if (buf.byteLength > 0) return new Uint8Array(buf);
+    }
+  } catch {
+    // Fall back to in-memory base64 when URI scheme isn't readable by expo/fetch (e.g. content://)
+  }
+  if (base64) {
+    const raw = base64.includes(',') ? base64.slice(base64.indexOf(',') + 1) : base64;
+    const bin = atob(raw);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  throw new Error('Tidak dapat membaca data gambar dari perangkat.');
+}
+
+export async function apiDetectFood(imageUri: string, conf = 0.30, base64?: string) {
   const formData = new FormData();
   if (Platform.OS === 'web') {
     const blob = await (await fetch(imageUri)).blob();
@@ -430,6 +451,7 @@ export async function apiDetectFood(imageUri: string, conf = 0.30) {
       uri: imageUri,
       name: 'meal.jpg',
       type: 'image/jpeg',
+      bytes: () => readImageBytes(imageUri, base64),
     } as unknown as Blob);
   }
   formData.append('conf', String(conf));
