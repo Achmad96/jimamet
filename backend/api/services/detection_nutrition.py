@@ -88,6 +88,8 @@ def estimate_portion_and_extras(food_name: str, pil_image=None) -> dict:
         f"Lihat gambar makanan ini. Makanan yang terdeteksi adalah '{food_name}'.\n"
         "Tugas Anda:\n"
         "1. Estimasi berat total porsi makanan tersebut yang terlihat di gambar (dalam gram).\n"
+        "   Patokan porsi Indonesia: 1 piring nasi/mie ~250-350g, 1 mangkuk soto/bakso ~300-400g, "
+        "1 potong ayam/ikan ~100-150g, 1 potong gorengan/kue ~40-80g, 1 sdm sambal ~15-25g.\n"
         "2. Estimasi kandungan serat (fiber) per 100 gram untuk makanan ini.\n"
         "3. Estimasi kandungan gula (sugar) per 100 gram untuk makanan ini.\n"
         "RESPONS WAJIB berupa JSON murni (tanpa markdown, tanpa teks tambahan):\n"
@@ -179,7 +181,7 @@ def parse_portion_response(raw_text: str) -> dict | None:
         data = json.loads(_strip_json_fences(raw_text))
         if not isinstance(data, dict):
             return None
-        portion_grams = _safe_nonneg_float(data.get("portion_grams", 100), default=100.0, max_val=5000.0)
+        portion_grams = _safe_nonneg_float(data.get("portion_grams", 100), default=100.0, max_val=1500.0)
         if portion_grams <= 0:
             portion_grams = 100.0
         return {
