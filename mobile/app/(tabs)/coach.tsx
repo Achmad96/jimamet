@@ -239,6 +239,20 @@ export default function CoachScreen() {
   }, [viewMode, loadConsultations]);
 
   useEffect(() => {
+    if (viewMode !== 'coach' || loading || switchingSession) return;
+    const raf = requestAnimationFrame(() => {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    });
+    const timer = setTimeout(() => {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    }, 80);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  }, [viewMode, sessionId, loading, switchingSession]);
+
+  useEffect(() => {
     if (viewMode !== 'coach') return;
     const event = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const sub = Keyboard.addListener(event, () => {
@@ -670,10 +684,7 @@ export default function CoachScreen() {
             { key: 'consultation', label: `Konsultasi Ahli Gizi (${consultations.length})` },
           ]}
           activeKey={viewMode}
-          onChange={(mode) => {
-            setViewMode(mode);
-            if (mode === 'coach') setSelectedConsultationId(null);
-          }}
+          onChange={setViewMode}
         />
       </View>
 
@@ -687,6 +698,7 @@ export default function CoachScreen() {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            onLayout={() => scrollRef.current?.scrollToEnd({ animated: false })}
             onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
             refreshControl={
               <RefreshControl
@@ -793,7 +805,7 @@ export default function CoachScreen() {
             {sending && <TypingBubble />}
           </ScrollView>
 
-          {!input.trim() && (
+          {!hasUserMessages && !sending && !switchingSession && !input.trim() && (
             <View style={styles.quickRepliesContainer}>
               <ScrollView
                 horizontal

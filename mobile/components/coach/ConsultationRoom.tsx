@@ -78,6 +78,20 @@ export function ConsultationRoom({
   }, [consultation.id]);
 
   useEffect(() => {
+    if (loading) return;
+    const raf = requestAnimationFrame(() => {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    });
+    const timer = setTimeout(() => {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    }, 80);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  }, [loading, consultation.id]);
+
+  useEffect(() => {
     const event = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const sub = Keyboard.addListener(event, () => {
       scrollRef.current?.scrollToEnd({ animated: true });
@@ -314,6 +328,7 @@ export function ConsultationRoom({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        onLayout={() => scrollRef.current?.scrollToEnd({ animated: false })}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
         refreshControl={
           <RefreshControl
