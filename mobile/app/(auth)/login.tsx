@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Modal,
+  Image,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -196,7 +197,12 @@ export default function AuthScreen() {
         {/* Clean Brand Header */}
         <View style={[styles.brandHeader, { paddingTop: Math.max(insets.top + 20, 48) }]}>
           <View style={styles.logoBadge}>
-            <Feather name="activity" size={30} color={Colors.primary} />
+            <Image
+              source={require('@/assets/images/jimamet-logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+              accessibilityLabel="Logo Jimamet"
+            />
           </View>
           <Text style={styles.brandTitle}>Jimamet</Text>
           <Text style={styles.brandSubtitle}>Platform Nutrisi & Analisis Makanan Klinis</Text>
@@ -600,13 +606,20 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.border,
   },
   logoBadge: {
-    width: 60,
-    height: 60,
+    width: 64,
+    height: 64,
     borderRadius: 16,
-    backgroundColor: Colors.primaryLight,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 8,
     marginBottom: 12,
+  },
+  logoImage: {
+    width: '100%',
+    height: '100%',
   },
   brandTitle: {
     fontSize: 24,

@@ -5,10 +5,12 @@ export function AuthHeroPanel() {
   return (
     <div className="hidden lg:flex relative overflow-hidden items-end p-12 border-r border-surface-high">
       <div className="absolute inset-0 bg-linear-to-t from-[#0d2418]/95 via-primary/82 to-primary/68 z-10" />
-      <Image src="/hero-nutrition.png" alt="Healthy nutritious food" fill priority className="object-cover saturate-85" sizes="(min-width: 1024px) 50vw, 100vw" />
+      <Image src="/hero-nutrition.webp" alt="Healthy nutritious food" fill priority className="object-cover saturate-85" sizes="(min-width: 1024px) 50vw, 100vw" />
       <div className="relative z-20 text-white flex flex-col gap-9 max-w-120 w-full">
         <Link href="/" className="inline-flex items-center gap-2.5 no-underline text-white">
-          <Image src="/jimamet_logo.webp" alt="Jimamet Logo" width={40} height={40} className="object-contain" />
+          <span className="w-10 h-10 rounded-lg bg-surface-lowest/95 border border-white/25 flex items-center justify-center p-1.5 shadow-sm">
+            <Image src="/jimamet_logo.webp" alt="Jimamet Logo" width={32} height={32} className="object-contain" />
+          </span>
           <span className="font-headline text-xl font-bold tracking-tight">Jimamet</span>
           <span className="font-mono text-[10px] font-semibold tracking-widest px-2 py-0.5 rounded-sm bg-white/14 text-primary-fixed">CLINICAL</span>
         </Link>

@@ -78,7 +78,7 @@ export function LandingNavbar() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
         {/* Brand / Logo */}
         <Link href="/" onClick={handleLogoClick} className="flex items-center gap-3 group">
-          <div className="w-10 h-10 rounded-lg bg-primary flex items-center justify-center p-1.5 transition-transform group-hover:scale-105 shadow-xs">
+          <div className="w-10 h-10 rounded-lg bg-surface-lowest border border-surface-high flex items-center justify-center p-1.5 transition-transform group-hover:scale-105 shadow-xs">
             <Image src="/jimamet_logo.webp" alt="Jimamet Logo" width={32} height={32} className="object-contain" priority />
           </div>
           <div className="flex flex-col">
