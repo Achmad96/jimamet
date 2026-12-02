@@ -78,7 +78,10 @@ _CONSULTATION_TRIGGERS = [
     "ahli gizi", "nutritionist", "nutrisionis", "dokter gizi", "dietisien", "dietitian",
     "konsultasi gizi", "konsultasi klinis", "konsultasi dokter", "konsultasi langsung",
     "konsultasi dengan ahli", "konsul gizi", "konsul ahli", "konsul dengan ahli",
-    "chat ahli", "hubungi ahli", "bicara dengan ahli", "berbicara dengan ahli",
+    "ingin konsultasi", "mau konsultasi", "ingin berkonsultasi", "mau berkonsultasi",
+    "butuh konsultasi", "ingin konsul", "mau konsul", "butuh konsul",
+    "chat ahli", "chat dengan ahli", "ngobrol dengan ahli", "ngobrol sama ahli",
+    "hubungi ahli", "bicara dengan ahli", "berbicara dengan ahli",
     "tanya ahli", "rujuk ahli", "rujukan ahli", "eskalasi ahli", "sambungkan ke ahli",
     # Kondisi olahraga ekstrem
     "atlet profesional", "cutting", "bulking ekstrem",
@@ -117,6 +120,31 @@ ATURAN WAJIB:
 
 def _strip_legacy_disclaimer(text: str) -> str:
     return (text or "").replace(_LEGACY_DISCLAIMER, "").strip()
+
+
+_TAB_DIRECTIVE_VERB_RE = re.compile(
+    r'\b(?:buka|membuka|masuk ke|pilih|memilih|gunakan|menggunakan|pakai|memakai|akses|mengakses|kunjungi|menuju|klik|tekan|lewat|melalui)\s+'
+    r'(?:tab|menu|fitur|halaman)\s+["“\'*\[]*Konsultasi Ahli Gizi["”\'*\]]*',
+    re.IGNORECASE,
+)
+_TAB_DIRECTIVE_PREP_RE = re.compile(
+    r'\b(?:di|pada)\s+(?:tab|menu|fitur|halaman)\s+["“\'*\[]*Konsultasi Ahli Gizi["”\'*\]]*',
+    re.IGNORECASE,
+)
+_TAB_DIRECTIVE_PLAIN_RE = re.compile(
+    r'\b(?:tab|menu|fitur|halaman)\s+["“\'*\[]*Konsultasi Ahli Gizi["”\'*\]]*',
+    re.IGNORECASE,
+)
+
+
+def _rewrite_manual_tab_instruction(text: str) -> tuple[str, bool]:
+    """Rewrite any LLM instruction telling users to manually open the Konsultasi Ahli Gizi tab."""
+    if not text:
+        return text, False
+    updated = _TAB_DIRECTIVE_VERB_RE.sub('tekan tombol "Chat dengan Ahli Gizi" di bawah ini', text)
+    updated = _TAB_DIRECTIVE_PREP_RE.sub('melalui tombol "Chat dengan Ahli Gizi" di bawah ini', updated)
+    updated = _TAB_DIRECTIVE_PLAIN_RE.sub('tombol "Chat dengan Ahli Gizi" di bawah ini', updated)
+    return updated, updated != text
 
 
 _BAD_PERSONA_RE = re.compile(r"^\s*(?:nak|dik|sayang)\b[,!\s]", re.IGNORECASE)
@@ -256,9 +284,10 @@ class PredictionService:
             rag_context=rag_result.get("context_text", "") if rag_result.get("sources") else "",
         )
         ai_reply = cls._generate_ai_reply(router_messages)
+        ai_reply, mentioned_tab = _rewrite_manual_tab_instruction(ai_reply)
 
         # Check if clinical consultation referral is needed (word-boundary match)
-        needs_consultation = cls.detect_consultation_needed(message)
+        needs_consultation = cls.detect_consultation_needed(message) or mentioned_tab
 
         ai_sent_dt = datetime.now(timezone.utc)
         if ai_sent_dt <= user_sent_dt:

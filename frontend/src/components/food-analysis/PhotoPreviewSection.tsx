@@ -15,12 +15,12 @@ interface PhotoPreviewSectionProps {
 export function PhotoPreviewSection({ selectedImage, fileName, uploadCanvasRef, isAnalyzing, hasResult, onAnalyze, onOpenCamera, onReset }: PhotoPreviewSectionProps) {
   return (
     <div className="bg-surface-lowest border border-surface-high rounded-lg overflow-hidden">
-      <div className="relative max-h-[380px] overflow-hidden bg-inverse-surface">
-        <Image src={selectedImage} alt="Food preview" width={800} height={320} unoptimized className="w-full h-[320px] object-cover block" />
+      <div className="relative max-h-95 overflow-hidden bg-inverse-surface">
+        <Image src={selectedImage} alt="Food preview" width={800} height={320} unoptimized className="w-full h-80 object-cover block" />
         <canvas ref={uploadCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
         {isAnalyzing && (
           <div className="absolute inset-0 bg-inverse-surface/60 flex flex-col items-center justify-center gap-3">
-            <div className="w-4/5 h-0.5 bg-gradient-to-r from-transparent via-primary-fixed-dim to-transparent absolute animate-[scanMove_2s_ease-in-out_infinite]" />
+            <div className="w-4/5 h-0.5 bg-linear-to-r from-transparent via-primary-fixed-dim to-transparent absolute animate-[scanMove_2s_ease-in-out_infinite]" />
             <span className="text-white font-mono text-xs font-semibold px-4 py-1.5 bg-black/55 rounded-full backdrop-blur-xs">Menganalisis YOLO...</span>
           </div>
         )}

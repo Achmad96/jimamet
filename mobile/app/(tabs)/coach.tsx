@@ -19,7 +19,9 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
 import { AnimatedSegmentedTabs, AnimatedSwitchPanel } from '@/components/AnimatedSegmentedTabs';
+import { AppModal } from '@/components/AppModal';
 import { showDialog } from '@/components/AppDialog';
+import { PrimaryButton } from '@/components/PrimaryButton';
 import {
   apiListCoachSessions,
   apiCreateCoachSession,
@@ -40,6 +42,8 @@ import {
   formatDateTimeWib,
   formatTime,
   getConsultationStatusMeta,
+  hasConsultationIntent,
+  sanitizeCoachReply,
 } from '@/components/coach/types';
 import { SessionHistoryModal } from '@/components/coach/SessionHistoryModal';
 import { ConsultationRoom } from '@/components/coach/ConsultationRoom';
@@ -157,7 +161,10 @@ export default function CoachScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
   const [referringId, setReferringId] = useState<string | null>(null);
-  const [referredIds, setReferredIds] = useState<Record<string, boolean>>({});
+  const [referredIds, setReferredIds] = useState<Record<string, string>>({});
+  const [newConsultModalVisible, setNewConsultModalVisible] = useState(false);
+  const [newConsultMessage, setNewConsultMessage] = useState('');
+  const [creatingConsultation, setCreatingConsultation] = useState(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const activeSessionRef = useRef<string | null>(null);
   const sessionsRef = useRef<CoachSessionItem[]>([]);
@@ -456,7 +463,13 @@ export default function CoachScreen() {
   };
 
   const handleReferToNutritionist = async (msgId: string, aiMessage: string) => {
-    if (referringId || referredIds[msgId]) return;
+    const existingConsulId = referredIds[msgId];
+    if (existingConsulId) {
+      setViewMode('consultation');
+      setSelectedConsultationId(existingConsulId);
+      return;
+    }
+    if (referringId) return;
     try {
       setReferringId(msgId);
       const msgIndex = messages.findIndex((m) => m.id === msgId);
@@ -467,15 +480,16 @@ export default function CoachScreen() {
           break;
         }
       }
-      const pesanRujukan = buildReferralMessage(userComplaint, aiMessage);
+      const pesanRujukan = buildReferralMessage(userComplaint, sanitizeCoachReply(aiMessage));
       const res = await apiCreateConsultation(pesanRujukan);
       if (res.ok && res.data?.id) {
-        const consulId = res.data.id;
-        setReferredIds((prev) => ({ ...prev, [msgId]: true }));
+        const consulId = String(res.data.id);
+        setReferredIds((prev) => ({ ...prev, [msgId]: consulId }));
 
         await apiSendChat(
           consulId,
-          'Halo Ahli Gizi, saya diarahkan oleh NutriCoach AI untuk berkonsultasi mengenai kondisi nutrisi saya.'
+          userComplaint?.trim() ||
+            'Halo Ahli Gizi, saya ingin berkonsultasi mengenai pola makan dan kondisi nutrisi saya.'
         ).catch(() => {});
 
         const consulRes = await apiListConsultations();
@@ -487,12 +501,6 @@ export default function CoachScreen() {
 
         setViewMode('consultation');
         setSelectedConsultationId(consulId);
-
-        showDialog({
-          title: 'Konsultasi Terhubung',
-          message: 'Permintaan Anda telah diteruskan ke Ahli Gizi klinis dan ruang obrolan langsung telah dibuka.',
-          tone: 'success',
-        });
       } else {
         showDialog({
           title: 'Error',
@@ -504,6 +512,53 @@ export default function CoachScreen() {
       showDialog({ title: 'Error', message: 'Gagal mengajukan rujukan konsultasi.', tone: 'danger' });
     } finally {
       setReferringId(null);
+    }
+  };
+
+  const handleCreateDirectConsultation = async () => {
+    const topic = newConsultMessage.trim();
+    if (!topic) {
+      showDialog({
+        title: 'Isi Topik Konsultasi',
+        message: 'Tuliskan singkat keluhan atau pertanyaan gizi yang ingin Anda konsultasikan.',
+        tone: 'warning',
+      });
+      return;
+    }
+    if (creatingConsultation) return;
+    setCreatingConsultation(true);
+    try {
+      const res = await apiCreateConsultation(topic);
+      if (res.ok && res.data?.id) {
+        const consulId = String(res.data.id);
+        await apiSendChat(consulId, topic).catch(() => {});
+
+        const consulRes = await apiListConsultations();
+        if (consulRes.ok && Array.isArray(consulRes.data)) {
+          setConsultations(consulRes.data);
+        } else {
+          setConsultations((prev) => [res.data, ...prev]);
+        }
+
+        setNewConsultMessage('');
+        setNewConsultModalVisible(false);
+        setViewMode('consultation');
+        setSelectedConsultationId(consulId);
+      } else {
+        showDialog({
+          title: 'Error',
+          message: res.data?.error || 'Gagal membuat sesi konsultasi baru.',
+          tone: 'danger',
+        });
+      }
+    } catch {
+      showDialog({
+        title: 'Koneksi Error',
+        message: 'Gagal terhubung ke server saat membuat konsultasi.',
+        tone: 'danger',
+      });
+    } finally {
+      setCreatingConsultation(false);
     }
   };
 
@@ -568,7 +623,7 @@ export default function CoachScreen() {
         <View style={styles.headerTopRow}>
           <Text style={styles.headerTitle}>NutriCoach AI</Text>
 
-          {viewMode === 'coach' && (
+          {viewMode === 'coach' ? (
             <View style={styles.headerActions}>
               <TouchableOpacity
                 style={styles.historyBtn}
@@ -593,7 +648,18 @@ export default function CoachScreen() {
                 <Text style={styles.newChatBtnText}>Chat Baru</Text>
               </TouchableOpacity>
             </View>
-          )}
+          ) : !selectedConsultation ? (
+            <TouchableOpacity
+              style={styles.newChatBtn}
+              onPress={() => setNewConsultModalVisible(true)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Tambah konsultasi ahli gizi baru"
+            >
+              <Feather name="plus" size={15} color={Colors.primary} />
+              <Text style={styles.newChatBtnText}>Konsultasi</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <Text style={styles.headerSubtitle}>Konsultasi gizi berbasis AI klinis & rujukan ahli gizi.</Text>
@@ -636,8 +702,22 @@ export default function CoachScreen() {
                 <ActivityIndicator size="small" color={Colors.primary} />
               </View>
             ) : (
-              messages.map((item) => {
+              messages.map((item, idx) => {
                 const isUser = item.sender === 'user';
+                let prevUserMsg: string | undefined;
+                if (!isUser) {
+                  for (let i = idx - 1; i >= 0; i -= 1) {
+                    if (messages[i].sender === 'user') {
+                      prevUserMsg = messages[i].message;
+                      break;
+                    }
+                  }
+                }
+                const showConsultationCta =
+                  !isUser &&
+                  item.id !== 'welcome' &&
+                  (Boolean(item.needs_consultation) || hasConsultationIntent(prevUserMsg, item.message));
+                const displayMessage = isUser ? item.message : sanitizeCoachReply(item.message);
                 const alreadyReferred = Boolean(referredIds[item.id]);
                 const isReferring = referringId === item.id;
                 return (
@@ -653,54 +733,52 @@ export default function CoachScreen() {
 
                     <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleAi]}>
                       {!isUser && <Text style={styles.bubbleAuthor}>NutriCoach AI</Text>}
-                      {renderFormattedText(item.message, isUser)}
+                      {renderFormattedText(displayMessage, isUser)}
 
-                      {item.needs_consultation && !isUser && (
-                        <View style={styles.referralCard}>
-                          <View style={styles.referralTop}>
-                            <Feather name="alert-triangle" size={16} color={Colors.warning} />
-                            <Text style={styles.referralTitle}>Rujukan Ahli Gizi Diperlukan</Text>
-                          </View>
-                          <Text style={styles.referralText}>
-                            Berdasarkan analisis keluhan klinis Anda, disarankan konsultasi langsung dengan Ahli Gizi.
-                          </Text>
-                          <TouchableOpacity
+                      {showConsultationCta && (
+                        <TouchableOpacity
+                          style={[
+                            styles.consultCtaButton,
+                            alreadyReferred && styles.referButtonDone,
+                            referringId !== null && !alreadyReferred && styles.referButtonDisabled,
+                          ]}
+                          onPress={() => handleReferToNutritionist(item.id, item.message)}
+                          activeOpacity={0.85}
+                          disabled={referringId !== null && !alreadyReferred}
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            alreadyReferred ? 'Buka chat dengan Ahli Gizi' : 'Chat dengan Ahli Gizi'
+                          }
+                        >
+                          {isReferring ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <Feather
+                              name={alreadyReferred ? 'check-circle' : 'message-circle'}
+                              size={15}
+                              color={alreadyReferred ? Colors.primary : '#FFFFFF'}
+                            />
+                          )}
+                          <Text
                             style={[
-                              styles.referButton,
-                              alreadyReferred && styles.referButtonDone,
-                              (referringId !== null || alreadyReferred) && styles.referButtonDisabled,
+                              styles.referButtonText,
+                              alreadyReferred && styles.referButtonTextDone,
                             ]}
-                            onPress={() => handleReferToNutritionist(item.id, item.message)}
-                            activeOpacity={0.85}
-                            disabled={referringId !== null || alreadyReferred}
-                            accessibilityRole="button"
-                            accessibilityLabel={
-                              alreadyReferred ? 'Sudah dirujuk ke Ahli Gizi' : 'Hubungkan ke Ahli Gizi'
-                            }
                           >
-                            {isReferring ? (
-                              <ActivityIndicator size="small" color="#FFFFFF" />
-                            ) : (
-                              <Feather
-                                name={alreadyReferred ? 'check-circle' : 'user-check'}
-                                size={15}
-                                color={alreadyReferred ? Colors.primary : '#FFFFFF'}
-                              />
-                            )}
-                            <Text
-                              style={[
-                                styles.referButtonText,
-                                alreadyReferred && styles.referButtonTextDone,
-                              ]}
-                            >
-                              {isReferring
-                                ? 'Menghubungkan...'
-                                : alreadyReferred
-                                ? 'Sudah Dirujuk ke Ahli Gizi'
-                                : 'Hubungkan ke Ahli Gizi'}
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
+                            {isReferring
+                              ? 'Menghubungkan ke Ahli Gizi...'
+                              : alreadyReferred
+                              ? 'Buka Chat Ahli Gizi'
+                              : 'Chat dengan Ahli Gizi'}
+                          </Text>
+                          {!isReferring && (
+                            <Feather
+                              name="arrow-right"
+                              size={14}
+                              color={alreadyReferred ? Colors.primary : '#FFFFFF'}
+                            />
+                          )}
+                        </TouchableOpacity>
                       )}
 
                       <Text style={[styles.bubbleTime, isUser ? styles.bubbleTimeUser : styles.bubbleTimeAi]}>
@@ -891,10 +969,16 @@ export default function CoachScreen() {
               <View style={styles.emptyIconCircle}>
                 <Feather name="user-check" size={28} color={Colors.primary} />
               </View>
-              <Text style={styles.emptyConsultationTitle}>Belum Ada Rujukan Konsultasi</Text>
+              <Text style={styles.emptyConsultationTitle}>Belum Ada Konsultasi</Text>
               <Text style={styles.emptyConsultationSubtitle}>
-                Jika hasil chat Anda memerlukan tindak lanjut medis, tombol rujukan ke Ahli Gizi akan muncul di sini.
+                Mulai obrolan langsung dengan Ahli Gizi klinis untuk membahas keluhan atau target nutrisi Anda.
               </Text>
+              <PrimaryButton
+                label="Mulai Konsultasi"
+                icon="plus"
+                onPress={() => setNewConsultModalVisible(true)}
+                style={styles.emptyStartBtn}
+              />
             </View>
           ) : null}
         </ScrollView>
@@ -912,6 +996,68 @@ export default function CoachScreen() {
         onDeleteSession={handleDeleteSession}
         onCreateNewSession={() => createNewSession(false)}
       />
+
+      <AppModal
+        visible={newConsultModalVisible}
+        onClose={() => {
+          if (!creatingConsultation) setNewConsultModalVisible(false);
+        }}
+        backdropAccessibilityLabel="Tutup form konsultasi baru"
+      >
+        <View style={styles.newConsultCard}>
+          <View style={styles.newConsultHeader}>
+            <View style={styles.newConsultTitleRow}>
+              <View style={styles.newConsultIconCircle}>
+                <Feather name="user-check" size={16} color={Colors.primary} />
+              </View>
+              <Text style={styles.newConsultTitle}>Konsultasi Ahli Gizi</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setNewConsultModalVisible(false)}
+              disabled={creatingConsultation}
+              style={styles.newConsultCloseBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Tutup"
+            >
+              <Feather name="x" size={20} color={Colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          <Text style={styles.newConsultSub}>
+            Ceritakan keluhan, kondisi kesehatan, atau target gizi yang ingin Anda diskusikan dengan Ahli Gizi.
+          </Text>
+
+          <TextInput
+            style={styles.newConsultInput}
+            placeholder="Contoh: Saya ingin mengatur pola makan harian untuk menurunkan berat badan dengan aman..."
+            placeholderTextColor={Colors.textMuted}
+            accessibilityLabel="Topik atau keluhan konsultasi"
+            value={newConsultMessage}
+            onChangeText={setNewConsultMessage}
+            multiline
+            maxLength={1500}
+            textAlignVertical="top"
+          />
+
+          <View style={styles.newConsultActions}>
+            <TouchableOpacity
+              style={styles.newConsultCancelBtn}
+              onPress={() => setNewConsultModalVisible(false)}
+              disabled={creatingConsultation}
+              accessibilityRole="button"
+            >
+              <Text style={styles.newConsultCancelText}>Batal</Text>
+            </TouchableOpacity>
+            <PrimaryButton
+              label="Mulai Chat"
+              icon="send"
+              loading={creatingConsultation}
+              onPress={handleCreateDirectConsultation}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </View>
+      </AppModal>
     </KeyboardAvoidingView>
   );
 }
@@ -1088,43 +1234,6 @@ const styles = StyleSheet.create({
   },
   bubbleTimeAi: {
     color: Colors.textMuted,
-  },
-  referralCard: {
-    marginTop: 8,
-    padding: 12,
-    borderRadius: 10,
-    backgroundColor: Colors.warningContainer,
-    borderWidth: 1,
-    borderColor: Colors.warningBorder,
-    gap: 8,
-  },
-  referralTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  referralTitle: {
-    flexShrink: 1,
-    fontSize: 13,
-    fontFamily: Fonts.semiBold,
-    color: Colors.warning,
-  },
-  referralText: {
-    fontSize: 12,
-    fontFamily: Fonts.regular,
-    color: Colors.warning,
-    lineHeight: 18,
-  },
-  referButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    minHeight: 44,
-    borderRadius: 10,
   },
   referButtonDone: {
     backgroundColor: Colors.primaryLight,
@@ -1368,5 +1477,97 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     textAlign: 'center',
     lineHeight: 19,
+  },
+  emptyStartBtn: {
+    marginTop: 8,
+    width: '100%',
+  },
+  consultCtaButton: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: Colors.primary,
+    borderRadius: 10,
+    minHeight: 44,
+    paddingHorizontal: 14,
+  },
+  newConsultCard: {
+    backgroundColor: Colors.surfaceCard,
+    borderRadius: 16,
+    padding: 20,
+    gap: 12,
+  },
+  newConsultHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  newConsultTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  newConsultIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newConsultTitle: {
+    fontSize: 16,
+    fontFamily: Fonts.semiBold,
+    color: Colors.text,
+  },
+  newConsultCloseBtn: {
+    width: 44,
+    height: 44,
+    marginRight: -8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newConsultSub: {
+    fontSize: 13,
+    fontFamily: Fonts.regular,
+    color: Colors.textMuted,
+    lineHeight: 19,
+  },
+  newConsultInput: {
+    minHeight: 104,
+    maxHeight: 160,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    fontFamily: Fonts.regular,
+    color: Colors.text,
+    lineHeight: 20,
+  },
+  newConsultActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  newConsultCancelBtn: {
+    minHeight: 52,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newConsultCancelText: {
+    fontSize: 14,
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
   },
 });

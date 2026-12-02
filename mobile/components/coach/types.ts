@@ -73,6 +73,34 @@ export function buildReferralMessage(userComplaint: string | undefined, aiReply:
   return `Rujukan NutriCoach: ${truncateAtWordBoundary(cleanAi, 800)}`;
 }
 
+const CONSULTATION_INTENT_RE =
+  /\b(?:ahli gizi|nutritionist|nutrisionis|dokter gizi|dietisien|dietitian|konsultasi|konsul|rujuk|rujukan|chat (?:dengan |sama )?ahli|ngobrol (?:dengan |sama )?ahli|hubungi ahli|bicara (?:dengan |sama )?ahli|berbicara dengan ahli)\b/i;
+
+const MANUAL_TAB_VERB_RE =
+  /\b(?:buka|membuka|masuk ke|pilih|memilih|gunakan|menggunakan|pakai|memakai|akses|mengakses|kunjungi|menuju|klik|tekan|lewat|melalui)\s+(?:tab|menu|fitur|halaman)\s+["“'*[\]]*Konsultasi Ahli Gizi["”'*[\]]*/gi;
+const MANUAL_TAB_PREP_RE =
+  /\b(?:di|pada)\s+(?:tab|menu|fitur|halaman)\s+["“'*[\]]*Konsultasi Ahli Gizi["”'*[\]]*/gi;
+const MANUAL_TAB_PLAIN_RE =
+  /\b(?:tab|menu|fitur|halaman)\s+["“'*[\]]*Konsultasi Ahli Gizi["”'*[\]]*/gi;
+
+export function hasConsultationIntent(userMessage?: string, aiReply?: string): boolean {
+  if (userMessage && CONSULTATION_INTENT_RE.test(userMessage)) return true;
+  if (aiReply && MANUAL_TAB_PLAIN_RE.test(aiReply)) {
+    MANUAL_TAB_PLAIN_RE.lastIndex = 0;
+    return true;
+  }
+  MANUAL_TAB_PLAIN_RE.lastIndex = 0;
+  return false;
+}
+
+export function sanitizeCoachReply(reply: string): string {
+  if (!reply) return reply;
+  return reply
+    .replace(MANUAL_TAB_VERB_RE, 'tekan tombol "Chat dengan Ahli Gizi" di bawah ini')
+    .replace(MANUAL_TAB_PREP_RE, 'melalui tombol "Chat dengan Ahli Gizi" di bawah ini')
+    .replace(MANUAL_TAB_PLAIN_RE, 'tombol "Chat dengan Ahli Gizi" di bawah ini');
+}
+
 export function formatConsultationPreview(raw?: string): string {
   if (!raw) return 'Konsultasi rujukan NutriCoach AI';
   let text = raw.replace(/\r\n/g, '\n').trim();
