@@ -11,8 +11,6 @@ import { NutritionResultCard } from "./NutritionResultCard";
 import { AnalysisStatusState } from "./AnalysisStatusState";
 import { ManualFoodPanel } from "./ManualFoodPanel";
 
-const PORTION_PRESETS = [50, 100, 150, 200, 250];
-
 export function FoodAnalysisClient() {
   const {
     camera,
@@ -20,9 +18,10 @@ export function FoodAnalysisClient() {
     inputMode,
     switchInputMode,
     selectedCatalogFood,
-    manualGrams,
     selectCatalogFood,
-    updateManualGrams,
+    portionGrams,
+    basePortionGrams,
+    updatePortionGrams,
     selectedImage,
     fileName,
     isAnalyzing,
@@ -89,54 +88,10 @@ export function FoodAnalysisClient() {
            ═══════════════════════════════════════════════════ */}
         <div className="flex flex-col gap-4">
           {inputMode === "manual" ? (
-            <>
-              <ManualFoodPanel
-                selectedFoodId={selectedCatalogFood?.id ?? null}
-                onSelectFood={selectCatalogFood}
-              />
-
-              {selectedCatalogFood && (
-                <div className="flex flex-col gap-3 rounded-xl border border-primary/25 bg-surface-lowest p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="manual-portion-grams" className="font-headline text-sm font-bold text-on-surface">
-                      Sesuaikan Berat Porsi (gram)
-                    </label>
-                    <span className="font-mono text-xs font-semibold text-primary">
-                      Standar: {selectedCatalogFood.serving_grams || 100}g
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <input
-                      id="manual-portion-grams"
-                      type="number"
-                      min={10}
-                      max={2000}
-                      step={5}
-                      value={manualGrams}
-                      onChange={(e) => updateManualGrams(Number(e.target.value))}
-                      className="w-28 rounded-md border border-surface-high bg-surface-low px-3 py-2 font-mono text-sm font-semibold text-on-surface outline-none focus:border-primary focus:bg-surface-lowest"
-                    />
-                    <span className="text-xs text-on-surface-variant">gram</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {PORTION_PRESETS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => updateManualGrams(preset)}
-                        className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
-                          manualGrams === preset
-                            ? "bg-primary text-on-primary"
-                            : "border border-surface-high bg-surface-low text-on-surface-variant hover:bg-surface-high hover:text-on-surface"
-                        }`}
-                      >
-                        {preset}g
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
+            <ManualFoodPanel
+              selectedFoodId={selectedCatalogFood?.id ?? null}
+              onSelectFood={selectCatalogFood}
+            />
           ) : (
             <>
               <input
@@ -261,6 +216,9 @@ export function FoodAnalysisClient() {
           {result && (
             <NutritionResultCard
               result={result}
+              portionGrams={portionGrams}
+              basePortionGrams={basePortionGrams}
+              onPortionChange={updatePortionGrams}
               saveStatus={saveStatus}
               onSave={saveToHistory}
               onReset={resetAll}

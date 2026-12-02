@@ -297,6 +297,17 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             self.assertEqual(mock_coach.call_args[0][1]["order"], "sent_at.desc")
             self.assertEqual([m["id"] for m in coach_msgs], ["m1", "m2", "m3"])
 
+        # Tied timestamps (legacy batch inserts) must always keep user prompt before AI reply
+        tied_desc_rows = [
+            {"id": "u2", "sender": "user", "sent_at": "2026-12-02T14:44:10.123456+00:00"},
+            {"id": "a2", "sender": "ai", "sent_at": "2026-12-02T14:44:10.123456+00:00"},
+            {"id": "u1", "sender": "user", "sent_at": "2026-12-02T14:43:05.000000+00:00"},
+            {"id": "a1", "sender": "ai", "sent_at": "2026-12-02T14:43:05.000000+00:00"},
+        ]
+        with patch("api.models.coach_message_model.supabase.select", return_value=tied_desc_rows):
+            ordered_tied = CoachMessageModel.find_by_session("sess-1", limit=200)
+            self.assertEqual([m["id"] for m in ordered_tied], ["u1", "a1", "u2", "a2"])
+
         with patch("api.models.consultation_message_model.supabase.select", return_value=desc_rows) as mock_cons:
             cons_msgs = ConsultationMessageModel.find_by_consultation("cons-1", limit=200)
             self.assertEqual(mock_cons.call_args[0][1]["order"], "sent_at.desc")
@@ -531,6 +542,96 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         mock_del.assert_called_once_with(SAMPLE_UUID, "user-a")
         mock_img_del.assert_called_once_with("img-99", "user-a")
 
+    @patch("api.services.analysis_service.FoodRecordModel.update")
+    @patch("api.services.analysis_service.FoodRecordModel.find_by_id_and_user")
+    def test_update_food_record_enforces_ownership_validation_and_updates(
+        self, mock_find, mock_update
+    ):
+        # Nutritionist cannot edit patient food logs
+        self.client.force_authenticate(user=self.nutritionist)
+        forbid = self.client.patch(
+            f"/api/food/{SAMPLE_UUID}/update/",
+            {"food_name": "Nasi", "calories": 250},
+            format="json",
+        )
+        self.assertEqual(forbid.status_code, 403)
+
+        self.client.force_authenticate(user=self.patient_a)
+
+        # Missing / another user's record -> 404
+        mock_find.return_value = None
+        missing = self.client.patch(
+            f"/api/food/{SAMPLE_UUID}/update/",
+            {"food_name": "Nasi", "calories": 250},
+            format="json",
+        )
+        self.assertEqual(missing.status_code, 404)
+        mock_update.assert_not_called()
+
+        mock_find.return_value = {
+            "id": SAMPLE_UUID,
+            "user_id": "user-a",
+            "food_name": "Nasi Goreng",
+            "calories": 400,
+            "recorded_at": "2026-11-28T05:00:00Z",
+        }
+
+        # Validation: empty name or negative calories -> 400
+        bad_name = self.client.patch(
+            f"/api/food/{SAMPLE_UUID}/update/",
+            {"food_name": "   "},
+            format="json",
+        )
+        self.assertEqual(bad_name.status_code, 400)
+        bad_cal = self.client.patch(
+            f"/api/food/{SAMPLE_UUID}/update/",
+            {"calories": -10},
+            format="json",
+        )
+        self.assertEqual(bad_cal.status_code, 400)
+        empty_patch = self.client.patch(
+            f"/api/food/{SAMPLE_UUID}/update/",
+            {},
+            format="json",
+        )
+        self.assertEqual(empty_patch.status_code, 400)
+        mock_update.assert_not_called()
+
+        # Valid update -> 200 and ignores disallowed fields like user_id
+        mock_update.return_value = {
+            "id": SAMPLE_UUID,
+            "user_id": "user-a",
+            "food_name": "Nasi Goreng Spesial",
+            "calories": 520.0,
+            "protein": 18.5,
+            "carbs": 65.0,
+            "fat": 20.0,
+            "fiber": 3.5,
+            "sugar": 4.0,
+            "recorded_at": "2026-11-28T05:00:00Z",
+        }
+        ok = self.client.patch(
+            f"/api/food/{SAMPLE_UUID}/update/",
+            {
+                "food_name": "Nasi Goreng Spesial",
+                "calories": 520,
+                "protein": 18.5,
+                "carbs": 65,
+                "fat": 20,
+                "fiber": 3.5,
+                "sugar": 4,
+                "user_id": "attacker",
+            },
+            format="json",
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.data["food_name"], "Nasi Goreng Spesial")
+        self.assertEqual(ok.data["calories"], 520.0)
+        called_updates = mock_update.call_args[0][2]
+        self.assertNotIn("user_id", called_updates)
+        self.assertEqual(called_updates["food_name"], "Nasi Goreng Spesial")
+        self.assertEqual(called_updates["calories"], 520.0)
+
     # ── PredictionService.chat returns full session & batch-inserts ──
     @patch("api.services.prediction_service.CoachSessionModel.update")
     @patch("api.services.prediction_service.CoachMessageModel.create_many")
@@ -557,6 +658,8 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(len(batch_rows), 2)
         # PostgREST batch INSERT rejects rows with mismatched key sets
         self.assertEqual(set(batch_rows[0].keys()), set(batch_rows[1].keys()))
+        # User prompt must always have a strictly earlier timestamp than the AI reply
+        self.assertLess(batch_rows[0]["sent_at"], batch_rows[1]["sent_at"])
 
     @patch("api.services.prediction_service.CoachSessionModel.update")
     @patch("api.services.prediction_service.CoachMessageModel.create_many")
@@ -727,6 +830,10 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
             "saya ibu menyusui, butuh berapa kalori?",
             "apakah makanan ini aman untuk penyakit hati dan liver?",
             "saya sering nyeri dada dan sesak napas",
+            "Saya ingin konsultasi dengan ahli gizi",
+            "Bisa chat dengan nutritionist?",
+            "Saya mau konsul gizi langsung",
+            "Saya ingin tanya dokter gizi",
         ]:
             self.assertTrue(
                 PredictionService.detect_consultation_needed(clinical),

@@ -6,11 +6,24 @@ export interface NutrientResult {
   color: string;
 }
 
+export interface BaseNutrition {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+  sugar: number;
+  servingGrams: number;
+  servingUnit: string;
+}
+
 export interface AnalysisResult {
   foodName: string;
   confidence: number;
   calories: number;
   portion: string;
+  portionGrams: number;
+  baseNutrition: BaseNutrition;
   nutrients: NutrientResult[];
   tags: string[];
   recommendation: string;

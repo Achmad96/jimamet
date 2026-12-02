@@ -72,6 +72,29 @@ def create_food_record(request):
         return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated, IsPatientUser])
+@throttle_classes([FoodCreateRateThrottle])
+def update_food_record(request, record_id):
+    """Update an existing food consumption record owned by the current user."""
+    if not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        result = AnalysisService.update_food_record(
+            request.user.id,
+            str(record_id),
+            request.data,
+        )
+        return Response(result, status=status.HTTP_200_OK)
+    except LookupError as e:
+        return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    except ValueError as e:
+        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        logger.exception("update_food_record failed")
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated, IsPatientUser])
 def delete_food_record(request, record_id):

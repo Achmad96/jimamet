@@ -7,8 +7,11 @@ import {
   drawDetections,
 } from "@/lib/food-detection";
 import {
+  MAX_PORTION_GRAMS,
+  MIN_PORTION_GRAMS,
   buildAnalysisResultFromCatalog,
   buildAnalysisResultFromDetection,
+  scaleAnalysisResultByGrams,
 } from "@/lib/food-analysis-utils";
 import { type CatalogFoodItem, apiCreateFoodRecord, apiDetectFood } from "@/lib/api";
 
@@ -18,7 +21,6 @@ export function useFoodAnalysis() {
 
   const [inputMode, setInputMode] = useState<"ai" | "manual">("ai");
   const [selectedCatalogFood, setSelectedCatalogFood] = useState<CatalogFoodItem | null>(null);
-  const [manualGrams, setManualGrams] = useState<number>(100);
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -27,18 +29,39 @@ export function useFoodAnalysis() {
   const [uploadDetections, setUploadDetections] = useState<DetectionBox[]>([]);
   const [dragActive, setDragActive] = useState(false);
 
-  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [baseResult, setBaseResult] = useState<AnalysisResult | null>(null);
+  const [portionGrams, setPortionGrams] = useState<number>(100);
   const [saveStatus, setSaveStatus] = useState<"" | "saving" | "saved">("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraCaptureInputRef = useRef<HTMLInputElement>(null);
   const uploadCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Derived calculations using useMemo
+  // Derived scaled result — single source of truth for both AI detection & manual catalog
+  const result = useMemo(
+    () => (baseResult ? scaleAnalysisResultByGrams(baseResult, portionGrams) : null),
+    [baseResult, portionGrams]
+  );
+
+  const basePortionGrams = baseResult?.baseNutrition.servingGrams ?? 100;
+
   const topUploadDetection = useMemo(() => {
     if (uploadDetections.length === 0) return null;
     return [...uploadDetections].sort((a, b) => b.confidence - a.confidence)[0];
   }, [uploadDetections]);
+
+  const applyBaseResult = useCallback((next: AnalysisResult) => {
+    setBaseResult(next);
+    setPortionGrams(next.portionGrams);
+    setSaveStatus("");
+  }, []);
+
+  const updatePortionGrams = useCallback((grams: number) => {
+    if (!Number.isFinite(grams)) return;
+    const clamped = Math.max(MIN_PORTION_GRAMS, Math.min(MAX_PORTION_GRAMS, Math.round(grams)));
+    setPortionGrams(clamped);
+    setSaveStatus("");
+  }, []);
 
   const resetAll = useCallback(() => {
     camera.stopCameraStream();
@@ -48,8 +71,8 @@ export function useFoodAnalysis() {
     setSelectedFile(null);
     setFileName("");
     setSelectedCatalogFood(null);
-    setManualGrams(100);
-    setResult(null);
+    setBaseResult(null);
+    setPortionGrams(100);
     setSaveStatus("");
     setUploadDetections([]);
   }, [camera, video]);
@@ -65,32 +88,20 @@ export function useFoodAnalysis() {
       setFileName("");
       setUploadDetections([]);
       setSelectedCatalogFood(null);
-      setManualGrams(100);
-      setResult(null);
+      setBaseResult(null);
+      setPortionGrams(100);
       setSaveStatus("");
       setInputMode(mode);
     },
     [inputMode, camera, video]
   );
 
-  const selectCatalogFood = useCallback((item: CatalogFoodItem) => {
-    const defaultGrams = Math.max(10, Math.round(item.serving_grams || 100));
-    setSelectedCatalogFood(item);
-    setManualGrams(defaultGrams);
-    setSaveStatus("");
-    setResult(buildAnalysisResultFromCatalog(item, defaultGrams));
-  }, []);
-
-  const updateManualGrams = useCallback(
-    (grams: number) => {
-      const clamped = Math.max(10, Math.min(2000, Math.round(grams || 10)));
-      setManualGrams(clamped);
-      setSaveStatus("");
-      if (selectedCatalogFood) {
-        setResult(buildAnalysisResultFromCatalog(selectedCatalogFood, clamped));
-      }
+  const selectCatalogFood = useCallback(
+    (item: CatalogFoodItem) => {
+      setSelectedCatalogFood(item);
+      applyBaseResult(buildAnalysisResultFromCatalog(item));
     },
-    [selectedCatalogFood]
+    [applyBaseResult]
   );
 
   const handleFile = useCallback(
@@ -104,7 +115,8 @@ export function useFoodAnalysis() {
         const reader = new FileReader();
         reader.onload = (e) => {
           setSelectedImage(e.target?.result as string);
-          setResult(null);
+          setBaseResult(null);
+          setSaveStatus("");
           setUploadDetections([]);
         };
         reader.readAsDataURL(file);
@@ -114,7 +126,8 @@ export function useFoodAnalysis() {
         setSelectedImage(null);
         setSelectedFile(null);
         setUploadDetections([]);
-        setResult(null);
+        setBaseResult(null);
+        setSaveStatus("");
         video.handleVideoFile(file);
       }
     },
@@ -133,7 +146,7 @@ export function useFoodAnalysis() {
   const analyzeImage = useCallback(async () => {
     if (!selectedFile) return;
     setIsAnalyzing(true);
-    setResult(null);
+    setBaseResult(null);
     setUploadDetections([]);
 
     try {
@@ -151,7 +164,7 @@ export function useFoodAnalysis() {
         setUploadDetections(predictions);
 
         const top = [...predictions].sort((a, b) => b.confidence - a.confidence)[0];
-        setResult(buildAnalysisResultFromDetection(top));
+        applyBaseResult(buildAnalysisResultFromDetection(top));
 
         if (uploadCanvasRef.current) {
           drawDetections(uploadCanvasRef.current, predictions, top.food_name);
@@ -167,7 +180,7 @@ export function useFoodAnalysis() {
     } finally {
       setIsAnalyzing(false);
     }
-  }, [selectedFile]);
+  }, [selectedFile, applyBaseResult]);
 
   const captureCameraSnapshot = useCallback(() => {
     const snap = camera.captureCameraSnapshot();
@@ -177,7 +190,7 @@ export function useFoodAnalysis() {
     setFileName("Snapshot Kamera");
 
     if (snap.topDetection) {
-      setResult(buildAnalysisResultFromDetection(snap.topDetection));
+      applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));
       const currentDets = snap.detections;
       setTimeout(() => {
         if (uploadCanvasRef.current) {
@@ -191,7 +204,7 @@ export function useFoodAnalysis() {
     } else {
       alert("Tidak ada makanan yang terdeteksi pada frame ini. Coba arahkan kamera lebih dekat.");
     }
-  }, [camera]);
+  }, [camera, applyBaseResult]);
 
   const captureVideoFrame = useCallback(() => {
     const snap = video.captureVideoFrame();
@@ -200,17 +213,17 @@ export function useFoodAnalysis() {
     setSelectedImage(snap.snapshotUrl);
 
     if (snap.topDetection) {
-      setResult(buildAnalysisResultFromDetection(snap.topDetection));
+      applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));
     } else {
       alert("Tidak ada makanan terdeteksi pada detik video ini. Coba geser ke frame lain.");
     }
-  }, [video]);
+  }, [video, applyBaseResult]);
 
   const scanEntireVideo = useCallback(async () => {
     const report = await video.scanEntireVideo();
     if (report && report.summary && report.summary.length > 0) {
       const first = report.summary[0];
-      setResult(
+      applyBaseResult(
         buildAnalysisResultFromDetection({
           class_id: 0,
           raw_label: first.raw_label,
@@ -222,7 +235,7 @@ export function useFoodAnalysis() {
         })
       );
     }
-  }, [video]);
+  }, [video, applyBaseResult]);
 
   const saveToHistory = useCallback(async () => {
     if (!result) return;
@@ -249,9 +262,10 @@ export function useFoodAnalysis() {
     inputMode,
     switchInputMode,
     selectedCatalogFood,
-    manualGrams,
     selectCatalogFood,
-    updateManualGrams,
+    portionGrams,
+    basePortionGrams,
+    updatePortionGrams,
     selectedImage,
     selectedFile,
     fileName,

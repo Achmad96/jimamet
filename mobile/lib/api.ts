@@ -60,6 +60,20 @@ export function onUnauthorized(fn: () => void) {
     unauthorizedListeners.delete(fn);
   };
 }
+
+// Auth state listeners so root layout's Stack.Protected stays in sync with login/register/logout
+const authStateListeners = new Set<(authenticated: boolean) => void>();
+export function onAuthStateChange(fn: (authenticated: boolean) => void) {
+  authStateListeners.add(fn);
+  return () => {
+    authStateListeners.delete(fn);
+  };
+}
+function notifyAuthState(authenticated: boolean) {
+  authStateListeners.forEach((fn) => {
+    try { fn(authenticated); } catch {}
+  });
+}
 async function handleUnauthorizedResponse(endpoint: string, res: Response): Promise<Response> {
   if (
     res.status === 401 &&
@@ -145,6 +159,7 @@ async function setAuthToken(token: string): Promise<void> {
   } catch (e) {
     console.warn('SecureStore setItem failed:', e);
   }
+  notifyAuthState(true);
 }
 
 async function removeAuthToken(): Promise<void> {
@@ -154,6 +169,7 @@ async function removeAuthToken(): Promise<void> {
   } catch (e) {
     console.warn('SecureStore deleteItem failed:', e);
   }
+  notifyAuthState(false);
 }
 
 // ── Base Fetch Helper ──
@@ -276,6 +292,20 @@ export async function apiLogin(data: { username: string; password: string }) {
   });
   const json = await safeJson(res);
   if (res.ok && json.token) {
+    if (json.role === 'ahli_gizi' || json.role === 'nutritionist') {
+      // Revoke issued session immediately without persisting token on mobile
+      const base = getApiBaseUrl();
+      if (base) {
+        fetch(`${base}/auth/logout/`, {
+          method: 'POST',
+          headers: { Authorization: `Token ${json.token}` },
+        }).catch(() => {});
+      }
+      return {
+        ok: false,
+        data: { error: 'Akun Ahli Gizi hanya dapat diakses melalui Portal Web Jimamet.' },
+      };
+    }
     clearMobileCache();
     await setAuthToken(json.token);
   }

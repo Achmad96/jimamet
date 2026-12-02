@@ -4,11 +4,14 @@ export interface MealRecord {
   id: string;
   date: string;
   time: string;
+  recordedAt: string;
   name: string;
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
+  fiber: number;
+  sugar: number;
   imageUrl: string | null;
 }
 
@@ -64,11 +67,14 @@ export function mapRawFoodRecords(data: unknown[]): MealRecord[] {
       id: (r.id_analysis as string) || (r.id as string) || Math.random().toString(),
       date: formatDate(rawDate),
       time: formatTime(rawDate),
+      recordedAt: rawDate,
       name: formatFoodLabel((r.nama_makanan as string) || (r.food_name as string) || "Makanan"),
-      calories: (r.kalori as number) || (r.calories as number) || 0,
-      protein: (r.protein as number) || 0,
-      carbs: (r.karbohidrat as number) || (r.carbs as number) || 0,
-      fat: (r.lemak as number) || (r.fat as number) || 0,
+      calories: Number((r.kalori as number) ?? (r.calories as number) ?? 0) || 0,
+      protein: Number((r.protein as number) ?? 0) || 0,
+      carbs: Number((r.karbohidrat as number) ?? (r.carbs as number) ?? 0) || 0,
+      fat: Number((r.lemak as number) ?? (r.fat as number) ?? 0) || 0,
+      fiber: Number((r.fiber as number) ?? 0) || 0,
+      sugar: Number((r.sugar as number) ?? 0) || 0,
       imageUrl,
     };
   });

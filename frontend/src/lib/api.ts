@@ -279,10 +279,33 @@ export async function apiListFoodRecords(params?: {
   return result;
 }
 
+export async function apiUpdateFoodRecord(
+  id: string,
+  data: {
+    food_name?: string;
+    calories?: number;
+    protein?: number;
+    carbs?: number;
+    fat?: number;
+    fiber?: number;
+    sugar?: number;
+    recorded_at?: string;
+  }
+) {
+  const res = await apiFetch(`/food/${encodeURIComponent(id)}/update/`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+  const json = await safeJson(res);
+  if (res.ok) cacheInvalidate("foodRecords", "dashboard");
+  return { ok: res.ok, data: json };
+}
+
 export async function apiDeleteFoodRecord(id: string) {
   const res = await apiFetch(`/food/${encodeURIComponent(id)}/delete/`, { method: "DELETE" });
+  const json = res.status === 204 ? null : await safeJson(res);
   if (res.ok) cacheInvalidate("foodRecords", "dashboard");
-  return { ok: res.ok };
+  return { ok: res.ok, data: json };
 }
 
 export async function apiCreateFoodRecord(data: {

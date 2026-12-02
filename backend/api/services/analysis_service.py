@@ -285,6 +285,85 @@ class AnalysisService:
         return result
 
     @classmethod
+    def update_food_record(cls, user_id, record_id, data: dict) -> dict:
+        """
+        Update an existing food consumption record owned by user_id.
+        Validates editable fields and invalidates food record & dashboard caches.
+        """
+        if not isinstance(data, dict):
+            raise ValueError("Payload JSON tidak valid.")
+
+        existing = FoodRecordModel.find_by_id_and_user(record_id, user_id)
+        if not existing:
+            raise LookupError("Record not found.")
+
+        updates: dict = {}
+
+        if "food_name" in data:
+            raw_food_name = data.get("food_name")
+            if raw_food_name is not None and not isinstance(raw_food_name, str):
+                raise ValueError("food_name harus berupa teks.")
+            food_name = (raw_food_name or "").strip()[:200]
+            if not food_name:
+                raise ValueError("Nama makanan tidak boleh kosong.")
+            updates["food_name"] = food_name
+
+        numeric_fields = (
+            ("calories", 20000.0),
+            ("protein", 5000.0),
+            ("fat", 5000.0),
+            ("carbs", 5000.0),
+            ("fiber", 5000.0),
+            ("sugar", 5000.0),
+        )
+        for field_name, max_val in numeric_fields:
+            if field_name in data and data.get(field_name) is not None:
+                updates[field_name] = _validate_nutrition_number(
+                    data.get(field_name), field_name, max_val
+                )
+
+        raw_recorded_at = (
+            data.get("recorded_at")
+            if "recorded_at" in data
+            else data.get("consumed_at")
+            if "consumed_at" in data
+            else None
+        )
+        if raw_recorded_at not in (None, ""):
+            if not isinstance(raw_recorded_at, str):
+                raise ValueError("Parameter 'recorded_at' harus berformat ISO-8601 (YYYY-MM-DD).")
+            updates["recorded_at"] = _validate_iso_date_param(raw_recorded_at, "recorded_at")
+
+        if not updates:
+            raise ValueError("Tidak ada data yang diubah.")
+
+        try:
+            with supabase.transaction():
+                result = FoodRecordModel.update(record_id, user_id, updates)
+        except RuntimeError as e:
+            if "fiber" in str(e).lower() and "fiber" in updates:
+                logger.warning("food_records.fiber column missing on live DB; retrying update without fiber.")
+                updates.pop("fiber", None)
+                if not updates:
+                    raise ValueError("Tidak ada data yang diubah.")
+                result = FoodRecordModel.update(record_id, user_id, updates)
+            else:
+                raise
+
+        if not result:
+            raise LookupError("Record not found.")
+
+        app_cache.delete(app_cache.key_food_records(user_id))
+        today = datetime.now(WIB).strftime("%Y-%m-%d")
+        app_cache.delete(app_cache.key_dashboard(user_id, today))
+        for ts in (existing.get("recorded_at", ""), result.get("recorded_at", "")):
+            meal_date = cls._get_local_date_str(ts)
+            if meal_date and meal_date != today:
+                app_cache.delete(app_cache.key_dashboard(user_id, meal_date))
+
+        return result
+
+    @classmethod
     def delete_food_record(cls, user_id, record_id) -> bool:
         """Delete a food record and clean up its linked image row if present."""
         existing = FoodRecordModel.find_by_id_and_user(record_id, user_id)

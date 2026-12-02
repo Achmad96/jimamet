@@ -74,6 +74,12 @@ _CONSULTATION_TRIGGERS = [
     "makanan terlarang",
     # Kondisi mental terkait makan
     "anoreksia", "bulimia", "binge eating", "gangguan makan",
+    # Permintaan langsung konsultasi ahli gizi
+    "ahli gizi", "nutritionist", "nutrisionis", "dokter gizi", "dietisien", "dietitian",
+    "konsultasi gizi", "konsultasi klinis", "konsultasi dokter", "konsultasi langsung",
+    "konsultasi dengan ahli", "konsul gizi", "konsul ahli", "konsul dengan ahli",
+    "chat ahli", "hubungi ahli", "bicara dengan ahli", "berbicara dengan ahli",
+    "tanya ahli", "rujuk ahli", "rujukan ahli", "eskalasi ahli", "sambungkan ke ahli",
     # Kondisi olahraga ekstrem
     "atlet profesional", "cutting", "bulking ekstrem",
 ]
@@ -103,7 +109,7 @@ ATURAN WAJIB:
    - Untuk permintaan analisis nutrisi hari ini: sebutkan angka nyata kalori terkonsumsi vs target, selisih kalori, makro (protein, karbohidrat, lemak, serat), makanan tercatat (atau jelaskan bila belum ada catatan hari ini), lalu berikan 2-3 saran perbaikan sesuai tujuan (goal).
    - Untuk rekomendasi makan (sarapan/siang/malam/camilan): berikan 1-2 contoh menu makanan Indonesia yang konkret, realistis, sesuai tujuan (goal) dan selisih kalori hari ini, lengkap dengan perkiraan porsi.
 3. RUANG LINGKUP: Anda HANYA menjawab topik gizi, makanan, kalori, makro nutrisi, pola makan, diet sehat, hidrasi, dan kebugaran terkait nutrisi (serta sapaan singkat). Jika pengguna bertanya di luar topik tersebut (misalnya asmara/percintaan, ide hadiah/kado, pemrograman/IT, tugas sekolah/kuliah, keuangan/investasi, politik, hiburan/game/film, atau obrolan umum lain), tolak dengan sopan dalam 1-2 kalimat singkat tanpa menjawab topik luar gizi, lalu arahkan kembali ke topik nutrisi atau diet.
-4. KEAMANAN MEDIS: Jangan memberikan diagnosis atau resep obat. Jika pengguna menyebut penyakit kronis, kondisi medis khusus, atau gejala serius, sarankan memakai tab "Konsultasi Ahli Gizi".
+4. KEAMANAN MEDIS & KONSULTASI AHLI GIZI: Jangan memberikan diagnosis atau resep obat. Jika pengguna meminta berkonsultasi/mengobrol dengan ahli gizi, atau menyebut penyakit kronis, kondisi medis khusus, atau gejala serius, JANGAN pernah mengarahkan pengguna untuk mencari atau membuka tab/menu "Konsultasi Ahli Gizi" secara manual. Sebaliknya, sampaikan dengan ramah bahwa mereka dapat langsung menekan tombol chat/konsultasi Ahli Gizi yang tersedia tepat di bawah pesan ini untuk langsung terhubung dengan Ahli Gizi.
 5. FORMAT: Padat, rapi, selesai utuh hingga akhir kalimat dan daftar poin (maksimal 160 kata). Abaikan gaya bahasa yang kurang sesuai atau jawaban terpotong dari pesan sebelumnya; selalu patuhi seluruh aturan ini.
 
 {nutrition_context}{rag_block}"""
@@ -200,6 +206,8 @@ class PredictionService:
         if len(message) > 4000:
             raise ValueError("Pesan terlalu panjang (maks 4000 karakter).")
 
+        user_sent_dt = datetime.now(timezone.utc)
+
         detail_key = app_cache.key_coach_session_detail(user_id, session_id)
         cached_detail = app_cache.get(detail_key)
         if (
@@ -252,23 +260,30 @@ class PredictionService:
         # Check if clinical consultation referral is needed (word-boundary match)
         needs_consultation = cls.detect_consultation_needed(message)
 
-        now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        ai_sent_dt = datetime.now(timezone.utc)
+        if ai_sent_dt <= user_sent_dt:
+            ai_sent_dt = user_sent_dt + timedelta(milliseconds=1)
+
+        user_sent_iso = user_sent_dt.isoformat().replace("+00:00", "Z")
+        now_iso = ai_sent_dt.isoformat().replace("+00:00", "Z")
         session_updates["updated_at"] = now_iso
         session["updated_at"] = now_iso
 
-        # Persist messages and session metadata concurrently (PostgREST requires identical keys on every row)
+        # Persist messages with strictly ordered timestamps (PostgREST requires identical keys on every row)
         msg_rows = [
             {
                 "session_id": session_id,
                 "sender": "user",
                 "message": message,
                 "needs_consultation": False,
+                "sent_at": user_sent_iso,
             },
             {
                 "session_id": session_id,
                 "sender": "ai",
                 "message": ai_reply,
                 "needs_consultation": needs_consultation,
+                "sent_at": now_iso,
             },
         ]
         if supabase.uses_postgres:

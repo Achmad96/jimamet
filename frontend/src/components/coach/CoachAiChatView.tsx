@@ -80,10 +80,10 @@ export function CoachAiChatView({ activeSessionId, messages, isTyping, konsultas
                 onClick={() => onKirimKonsultasi(msg.id, msg.message)}
                 disabled={konsultasiStatus[msg.id] === "loading"}
                 className="mt-3 py-2.5 px-3.5 bg-primary hover:bg-primary-container text-on-primary border-none rounded-md font-body text-xs font-semibold cursor-pointer w-full transition-colors">
-                {konsultasiStatus[msg.id] === "loading" ? "Meneruskan ke Ahli Gizi..." : "Eskalasi ke Ahli Gizi Klinis →"}
+                {konsultasiStatus[msg.id] === "loading" ? "Menghubungkan ke Ahli Gizi..." : "Chat dengan Ahli Gizi →"}
               </button>
             )}
-            {msg.needs_consultation && konsultasiStatus[msg.id] === "sent" && <div className="mt-2.5 py-2 px-3 rounded-md bg-primary/8 text-xs text-primary font-semibold">Permintaan terkirim — periksa bagian &quot;Konsultasi Ahli Gizi&quot; di sidebar.</div>}
+            {msg.needs_consultation && konsultasiStatus[msg.id] === "sent" && <div className="mt-2.5 py-2 px-3 rounded-md bg-primary/8 text-xs text-primary font-semibold">Terhubung — membuka ruang chat dengan Ahli Gizi...</div>}
           </div>
         </div>
       ))}

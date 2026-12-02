@@ -48,6 +48,18 @@ class FoodRecordModel:
         return supabase.insert(cls.TABLE, data)
 
     @classmethod
+    def update(cls, record_id, user_id, data: dict) -> dict:
+        """Update a food analysis record owned by user_id."""
+        return supabase.update(
+            cls.TABLE,
+            {
+                "id": record_id,
+                "user_id": user_id,
+            },
+            data,
+        )
+
+    @classmethod
     def delete(cls, record_id, user_id) -> bool:
         """Delete a food analysis record by id and user_id."""
         return supabase.delete(

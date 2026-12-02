@@ -11,7 +11,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
@@ -37,7 +37,6 @@ registerCacheReset(() => {
 });
 
 export default function ProfileScreen() {
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(!cachedProfileForm);
   const [saving, setSaving] = useState(false);
@@ -151,7 +150,6 @@ export default function ProfileScreen() {
           setLoggingOut(true);
           try {
             await apiLogout();
-            router.replace('/(auth)/login');
           } catch {
             Alert.alert('Error', 'Gagal keluar dari akun. Silakan coba lagi.');
             setLoggingOut(false);

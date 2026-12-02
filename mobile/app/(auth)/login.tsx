@@ -10,7 +10,6 @@ import {
   Platform,
   Modal,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
@@ -18,7 +17,6 @@ import { PrimaryButton } from '@/components/PrimaryButton';
 import {
   IS_DEV_MODE,
   apiLogin,
-  apiLogout,
   apiRegister,
   getActiveHost,
   getApiBaseUrl,
@@ -27,7 +25,6 @@ import {
 } from '@/lib/api';
 
 export default function AuthScreen() {
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [isLoading, setIsLoading] = useState(false);
@@ -120,15 +117,7 @@ export default function AuthScreen() {
     try {
       const { ok, data } = await apiLogin(loginForm);
       if (ok) {
-        if (data?.role === 'ahli_gizi' || data?.role === 'nutritionist') {
-          await apiLogout();
-          setError('Akun Ahli Gizi hanya dapat diakses melalui Portal Web Jimamet.');
-          return;
-        }
         setSuccess('Login berhasil! Mengalihkan...');
-        setTimeout(() => {
-          router.replace('/(tabs)');
-        }, 600);
       } else {
         setError(data?.error || data?.detail || 'Username atau password salah.');
       }
@@ -170,9 +159,6 @@ export default function AuthScreen() {
 
       if (ok) {
         setSuccess('Pendaftaran berhasil! Mengalihkan ke dashboard...');
-        setTimeout(() => {
-          router.replace('/(tabs)');
-        }, 800);
       } else {
         setError(data?.error || 'Pendaftaran gagal. Periksa kembali data Anda.');
       }

@@ -126,6 +126,7 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         messages: [],
         consultationChats: [],
         wsConnected: false,
+        isTyping: false,
         isChatLoading: false,
         sidebarOpen: false,
         input: "",
@@ -139,6 +140,7 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         messages: [],
         consultationChats: [],
         wsConnected: false,
+        isTyping: false,
         isChatLoading: true,
         sidebarOpen: false,
       };
@@ -217,6 +219,7 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
         consultationChats: [],
         messages: [],
         wsConnected: false,
+        isTyping: false,
         isChatLoading: true,
         sidebarOpen: false,
       };
@@ -541,6 +544,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
       if (!targetSessionId) return;
 
+      const sendReqId = loadRequestIdRef.current;
       const userMsg: ChatMessage = {
         id: generateTempId("temp"),
         session_id: targetSessionId,
@@ -548,7 +552,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         message: trimmed,
         needs_consultation: false,
         sent_at: new Date().toISOString(),
-        status: "pending",
+        status: "read",
       };
 
       dispatch({ type: "ADD_MESSAGE", message: userMsg });
@@ -557,6 +561,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
       try {
         const res = await apiSendCoachMessage(targetSessionId, trimmed);
+        if (sendReqId !== loadRequestIdRef.current) return;
         if (res.ok) {
           dispatch({
             type: "UPDATE_MESSAGE_STATUS",
@@ -597,13 +602,16 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         }
       } catch (e) {
         console.error(e);
+        if (sendReqId !== loadRequestIdRef.current) return;
         dispatch({
           type: "UPDATE_MESSAGE_STATUS",
           messageId: userMsg.id,
           status: "failed",
         });
       } finally {
-        dispatch({ type: "SET_IS_TYPING", isTyping: false });
+        if (sendReqId === loadRequestIdRef.current) {
+          dispatch({ type: "SET_IS_TYPING", isTyping: false });
+        }
       }
     },
     [state.activeSessionId, state.sessions]
@@ -1009,27 +1017,8 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
           await apiSendChat(data.id, "Halo Ahli Gizi, saya diarahkan oleh NutriCoach AI untuk berkonsultasi.");
 
           dispatch({ type: "SET_KONSULTASI_STATUS", msgId, status: "sent" });
-
-          const closingMsg: ChatMessage = {
-            id: generateTempId("closing"),
-            session_id: state.activeSessionId || "",
-            sender: "ai",
-            message:
-              'Permintaan konsultasi klinis Anda telah diteruskan ke **Ahli Gizi**.\n\nSilakan buka panel **"Konsultasi Ahli Gizi"** di sidebar kiri untuk melanjutkan diskusi secara langsung.',
-            needs_consultation: false,
-            sent_at: new Date().toISOString(),
-          };
-          dispatch({ type: "ADD_MESSAGE", message: closingMsg });
-
           await loadConsultations();
-
-          setTimeout(async () => {
-            if (state.activeSessionId) {
-              const currentId = state.activeSessionId;
-              dispatch({ type: "REMOVE_SESSION", sessionId: currentId });
-              await apiDeleteCoachSession(currentId);
-            }
-          }, 3000);
+          await selectConsultation(data.id);
         } else {
           throw new Error("Failed to create consultation");
         }
@@ -1038,7 +1027,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         alert("Gagal mengirim permintaan konsultasi.");
       }
     },
-    [state.activeSessionId, loadConsultations]
+    [loadConsultations, selectConsultation]
   );
 
   const setSidebarOpen = useCallback((open: boolean) => {
