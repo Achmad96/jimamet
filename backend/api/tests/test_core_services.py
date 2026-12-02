@@ -1257,8 +1257,12 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         finally:
             ValidatedFoodModel._use_sqlite_fallback = orig_fb
 
+        import time
         DetectionService.clear_fast_cache()
-        DetectionService._fast_nutrition_cache["uji_ttl"] = (0.0, {"calories": 1.0, "source": "stale"})
+        DetectionService._fast_nutrition_cache["uji_ttl"] = (
+            time.monotonic() - DetectionService._FAST_CACHE_TTL_SEC - 1.0,
+            {"calories": 1.0, "source": "stale"},
+        )
         with (
             patch("api.services.food_catalog_service.FoodCatalogService.find_approved_match", return_value=None),
             patch("api.services.nutrition_retrieval_service.NutritionRetrievalService.retrieve", return_value=None),
