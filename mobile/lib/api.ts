@@ -185,9 +185,10 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 
   const isChat = cleanEndpoint.includes('/chat');
-  const isDetect = cleanEndpoint.includes('detect');
-  // AI chat & full detection call 9Router (with cold YOLO load on mobile 4G); normal calls get 12s
-  const timeoutMs = isChat ? 45000 : isDetect ? 50000 : 12000;
+  const isDetectFrame = cleanEndpoint.includes('detect-frame');
+  const isDetect = cleanEndpoint.includes('detect') && !isDetectFrame;
+  // AI chat & full detection call 9Router (with cold YOLO load on mobile 4G); live frames stay snappy (8s)
+  const timeoutMs = isChat ? 45000 : isDetect ? 50000 : isDetectFrame ? 8000 : 12000;
 
   // Production builds never fall back to cleartext HTTP LAN probing (prevents token leaks on public Wi-Fi)
   if (!IS_DEV_MODE) {
@@ -494,6 +495,19 @@ export async function apiDetectFood(imageUri: string, conf = 0.30, base64?: stri
   return { ok: res.ok, data: json };
 }
 
+export async function apiDetectFrame(payload: {
+  frame: string;
+  conf?: number;
+  imgsz?: number;
+}) {
+  const res = await apiFetch('/detect-frame/', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
 // ═══════════════════════════════════════════════════
 //  VALIDATED FOOD CATALOG & PATIENT REQUESTS
 // ═══════════════════════════════════════════════════
@@ -617,5 +631,13 @@ export async function getWsConsultationUrl(consultationId: string): Promise<stri
   const wsToken = await apiGetWsToken();
   const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : '';
   return `${wsBase}/ws/consultation/${encodeURIComponent(consultationId)}/${query}`;
+}
+
+export async function getWsDetectUrl(): Promise<string | null> {
+  const wsBase = getWsBaseUrl();
+  if (!wsBase) return null;
+  const wsToken = await apiGetWsToken();
+  if (!wsToken) return null;
+  return `${wsBase}/ws/detect-stream/?ws_token=${encodeURIComponent(wsToken)}`;
 }
 

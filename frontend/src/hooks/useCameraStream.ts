@@ -9,6 +9,7 @@ import { apiDetectFrame, apiGetWsToken, getWsDetectUrl, isDetectWsSupported } fr
 
 interface CameraState {
   cameraActive: boolean;
+  cameraLoading: boolean;
   cameraError: CameraErrorInfo | null;
   cameraFacing: "environment" | "user";
   isFlipping: boolean;
@@ -22,6 +23,7 @@ interface CameraState {
 }
 
 type CameraAction =
+  | { type: "START_PENDING" }
   | { type: "START_SUCCESS"; stream: MediaStream }
   | { type: "STOP" }
   | { type: "SET_ERROR"; error: CameraErrorInfo | null }
@@ -35,23 +37,31 @@ type CameraAction =
 
 function cameraReducer(state: CameraState, action: CameraAction): CameraState {
   switch (action.type) {
+    case "START_PENDING":
+      return {
+        ...state,
+        cameraLoading: true,
+        cameraError: null,
+      };
     case "START_SUCCESS":
       return {
         ...state,
         cameraActive: true,
+        cameraLoading: false,
         cameraError: null,
       };
     case "STOP":
       return {
         ...state,
         cameraActive: false,
+        cameraLoading: false,
         cameraFps: 0,
         cameraLatency: 0,
         cameraDetections: [],
         cameraPersonDetected: false,
       };
     case "SET_ERROR":
-      return { ...state, cameraError: action.error };
+      return { ...state, cameraLoading: false, cameraError: action.error };
     case "SET_FACING":
       return { ...state, cameraFacing: action.facing };
     case "SET_FLIPPING":
@@ -78,6 +88,7 @@ function cameraReducer(state: CameraState, action: CameraAction): CameraState {
 export function useCameraStream() {
   const [state, dispatch] = useReducer(cameraReducer, {
     cameraActive: false,
+    cameraLoading: false,
     cameraError: null,
     cameraFacing: "environment",
     isFlipping: false,
@@ -95,14 +106,14 @@ export function useCameraStream() {
   const streamRef = useRef<MediaStream | null>(null);
   const cameraWsRef = useRef<WebSocket | null>(null);
   const cameraInFlightRef = useRef<boolean>(false);
-  const cameraIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const cameraIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fpsHistoryRef = useRef<number[]>([]);
   const lastFrameTimeRef = useRef<number>(0);
+  const sessionIdRef = useRef<number>(0);
+  const resolutionPresetRef = useRef<320 | 480 | 640>(480);
 
   const stopCameraStream = useCallback(() => {
-    if (typeof window !== "undefined") {
-      document.body.style.overflow = "";
-    }
+    sessionIdRef.current += 1;
     if (cameraIntervalRef.current) {
       clearInterval(cameraIntervalRef.current);
       cameraIntervalRef.current = null;
@@ -137,17 +148,6 @@ export function useCameraStream() {
       stopCameraStream();
     };
   }, [stopCameraStream]);
-
-  // Close camera on Escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && state.cameraActive) {
-        stopCameraStream();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [state.cameraActive, stopCameraStream]);
 
   // Load available camera devices
   useEffect(() => {
@@ -204,12 +204,11 @@ export function useCameraStream() {
 
       try {
         stopCameraStream();
-
-        if (typeof window !== "undefined" && window.innerWidth <= 768) {
-          document.body.style.overflow = "hidden";
-        }
+        const mySessionId = ++sessionIdRef.current;
+        dispatch({ type: "START_PENDING" });
 
         const targetDeviceId = deviceId !== undefined ? deviceId : state.selectedDeviceId;
+        const activePreset = resolutionPresetRef.current;
         let stream: MediaStream;
 
         try {
@@ -217,13 +216,13 @@ export function useCameraStream() {
             video: targetDeviceId
               ? {
                   deviceId: { exact: targetDeviceId },
-                  width: { ideal: state.resolutionPreset === 640 ? 1280 : 854 },
-                  height: { ideal: state.resolutionPreset === 640 ? 720 : 480 },
+                  width: { ideal: activePreset === 640 ? 1280 : 854 },
+                  height: { ideal: activePreset === 640 ? 720 : 480 },
                 }
               : {
                   facingMode: { ideal: facing },
-                  width: { ideal: state.resolutionPreset === 640 ? 1280 : 854 },
-                  height: { ideal: state.resolutionPreset === 640 ? 720 : 480 },
+                  width: { ideal: activePreset === 640 ? 1280 : 854 },
+                  height: { ideal: activePreset === 640 ? 720 : 480 },
                 },
             audio: false,
           };
@@ -253,6 +252,12 @@ export function useCameraStream() {
           }
         }
 
+        // Discard stream if caller stopped/restarted while permission prompt was pending
+        if (sessionIdRef.current !== mySessionId) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
         streamRef.current = stream;
         dispatch({ type: "START_SUCCESS", stream });
 
@@ -271,6 +276,7 @@ export function useCameraStream() {
         if (!useFallback) {
           try {
             const wsToken = await apiGetWsToken();
+            if (sessionIdRef.current !== mySessionId) return;
             if (!wsToken) {
               useFallback = true;
             } else {
@@ -280,14 +286,17 @@ export function useCameraStream() {
 
               ws.onerror = () => {
                 useFallback = true;
+                cameraInFlightRef.current = false;
               };
 
               ws.onclose = () => {
                 useFallback = true;
+                cameraInFlightRef.current = false;
               };
 
               ws.onmessage = (event) => {
                 try {
+                  if (sessionIdRef.current !== mySessionId) return;
                   const res = JSON.parse(event.data);
                   if (res.status === "success") {
                     const dets: DetectionBox[] = res.detections || [];
@@ -329,15 +338,18 @@ export function useCameraStream() {
           }
         }
 
+        if (sessionIdRef.current !== mySessionId) return;
+
         const offscreen = document.createElement("canvas");
         const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
 
         cameraIntervalRef.current = setInterval(async () => {
+          if (sessionIdRef.current !== mySessionId) return;
           if (!cameraVideoRef.current || cameraVideoRef.current.readyState < 2) return;
           if (cameraInFlightRef.current) return;
 
           const video = cameraVideoRef.current;
-          const targetW = state.resolutionPreset;
+          const targetW = resolutionPresetRef.current;
           const aspect = (video.videoHeight || 360) / (video.videoWidth || 480);
           const targetH = Math.round(targetW * aspect);
 
@@ -364,7 +376,7 @@ export function useCameraStream() {
                 frame: frameData,
                 ts: sendTs,
                 conf: 0.35,
-                imgsz: state.resolutionPreset,
+                imgsz: targetW,
                 fast: true,
               })
             );
@@ -373,9 +385,10 @@ export function useCameraStream() {
               const { ok, data } = await apiDetectFrame({
                 frame: frameData,
                 conf: 0.35,
-                imgsz: state.resolutionPreset,
+                imgsz: targetW,
                 fast: true,
               });
+              if (sessionIdRef.current !== mySessionId) return;
               if (ok && data.status === "success") {
                 const dets: DetectionBox[] = data.detections || [];
                 const avgFps =
@@ -410,7 +423,7 @@ export function useCameraStream() {
               cameraInFlightRef.current = false;
             }
           }
-        }, 70);
+        }, 260);
       } catch (err: unknown) {
         const e = err as { name?: string; message?: string };
         stopCameraStream();
@@ -456,7 +469,7 @@ export function useCameraStream() {
         }
       }
     },
-    [state.cameraFacing, state.selectedDeviceId, state.resolutionPreset, stopCameraStream]
+    [state.cameraFacing, state.selectedDeviceId, stopCameraStream]
   );
 
   const toggleCameraFacing = useCallback(async () => {
@@ -516,6 +529,7 @@ export function useCameraStream() {
   }, []);
 
   const setResolutionPreset = useCallback((preset: 320 | 480 | 640) => {
+    resolutionPresetRef.current = preset;
     dispatch({ type: "SET_RESOLUTION", preset });
   }, []);
 

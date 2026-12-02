@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useMemo } from "react";
+import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { useCameraStream } from "./useCameraStream";
 import { useVideoAnalysis } from "./useVideoAnalysis";
 import {
@@ -20,6 +20,7 @@ export function useFoodAnalysis() {
   const video = useVideoAnalysis();
 
   const [inputMode, setInputMode] = useState<"ai" | "manual">("ai");
+  const [cameraPaused, setCameraPaused] = useState(false);
   const [selectedCatalogFood, setSelectedCatalogFood] = useState<CatalogFoodItem | null>(null);
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
@@ -67,6 +68,7 @@ export function useFoodAnalysis() {
     camera.stopCameraStream();
     camera.setCameraError(null);
     video.resetVideo();
+    setCameraPaused(false);
     setSelectedImage(null);
     setSelectedFile(null);
     setFileName("");
@@ -77,12 +79,58 @@ export function useFoodAnalysis() {
     setUploadDetections([]);
   }, [camera, video]);
 
+  const openCamera = useCallback(() => {
+    video.resetVideo();
+    setSelectedImage(null);
+    setSelectedFile(null);
+    setFileName("");
+    setUploadDetections([]);
+    setBaseResult(null);
+    setSaveStatus("");
+    setCameraPaused(false);
+    camera.startCamera();
+  }, [camera, video]);
+
+  const pauseCamera = useCallback(() => {
+    setCameraPaused(true);
+    camera.stopCameraStream();
+  }, [camera]);
+
+  // Auto-open real-time camera preview whenever AI mode has no active photo/video
+  const { startCamera } = camera;
+  const { cameraActive, cameraLoading, cameraError } = camera.state;
+  const hasVideo = Boolean(video.state.videoSrc);
+
+  useEffect(() => {
+    if (
+      inputMode === "ai" &&
+      !selectedImage &&
+      !hasVideo &&
+      !cameraPaused &&
+      !cameraActive &&
+      !cameraLoading &&
+      !cameraError
+    ) {
+      startCamera();
+    }
+  }, [inputMode, selectedImage, hasVideo, cameraPaused, cameraActive, cameraLoading, cameraError, startCamera]);
+
+  useEffect(() => {
+    if (!cameraActive) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") pauseCamera();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [cameraActive, pauseCamera]);
+
   const switchInputMode = useCallback(
     (mode: "ai" | "manual") => {
       if (mode === inputMode) return;
       camera.stopCameraStream();
       camera.setCameraError(null);
       video.resetVideo();
+      setCameraPaused(false);
       setSelectedImage(null);
       setSelectedFile(null);
       setFileName("");
@@ -143,46 +191,53 @@ export function useFoodAnalysis() {
     [handleFile]
   );
 
+  const analyzeFile = useCallback(
+    async (file: File) => {
+      setIsAnalyzing(true);
+      setBaseResult(null);
+      setUploadDetections([]);
+
+      try {
+        const formData = new FormData();
+        formData.append("image", file);
+
+        const { ok, data } = await apiDetectFood(formData, false);
+        const predictions: DetectionBox[] = Array.isArray(data?.data)
+          ? data.data
+          : Array.isArray(data?.detections)
+          ? data.detections
+          : [];
+
+        if (ok && data?.status === "success" && predictions.length > 0) {
+          setUploadDetections(predictions);
+
+          const top = [...predictions].sort((a, b) => b.confidence - a.confidence)[0];
+          applyBaseResult(buildAnalysisResultFromDetection(top));
+
+          if (uploadCanvasRef.current) {
+            drawDetections(uploadCanvasRef.current, predictions, top.food_name);
+          }
+        } else if (ok && data?.person_detected) {
+          alert("Terdeteksi wajah/orang, bukan makanan. Silakan unggah foto hidangan makanan Anda.");
+        } else {
+          alert(data?.message || "Makanan tidak terdeteksi: Pastikan objek makanan terlihat jelas.");
+        }
+      } catch (err) {
+        console.error(err);
+        alert("Gagal menghubungi server deteksi.");
+      } finally {
+        setIsAnalyzing(false);
+      }
+    },
+    [applyBaseResult]
+  );
+
   const analyzeImage = useCallback(async () => {
     if (!selectedFile) return;
-    setIsAnalyzing(true);
-    setBaseResult(null);
-    setUploadDetections([]);
+    await analyzeFile(selectedFile);
+  }, [selectedFile, analyzeFile]);
 
-    try {
-      const formData = new FormData();
-      formData.append("image", selectedFile);
-
-      const { ok, data } = await apiDetectFood(formData, false);
-      const predictions: DetectionBox[] = Array.isArray(data?.data)
-        ? data.data
-        : Array.isArray(data?.detections)
-        ? data.detections
-        : [];
-
-      if (ok && data?.status === "success" && predictions.length > 0) {
-        setUploadDetections(predictions);
-
-        const top = [...predictions].sort((a, b) => b.confidence - a.confidence)[0];
-        applyBaseResult(buildAnalysisResultFromDetection(top));
-
-        if (uploadCanvasRef.current) {
-          drawDetections(uploadCanvasRef.current, predictions, top.food_name);
-        }
-      } else if (ok && data?.person_detected) {
-        alert("Terdeteksi wajah/orang, bukan makanan. Silakan unggah foto hidangan makanan Anda.");
-      } else {
-        alert(data?.message || "Makanan tidak terdeteksi: Pastikan objek makanan terlihat jelas.");
-      }
-    } catch (err) {
-      console.error(err);
-      alert("Gagal menghubungi server deteksi.");
-    } finally {
-      setIsAnalyzing(false);
-    }
-  }, [selectedFile, applyBaseResult]);
-
-  const captureCameraSnapshot = useCallback(() => {
+  const captureCameraSnapshot = useCallback(async () => {
     const snap = camera.captureCameraSnapshot();
     if (!snap) return;
 
@@ -202,9 +257,17 @@ export function useFoodAnalysis() {
     } else if (snap.personDetected) {
       alert("Kamera mendeteksi wajah/orang, bukan makanan. Silakan arahkan kamera ke hidangan makanan Anda.");
     } else {
-      alert("Tidak ada makanan yang terdeteksi pada frame ini. Coba arahkan kamera lebih dekat.");
+      // Fall back to full image detection so manual shutter still works before live detection settles
+      try {
+        const blob = await (await fetch(snap.snapshotUrl)).blob();
+        const snapshotFile = new File([blob], "snapshot.jpg", { type: "image/jpeg" });
+        setSelectedFile(snapshotFile);
+        await analyzeFile(snapshotFile);
+      } catch {
+        alert("Tidak ada makanan yang terdeteksi pada frame ini. Coba arahkan kamera lebih dekat.");
+      }
     }
-  }, [camera, applyBaseResult]);
+  }, [camera, applyBaseResult, analyzeFile]);
 
   const captureVideoFrame = useCallback(() => {
     const snap = video.captureVideoFrame();
@@ -261,6 +324,9 @@ export function useFoodAnalysis() {
     video,
     inputMode,
     switchInputMode,
+    cameraPaused,
+    openCamera,
+    pauseCamera,
     selectedCatalogFood,
     selectCatalogFood,
     portionGrams,

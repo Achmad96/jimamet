@@ -22,20 +22,29 @@ import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
 import { AnimatedSegmentedTabs, AnimatedSwitchPanel } from '@/components/AnimatedSegmentedTabs';
 import { showDialog } from '@/components/AppDialog';
 import { ManualFoodTab, cleanDisplayFoodName } from '@/components/scan/ManualFoodTab';
-import { type CatalogFoodItem, apiDetectFood, apiCreateFoodRecord } from '@/lib/api';
+import {
+  type CatalogFoodItem,
+  apiDetectFood,
+  apiDetectFrame,
+  apiCreateFoodRecord,
+  getWsDetectUrl,
+} from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 import { round1 } from '@/components/profile/profileUtils';
 
 const SCAN_TABS = [
   { key: 'realtime', label: 'Kamera', icon: 'camera' },
-  { key: 'upload', label: 'Unggah', icon: 'image' },
   { key: 'manual', label: 'Cari Manual', icon: 'search' },
 ] as const;
 
+const LIVE_BOX_COLORS = ['#4CAF50', '#2196F3', '#FF9800', '#9C27B0', '#00BCD4', '#E91E63'];
+
 interface RawDetection {
+  class_id?: number;
   food_name?: string;
   raw_label?: string;
   confidence?: number;
+  bbox_normalized?: [number, number, number, number];
   nutrition?: {
     calories?: number;
     protein?: number;
@@ -192,17 +201,30 @@ export default function ScanScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [isFocused, setIsFocused] = useState(false);
-  const [activeTab, setActiveTab] = useState<'realtime' | 'upload' | 'manual'>('realtime');
+  const [activeTab, setActiveTab] = useState<'realtime' | 'manual'>('realtime');
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const imageBase64Ref = useRef<string | null>(null);
   const requestIdRef = useRef(0);
   const askedPermissionRef = useRef(false);
+  const capturingRef = useRef(false);
+  const pickingRef = useRef(false);
+  const lastLiveFrameRef = useRef<{
+    uri: string;
+    base64: string;
+    detections: RawDetection[];
+    ts: number;
+  } | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [facing, setFacing] = useState<'back' | 'front'>('back');
+
+  const [liveDetections, setLiveDetections] = useState<RawDetection[]>([]);
+  const [livePersonDetected, setLivePersonDetected] = useState(false);
+  const [liveLatencyMs, setLiveLatencyMs] = useState(0);
 
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -218,21 +240,33 @@ export default function ScanScreen() {
   const hasPendingScanRef = useRef(false);
   savedRef.current = saved;
   hasPendingScanRef.current = Boolean(imageUri) || detections.length > 0;
+  capturingRef.current = capturing;
 
-  const resetScan = useCallback((targetTab: 'realtime' | 'upload' | 'manual') => {
-    requestIdRef.current += 1;
-    imageBase64Ref.current = null;
-    setImageUri(null);
-    setDetections([]);
-    setActiveIndex(0);
-    setPortionGrams(100);
-    setPortionDraft(null);
-    setAnalyzing(false);
-    setSaved(false);
-    setTorchOn(false);
-    setCameraReady(false);
-    setActiveTab(targetTab);
+  const clearLiveState = useCallback(() => {
+    lastLiveFrameRef.current = null;
+    setLiveDetections([]);
+    setLivePersonDetected(false);
+    setLiveLatencyMs(0);
   }, []);
+
+  const resetScan = useCallback(
+    (targetTab: 'realtime' | 'manual') => {
+      requestIdRef.current += 1;
+      imageBase64Ref.current = null;
+      clearLiveState();
+      setImageUri(null);
+      setDetections([]);
+      setActiveIndex(0);
+      setPortionGrams(100);
+      setPortionDraft(null);
+      setAnalyzing(false);
+      setSaved(false);
+      setTorchOn(false);
+      setCameraReady(false);
+      setActiveTab(targetTab);
+    },
+    [clearLiveState]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -247,8 +281,9 @@ export default function ScanScreen() {
         setIsFocused(false);
         setTorchOn(false);
         setCameraReady(false);
+        clearLiveState();
       };
-    }, [resetScan])
+    }, [resetScan, clearLiveState])
   );
 
   // Auto-request camera permission once on initial open of Kamera Langsung
@@ -277,17 +312,17 @@ export default function ScanScreen() {
 
   const detection = detections[activeIndex] ?? null;
 
-  const compressImage = async (uri: string) => {
+  const compressImage = useCallback(async (uri: string, maxDim = 1080, compress = 0.8) => {
     // Downsample during decode so high-MP Android camera photos never OOM before resize
     const context = ImageManipulator.ImageManipulator.manipulate(uri, {
-      maxWidth: 1080,
-      maxHeight: 1080,
+      maxWidth: maxDim,
+      maxHeight: maxDim,
     });
     try {
       const rendered = await context.renderAsync();
       try {
         return await rendered.saveAsync({
-          compress: 0.8,
+          compress,
           format: ImageManipulator.SaveFormat.JPEG,
           base64: true,
         });
@@ -297,7 +332,174 @@ export default function ScanScreen() {
     } finally {
       context.release();
     }
-  };
+  }, []);
+
+  // Real-time food detection stream while camera viewfinder is active
+  useEffect(() => {
+    if (!isFocused || activeTab !== 'realtime' || imageUri || !cameraReady || !permission?.granted) {
+      return;
+    }
+
+    let cancelled = false;
+    let ws: WebSocket | null = null;
+    let wsFailed = false;
+    let pendingResolve: ((res: any) => void) | null = null;
+    let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const settlePending = (val: any) => {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+      if (pendingResolve) {
+        const resolve = pendingResolve;
+        pendingResolve = null;
+        resolve(val);
+      }
+    };
+
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+      });
+
+    const connectWs = async () => {
+      try {
+        const wsUrl = await getWsDetectUrl();
+        if (cancelled || !wsUrl) {
+          wsFailed = true;
+          return;
+        }
+        const socket = new WebSocket(wsUrl);
+        ws = socket;
+        socket.onmessage = (event) => {
+          try {
+            settlePending(JSON.parse(event.data));
+          } catch {
+            settlePending(null);
+          }
+        };
+        socket.onerror = () => {
+          wsFailed = true;
+          settlePending(null);
+        };
+        socket.onclose = () => {
+          wsFailed = true;
+          settlePending(null);
+        };
+      } catch {
+        wsFailed = true;
+      }
+    };
+
+    const sendFrameWs = (frameData: string, sendTs: number): Promise<any> =>
+      new Promise((resolve) => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          resolve(null);
+          return;
+        }
+        pendingResolve = resolve;
+        pendingTimer = setTimeout(() => settlePending(null), 4500);
+        try {
+          ws.send(
+            JSON.stringify({
+              frame: frameData,
+              ts: sendTs,
+              conf: 0.35,
+              imgsz: 384,
+              fast: true,
+            })
+          );
+        } catch {
+          wsFailed = true;
+          settlePending(null);
+        }
+      });
+
+    const runLoop = async () => {
+      await connectWs();
+      // Give WS handshake a brief moment before first frame
+      await sleep(200);
+
+      while (!cancelled) {
+        if (capturingRef.current || pickingRef.current || !cameraRef.current) {
+          await sleep(250);
+          continue;
+        }
+
+        try {
+          // shortcut: expo-camera has no raw YUV frame callback; silent downsampled takePictureAsync drives live detection until react-native-vision-camera is adopted
+          const photo = await cameraRef.current.takePictureAsync({
+            quality: 0.35,
+            shutterSound: false,
+          });
+          if (cancelled || !photo?.uri || capturingRef.current || pickingRef.current) {
+            continue;
+          }
+
+          const compressed = await compressImage(photo.uri, 480, 0.55);
+          if (cancelled || !compressed.base64 || capturingRef.current || pickingRef.current) {
+            continue;
+          }
+
+          const frameData = `data:image/jpeg;base64,${compressed.base64}`;
+          const sendTs = Date.now();
+          let res: any = null;
+
+          if (ws && ws.readyState === WebSocket.OPEN && !wsFailed) {
+            res = await sendFrameWs(frameData, sendTs);
+          }
+
+          if (!res && !cancelled) {
+            const { ok, data } = await apiDetectFrame({
+              frame: frameData,
+              conf: 0.35,
+              imgsz: 384,
+            });
+            if (ok) res = data;
+          }
+
+          if (cancelled) break;
+
+          if (res && res.status === 'success') {
+            const items: RawDetection[] = Array.isArray(res.detections) ? res.detections : [];
+            const sorted = [...items].sort(
+              (a, b) => (Number(b.confidence) || 0) - (Number(a.confidence) || 0)
+            );
+            setLiveDetections(sorted);
+            setLivePersonDetected(Boolean(res.person_detected));
+            setLiveLatencyMs(Math.max(1, Date.now() - sendTs));
+            lastLiveFrameRef.current = {
+              uri: compressed.uri,
+              base64: compressed.base64,
+              detections: sorted,
+              ts: Date.now(),
+            };
+          }
+        } catch {
+          // Transient camera/network error during flip or focus transition; back off briefly
+          await sleep(400);
+        }
+
+        if (!cancelled) {
+          await sleep(350);
+        }
+      }
+    };
+
+    runLoop();
+
+    return () => {
+      cancelled = true;
+      settlePending(null);
+      if (ws) {
+        try {
+          ws.close();
+        } catch {}
+        ws = null;
+      }
+    };
+  }, [isFocused, activeTab, imageUri, cameraReady, permission?.granted, facing, compressImage]);
 
   const processImageUpload = async (uri: string) => {
     const reqId = ++requestIdRef.current;
@@ -380,6 +582,7 @@ export default function ScanScreen() {
   };
 
   const pickImage = async () => {
+    pickingRef.current = true;
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
@@ -388,45 +591,60 @@ export default function ScanScreen() {
       });
 
       if (!result.canceled && result.assets[0]?.uri) {
+        setTorchOn(false);
+        clearLiveState();
         await processImageUpload(result.assets[0].uri);
       }
     } catch {
       showDialog({ title: 'Error', message: 'Gagal membuka galeri perangkat.', tone: 'danger' });
+    } finally {
+      pickingRef.current = false;
     }
   };
 
-  const takePhoto = async () => {
-    try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== 'granted') {
-        showDialog({
-          title: 'Izin Dibutuhkan',
-          message: 'Aplikasi memerlukan izin kamera untuk mengambil foto makanan.',
-          tone: 'warning',
-        });
-        return;
-      }
+  const toggleFacing = () => {
+    setTorchOn(false);
+    clearLiveState();
+    setFacing((prev) => (prev === 'back' ? 'front' : 'back'));
+  };
 
-      const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: true,
-        quality: 0.9,
-      });
+  const lockInLiveDetection = (frame = lastLiveFrameRef.current) => {
+    if (!frame || frame.detections.length === 0) return false;
+    const normalized = frame.detections.map(normalizeDetection);
+    if (normalized[0].nutritionUnavailable) return false;
 
-      if (!result.canceled && result.assets[0]?.uri) {
-        await processImageUpload(result.assets[0].uri);
-      }
-    } catch {
-      showDialog({ title: 'Error', message: 'Gagal membuka kamera perangkat.', tone: 'danger' });
-    }
+    requestIdRef.current += 1;
+    setTorchOn(false);
+    setCameraReady(false);
+    setImageUri(frame.uri);
+    imageBase64Ref.current = frame.base64;
+    setDetections(normalized);
+    setActiveIndex(0);
+    setPortionGrams(normalized[0].basePortionGrams);
+    setPortionDraft(null);
+    setSaved(false);
+    clearLiveState();
+    return true;
   };
 
   const captureRealtime = async () => {
     if (!cameraRef.current || !cameraReady || capturing) return;
+
+    // Instant lock-in if real-time detection just identified a dish with nutrition data
+    const freshFrame = lastLiveFrameRef.current;
+    if (freshFrame && Date.now() - freshFrame.ts < 2000 && lockInLiveDetection(freshFrame)) {
+      return;
+    }
+
     setCapturing(true);
     try {
-      const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.8,
+        shutterSound: false,
+      });
       if (photo?.uri) {
         setTorchOn(false);
+        clearLiveState();
         await processImageUpload(photo.uri);
       }
     } catch {
@@ -541,12 +759,18 @@ export default function ScanScreen() {
     }
   };
 
-  const handleTabChange = (tab: 'realtime' | 'upload' | 'manual') => {
+  const handleTabChange = (tab: 'realtime' | 'manual') => {
     if (tab === 'realtime' && activeTab === 'realtime' && !imageUri) return;
-    if (tab === 'upload' && activeTab === 'upload' && !imageUri) return;
     if (tab === 'manual' && activeTab === 'manual') return;
     resetScan(tab);
   };
+
+  const topLiveDetection = liveDetections[0] ?? null;
+  const topLiveLabel = topLiveDetection
+    ? topLiveDetection.nutrition?.source === 'nutritionist' && topLiveDetection.food_name
+      ? topLiveDetection.food_name
+      : formatFoodLabel(topLiveDetection.food_name || topLiveDetection.raw_label || 'Makanan')
+    : '';
 
   const handleSelectManualFood = (item: CatalogFoodItem) => {
     const mapped = catalogItemToDetection(item);
@@ -580,7 +804,7 @@ export default function ScanScreen() {
       <View style={[styles.topHeader, { paddingTop: Math.max(insets.top + 14, 48) }]}>
         <Text style={styles.headerTitle}>Input Makanan</Text>
         <Text style={styles.headerSubtitle}>
-          Pindai kamera langsung, unggah foto, atau cari manual dari katalog gizi tervalidasi.
+          Deteksi kamera real-time, unggah media, atau cari manual dari katalog gizi tervalidasi.
         </Text>
 
         <AnimatedSegmentedTabs
@@ -634,7 +858,7 @@ export default function ScanScreen() {
                   accessibilityRole="button"
                 >
                   <Feather name="camera" size={15} color={Colors.primary} />
-                  <Text style={styles.outlineBtnText}>Foto Ulang</Text>
+                  <Text style={styles.outlineBtnText}>Pindai Ulang</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.outlineBtnCompact}
@@ -643,12 +867,12 @@ export default function ScanScreen() {
                   accessibilityRole="button"
                 >
                   <Feather name="image" size={15} color={Colors.primary} />
-                  <Text style={styles.outlineBtnText}>Ganti Galeri</Text>
+                  <Text style={styles.outlineBtnText}>Unggah Media</Text>
                 </TouchableOpacity>
               </View>
             )}
           </View>
-        ) : activeTab === 'realtime' ? (
+        ) : (
           <View style={styles.cameraSection}>
             <View style={styles.cameraContainer}>
               {!permission ? (
@@ -663,7 +887,7 @@ export default function ScanScreen() {
                   <Text style={styles.permissionTitle}>Izin Kamera Diperlukan</Text>
                   <Text style={styles.permissionSubtitle}>
                     {permission.canAskAgain
-                      ? 'Izinkan akses kamera untuk memotret dan mendeteksi makanan.'
+                      ? 'Izinkan akses kamera untuk deteksi makanan secara real-time.'
                       : 'Akses kamera diblokir. Aktifkan izin kamera lewat Pengaturan perangkat.'}
                   </Text>
                   <PrimaryButton
@@ -672,6 +896,15 @@ export default function ScanScreen() {
                     onPress={handleRequestCamera}
                     style={{ width: '100%' }}
                   />
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { width: '100%' }]}
+                    onPress={pickImage}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                  >
+                    <Feather name="image" size={17} color={Colors.primary} />
+                    <Text style={styles.outlineBtnText}>Unggah Media dari Galeri</Text>
+                  </TouchableOpacity>
                 </View>
               ) : (
                 <View style={styles.viewfinderWrapper}>
@@ -679,75 +912,177 @@ export default function ScanScreen() {
                     <CameraView
                       ref={cameraRef}
                       style={StyleSheet.absoluteFill}
-                      facing="back"
-                      enableTorch={torchOn}
+                      facing={facing}
+                      enableTorch={facing === 'back' && torchOn}
+                      animateShutter={false}
                       onCameraReady={() => setCameraReady(true)}
                     />
                   )}
+
+                  {/* Real-Time Bounding Box Overlay */}
+                  <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                    {liveDetections.map((det, idx) => {
+                      const box = det.bbox_normalized;
+                      if (!box || box.length < 4) return null;
+                      const nx1 = Math.max(0, Math.min(1, box[0]));
+                      const ny1 = Math.max(0, Math.min(1, box[1]));
+                      const nx2 = Math.max(0, Math.min(1, box[2]));
+                      const ny2 = Math.max(0, Math.min(1, box[3]));
+                      const widthPct = Math.max(0, (nx2 - nx1) * 100);
+                      const heightPct = Math.max(0, (ny2 - ny1) * 100);
+                      if (widthPct < 1 || heightPct < 1) return null;
+                      const leftPct = (facing === 'front' ? 1 - nx2 : nx1) * 100;
+                      const topPct = ny1 * 100;
+                      const accent = LIVE_BOX_COLORS[(det.class_id ?? idx) % LIVE_BOX_COLORS.length];
+                      const label =
+                        det.nutrition?.source === 'nutritionist' && det.food_name
+                          ? det.food_name
+                          : formatFoodLabel(det.food_name || det.raw_label || 'Makanan');
+                      const confPct = Math.round(Number(det.confidence) || 0);
+                      const cal = det.nutrition?.calories ? Math.round(Number(det.nutrition.calories)) : 0;
+
+                      return (
+                        <View
+                          key={`${label}-${idx}`}
+                          style={[
+                            styles.liveBox,
+                            {
+                              left: `${leftPct}%`,
+                              top: `${topPct}%`,
+                              width: `${widthPct}%`,
+                              height: `${heightPct}%`,
+                              borderColor: accent,
+                            },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.liveBoxLabel,
+                              { backgroundColor: accent, top: topPct < 8 ? 2 : -22 },
+                            ]}
+                          >
+                            <Text style={styles.liveBoxLabelText} numberOfLines={1}>
+                              {label} {confPct}%{cal > 0 ? ` • ${cal} kkal` : ''}
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+
                   <View style={styles.cameraOverlay} pointerEvents="box-none">
                     <View style={styles.cameraTopBar}>
-                      <View style={styles.cameraHintPill}>
-                        <Text style={styles.cameraHintText}>
-                          {capturing ? 'Memotret...' : 'Posisikan makanan di dalam bingkai'}
-                        </Text>
+                      <View style={styles.liveStatusPill}>
+                        <View style={styles.liveDot} />
+                        <Text style={styles.liveStatusText}>LIVE</Text>
+                        {liveLatencyMs > 0 && (
+                          <Text style={styles.liveLatencyText}>{liveLatencyMs}ms</Text>
+                        )}
                       </View>
-                      <TouchableOpacity
-                        style={[styles.torchBtn, torchOn && styles.torchBtnActive]}
-                        onPress={() => setTorchOn((v) => !v)}
-                        accessibilityRole="button"
-                        accessibilityLabel={torchOn ? 'Matikan lampu kilat' : 'Nyalakan lampu kilat'}
-                        activeOpacity={0.8}
-                      >
-                        <Feather name="zap" size={18} color={torchOn ? Colors.primary : '#FFFFFF'} />
-                      </TouchableOpacity>
+                      {facing === 'back' ? (
+                        <TouchableOpacity
+                          style={[styles.torchBtn, torchOn && styles.torchBtnActive]}
+                          onPress={() => setTorchOn((v) => !v)}
+                          accessibilityRole="button"
+                          accessibilityLabel={torchOn ? 'Matikan lampu kilat' : 'Nyalakan lampu kilat'}
+                          activeOpacity={0.8}
+                        >
+                          <Feather name="zap" size={18} color={torchOn ? Colors.primary : '#FFFFFF'} />
+                        </TouchableOpacity>
+                      ) : (
+                        <View style={styles.topBarSpacer} />
+                      )}
                     </View>
 
-                    <View style={styles.viewfinderFrame} pointerEvents="none" />
+                    <View style={styles.cameraBottomStack} pointerEvents="box-none">
+                      {topLiveDetection ? (
+                        <TouchableOpacity
+                          style={styles.liveBannerDetected}
+                          onPress={() => {
+                            if (!lockInLiveDetection()) {
+                              captureRealtime();
+                            }
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Analisis ${topLiveLabel}`}
+                          activeOpacity={0.88}
+                        >
+                          <View style={styles.liveBannerLeft}>
+                            <View style={styles.liveDot} />
+                            <Text style={styles.liveBannerName} numberOfLines={1}>
+                              {topLiveLabel}
+                            </Text>
+                            <Text style={styles.liveBannerMeta}>
+                              {Math.round(Number(topLiveDetection.confidence) || 0)}%
+                            </Text>
+                            {Boolean(topLiveDetection.nutrition?.calories) && (
+                              <Text style={styles.liveBannerCal}>
+                                {Math.round(Number(topLiveDetection.nutrition?.calories))} kkal
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={styles.liveBannerAction}>Detail →</Text>
+                        </TouchableOpacity>
+                      ) : livePersonDetected ? (
+                        <View style={styles.liveBannerWarn}>
+                          <Text style={styles.liveBannerWarnText}>
+                            Wajah terdeteksi — Arahkan kamera ke makanan
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={styles.cameraHintPill}>
+                          <Text style={styles.cameraHintText}>
+                            {capturing
+                              ? 'Mengambil frame...'
+                              : 'Arahkan kamera ke hidangan makanan'}
+                          </Text>
+                        </View>
+                      )}
 
-                    <TouchableOpacity
-                      style={[styles.captureCircle, (!cameraReady || capturing) && styles.btnDisabled]}
-                      onPress={captureRealtime}
-                      disabled={!cameraReady || capturing}
-                      accessibilityRole="button"
-                      accessibilityLabel="Ambil foto makanan"
-                      activeOpacity={0.85}
-                    >
-                      <View style={styles.captureInnerCircle}>
-                        {capturing && <ActivityIndicator size="small" color={Colors.primary} />}
+                      <View style={styles.cameraBottomBar}>
+                        <TouchableOpacity
+                          style={styles.sideActionBtn}
+                          onPress={pickImage}
+                          accessibilityRole="button"
+                          accessibilityLabel="Unggah media dari galeri"
+                          activeOpacity={0.82}
+                        >
+                          <Feather name="image" size={20} color="#FFFFFF" />
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.captureCircle, (!cameraReady || capturing) && styles.btnDisabled]}
+                          onPress={captureRealtime}
+                          disabled={!cameraReady || capturing}
+                          accessibilityRole="button"
+                          accessibilityLabel="Tangkap dan analisis makanan"
+                          activeOpacity={0.85}
+                        >
+                          <View style={styles.captureInnerCircle}>
+                            {capturing && <ActivityIndicator size="small" color={Colors.primary} />}
+                          </View>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.sideActionBtn}
+                          onPress={toggleFacing}
+                          accessibilityRole="button"
+                          accessibilityLabel="Ganti kamera depan atau belakang"
+                          activeOpacity={0.82}
+                        >
+                          <Feather name="refresh-cw" size={19} color="#FFFFFF" />
+                        </TouchableOpacity>
                       </View>
-                    </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
               )}
             </View>
             {permission?.granted && (
               <Text style={styles.cameraFooterHint}>
-                Ketuk tombol putih di atas untuk memotret dan menganalisis nutrisi otomatis.
+                Deteksi berjalan otomatis. Ketuk hasil atau tombol tangkap untuk melihat detail nutrisi, atau ikon kiri bawah untuk unggah media.
               </Text>
             )}
-          </View>
-        ) : (
-          <View style={styles.uploadCard}>
-            <View style={styles.uploadIconBadge}>
-              <Feather name="image" size={32} color={Colors.primary} />
-            </View>
-            <Text style={styles.uploadTitle}>Unggah Foto Makanan</Text>
-            <Text style={styles.uploadSubtitle}>
-              Pilih foto hidangan dari galeri atau ambil foto untuk mendeteksi kalori dan makronutrien otomatis.
-            </Text>
-
-            <View style={styles.uploadActions}>
-              <PrimaryButton label="Pilih dari Galeri" icon="image" onPress={pickImage} />
-              <TouchableOpacity
-                style={styles.outlineBtn}
-                onPress={takePhoto}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-              >
-                <Feather name="camera" size={17} color={Colors.primary} />
-                <Text style={styles.outlineBtnText}>Buka Kamera Sistem</Text>
-              </TouchableOpacity>
-            </View>
           </View>
         )}
 
@@ -1029,44 +1364,6 @@ const styles = StyleSheet.create({
   sectionStack: {
     gap: 12,
   },
-  uploadCard: {
-    backgroundColor: Colors.surfaceCard,
-    borderRadius: 14,
-    padding: 24,
-    alignItems: 'center',
-    gap: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 1,
-  },
-  uploadIconBadge: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: Colors.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  uploadTitle: {
-    fontSize: 18,
-    fontFamily: Fonts.semiBold,
-    color: Colors.text,
-  },
-  uploadSubtitle: {
-    fontSize: 13,
-    fontFamily: Fonts.regular,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  uploadActions: {
-    width: '100%',
-    gap: 10,
-    marginTop: 8,
-  },
   buttonRow: {
     flexDirection: 'row',
     gap: 10,
@@ -1188,9 +1485,41 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
+  topBarSpacer: {
+    width: 44,
+    height: 44,
+  },
+  liveStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(17,20,17,0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#34D399',
+  },
+  liveStatusText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontFamily: Fonts.bold,
+    letterSpacing: 0.6,
+  },
+  liveLatencyText: {
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 11,
+    fontFamily: Fonts.regular,
+  },
   cameraHintPill: {
     backgroundColor: 'rgba(17,20,17,0.64)',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
   },
@@ -1210,12 +1539,100 @@ const styles = StyleSheet.create({
   torchBtnActive: {
     backgroundColor: Colors.primaryLight,
   },
-  viewfinderFrame: {
-    width: '82%',
-    height: '58%',
+  liveBox: {
+    position: 'absolute',
     borderWidth: 2,
-    borderColor: Colors.primarySoft,
-    borderRadius: 16,
+    borderRadius: 8,
+    backgroundColor: 'rgba(76,175,80,0.12)',
+  },
+  liveBoxLabel: {
+    position: 'absolute',
+    top: -22,
+    left: -2,
+    maxWidth: 220,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  liveBoxLabelText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontFamily: Fonts.semiBold,
+  },
+  cameraBottomStack: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 12,
+  },
+  liveBannerDetected: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: 'rgba(20,54,37,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  liveBannerLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  liveBannerName: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontFamily: Fonts.bold,
+    flexShrink: 1,
+  },
+  liveBannerMeta: {
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 12,
+    fontFamily: Fonts.medium,
+  },
+  liveBannerCal: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontFamily: Fonts.semiBold,
+  },
+  liveBannerAction: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontFamily: Fonts.semiBold,
+  },
+  liveBannerWarn: {
+    backgroundColor: 'rgba(120,53,15,0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,191,36,0.35)',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  liveBannerWarnText: {
+    color: '#FEF3C7',
+    fontSize: 12,
+    fontFamily: Fonts.medium,
+  },
+  cameraBottomBar: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+  },
+  sideActionBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(17,20,17,0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   captureCircle: {
     width: 68,
