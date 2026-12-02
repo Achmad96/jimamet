@@ -1140,15 +1140,13 @@ const styles = StyleSheet.create({
   },
   messageRow: {
     flexDirection: 'row',
+    width: '100%',
     marginBottom: 14,
-    maxWidth: '85%',
   },
   messageRowUser: {
-    alignSelf: 'flex-end',
     justifyContent: 'flex-end',
   },
   messageRowAi: {
-    alignSelf: 'flex-start',
     justifyContent: 'flex-start',
   },
   avatarAi: {
@@ -1162,9 +1160,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   bubble: {
-    flexShrink: 1,
+    flex: 1,
     borderRadius: 14,
-    padding: 13,
+    padding: 14,
     gap: 4,
   },
   typingBubble: {
