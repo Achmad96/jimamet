@@ -9,7 +9,10 @@ export const metadata = {
 };
 
 export default async function AhliGiziDashboard() {
-  const [{ data: user }, consultRes] = await Promise.all([getServerMe(), getServerConsultations()]);
+  const [{ data: user }, consultRes] = await Promise.all([
+    getServerMe("ahli_gizi"),
+    getServerConsultations("ahli_gizi"),
+  ]);
   const today = formatDateHeader();
   const consultations = consultRes.ok && Array.isArray(consultRes.data) ? consultRes.data : [];
 

@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
-import { getDjangoApiBase } from "@/lib/backend-proxy";
+import { DJANGO_API, readPortalToken } from "@/app/api/auth/_cookies";
 
-const DJANGO_API = getDjangoApiBase();
+type PortalRole = "user" | "ahli_gizi";
 
 export interface ServerApiResult<T> {
   ok: boolean;
@@ -12,15 +12,17 @@ export interface ServerApiResult<T> {
 
 /**
  * Server-side API fetcher for Server Components.
- * Reads the HttpOnly auth_token cookie and calls Django directly.
+ * Reads the per-portal HttpOnly auth cookie (auth_token_user or auth_token_ag)
+ * and calls Django directly.
  */
 export async function serverApiFetch<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  portal: PortalRole | null = null
 ): Promise<ServerApiResult<T>> {
   try {
     const cookieStore = await cookies();
-    const token = cookieStore.get("auth_token")?.value;
+    const token = readPortalToken(cookieStore, portal);
 
     const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
     const url = `${DJANGO_API}${cleanEndpoint}`;
@@ -38,6 +40,7 @@ export async function serverApiFetch<T>(
       ...options,
       headers,
       cache: options.cache || "no-store",
+      signal: AbortSignal.timeout(10000),
     });
 
     if (res.status === 204) {
@@ -58,7 +61,7 @@ export async function serverApiFetch<T>(
 
 // ── Specialized Server-side Fetchers ──
 
-export async function getServerMe() {
+export async function getServerMe(portal: PortalRole = "user") {
   return serverApiFetch<{
     id: string;
     username: string;
@@ -67,7 +70,7 @@ export async function getServerMe() {
     role?: string;
     specialization?: string;
     spesialisasi?: string;
-  }>("/auth/me/");
+  }>("/auth/me/", {}, portal);
 }
 
 export async function getServerProfile() {
@@ -82,8 +85,9 @@ export async function getServerProfile() {
     activity_level?: string;
     goal?: string;
     target_calories?: number;
+    daily_calorie_target?: number;
     is_profile_completed?: boolean;
-  }>("/profile/");
+  }>("/profile/", {}, "user");
 }
 
 export async function getServerDashboardSummary() {
@@ -93,6 +97,7 @@ export async function getServerDashboardSummary() {
     total_protein: number;
     total_carbs: number;
     total_fat: number;
+    total_fiber?: number;
     meals: Array<{
       id?: string | number;
       food_name?: string;
@@ -103,7 +108,7 @@ export async function getServerDashboardSummary() {
       kalori?: number;
     }>;
     weekly_data: Array<{ date: string; calories: number }>;
-  }>("/dashboard/summary/");
+  }>("/dashboard/summary/", {}, "user");
 }
 
 export async function getServerFoodRecords() {
@@ -120,26 +125,33 @@ export async function getServerFoodRecords() {
     karbohidrat?: number;
     fat?: number;
     lemak?: number;
+    fiber?: number;
+    sugar?: number;
     image?: string;
     gambar_url?: string;
-  }>>("/food/");
+  }>>("/food/", {}, "user");
 }
 
-export async function getServerConsultations() {
+export async function getServerConsultations(portal: PortalRole = "ahli_gizi") {
   return serverApiFetch<Array<{
     id: string;
     user_id?: string;
     full_name?: string;
+    email?: string;
     coach_message?: string;
     nutritionist_notes?: string;
     status: "pending" | "active" | "completed" | "cancelled";
     handled_by?: string;
+    handled_by_id?: string;
     created_at: string;
     unread_count?: number;
-  }>>("/consultations/");
+  }>>("/consultations/", {}, portal);
 }
 
-export async function getServerPatientDetails(consultationId: string) {
+export async function getServerPatientDetails(
+  consultationId: string,
+  portal: PortalRole = "ahli_gizi"
+) {
   return serverApiFetch<{
     profile: {
       full_name?: string;
@@ -161,26 +173,36 @@ export async function getServerPatientDetails(consultationId: string) {
       protein?: number;
       carbs?: number;
       fat?: number;
+      fiber?: number;
+      sugar?: number;
     }>;
+    food_history_error?: boolean;
     consultation: {
       id: string;
       coach_message?: string;
       status: "pending" | "active" | "completed" | "cancelled";
       handled_by?: string;
+      handled_by_id?: string;
       nutritionist_notes?: string;
       created_at: string;
     } | null;
-  }>(`/consultations/${consultationId}/patient/`);
+  }>(`/consultations/${encodeURIComponent(consultationId)}/patient/`, {}, portal);
 }
 
-export async function getServerChat(consultationId: string) {
+export async function getServerChat(
+  consultationId: string,
+  portal: PortalRole = "ahli_gizi"
+) {
   return serverApiFetch<Array<{
     id: string;
     consultation_id?: string;
     sender: "user" | "nutritionist";
     message: string;
+    status?: "pending" | "sent" | "delivered" | "read";
+    read_at?: string | null;
+    edited_at?: string | null;
     sent_at?: string;
-  }>>(`/consultations/${consultationId}/chat/`);
+  }>>(`/consultations/${encodeURIComponent(consultationId)}/chat/`, {}, portal);
 }
 
 export async function getServerCoachSessions() {
@@ -189,7 +211,7 @@ export async function getServerCoachSessions() {
     title: string;
     created_at: string;
     updated_at: string;
-  }>>("/coach/sessions/");
+  }>>("/coach/sessions/", {}, "user");
 }
 
 export async function getServerCoachSession(sessionId: string) {
@@ -206,6 +228,5 @@ export async function getServerCoachSession(sessionId: string) {
       needs_consultation: boolean;
       sent_at: string;
     }>;
-  }>(`/coach/sessions/${sessionId}/`);
+  }>(`/coach/sessions/${encodeURIComponent(sessionId)}/`, {}, "user");
 }
-

@@ -1,0 +1,27 @@
+{
+  "cli": {
+    "version": ">= 15.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://api.jimamet.my.id/api",
+        "EXPO_PUBLIC_WS_URL": "wss://api.jimamet.my.id"
+      }
+    },
+    "production": {
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://api.jimamet.my.id/api",
+        "EXPO_PUBLIC_WS_URL": "wss://api.jimamet.my.id"
+      }
+    }
+  }
+}

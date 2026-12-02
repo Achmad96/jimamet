@@ -34,6 +34,7 @@ export default async function DashboardPage() {
     total_protein: 0,
     total_carbs: 0,
     total_fat: 0,
+    total_fiber: 0,
     meals: [],
     weekly_data: [],
   };
@@ -47,7 +48,7 @@ export default async function DashboardPage() {
     { name: "Protein", value: progress.protein, target: DEFAULT_PROTEIN_TARGET, unit: "g", color: "#c85a32" },
     { name: "Karbohidrat", value: progress.carbs, target: DEFAULT_CARB_TARGET, unit: "g", color: "#d9822b" },
     { name: "Lemak", value: progress.fat, target: DEFAULT_FAT_TARGET, unit: "g", color: "#2b6f77" },
-    { name: "Serat", value: 0, target: DEFAULT_FIBER_TARGET, unit: "g", color: "#588157" },
+    { name: "Serat", value: Math.round((summary.total_fiber || 0) * 10) / 10, target: DEFAULT_FIBER_TARGET, unit: "g", color: "#588157" },
   ];
 
   const meals = (summary.meals || []) as DashboardMeal[];

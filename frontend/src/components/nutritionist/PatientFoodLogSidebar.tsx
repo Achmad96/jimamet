@@ -3,10 +3,19 @@ import { formatFoodLabel } from "@/lib/food-labels";
 
 interface PatientFoodLogSidebarProps {
   foodHistory: FoodRecord[];
+  foodHistoryError?: boolean;
   formatDateShort: (iso: string) => string;
 }
 
-export function PatientFoodLogSidebar({ foodHistory, formatDateShort }: PatientFoodLogSidebarProps) {
+export function PatientFoodLogSidebar({ foodHistory, foodHistoryError = false, formatDateShort }: PatientFoodLogSidebarProps) {
+  if (foodHistoryError) {
+    return (
+      <div className="rounded-lg border border-error/25 bg-error-container p-3.5 text-xs text-error" role="alert">
+        Riwayat makanan pasien gagal dimuat dari server. Silakan muat ulang halaman.
+      </div>
+    );
+  }
+
   if (foodHistory.length === 0) {
     return <p className="text-center text-xs text-outline py-8">Belum ada makanan yang dicatat.</p>;
   }

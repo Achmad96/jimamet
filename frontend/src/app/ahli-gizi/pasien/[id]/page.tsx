@@ -21,6 +21,7 @@ export default async function ConsultationChatPage({
   const details = detailsRes.data;
   const initialProfile = (details?.profile as PatientProfile | null) || null;
   const initialFoodHistory = (details?.food_history as FoodRecord[]) || [];
+  const initialFoodHistoryError = Boolean(details?.food_history_error);
   const rawStatus = details?.consultation?.status || "pending";
   const initialHandledBy = details?.consultation?.handled_by || "";
   const initialStatus =
@@ -34,6 +35,7 @@ export default async function ConsultationChatPage({
       consultationId={consultationId}
       initialProfile={initialProfile}
       initialFoodHistory={initialFoodHistory}
+      initialFoodHistoryError={initialFoodHistoryError}
       initialStatus={initialStatus}
       initialHandledBy={initialHandledBy}
       initialCoachMessage={initialCoachMessage}

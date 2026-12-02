@@ -108,7 +108,6 @@ export function CoachClient({
                 messages={messages}
                 isTyping={isTyping}
                 konsultasiStatus={konsultasiStatus}
-                onNewSession={handleNewSession}
                 onSendMessage={sendMessage}
                 onKirimKonsultasi={handleKirimKonsultasi}
               />
@@ -130,7 +129,6 @@ export function CoachClient({
           {/* ── Input Bar Component ── */}
           <CoachInputBar
             viewMode={viewMode}
-            activeSessionId={activeSessionId}
             activeConsultation={activeConsultation}
             input={input}
             consultationInput={consultationInput}

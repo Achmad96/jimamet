@@ -26,21 +26,9 @@ CREATE INDEX IF NOT EXISTS rag_documents_embedding_hnsw_idx
     ON public.rag_documents
     USING hnsw (embedding vector_cosine_ops);
 
--- 4. Row Level Security (consistent with full_schema.sql service role access)
+-- 4. Row Level Security (no permissive anon policy; backend uses service_role)
 ALTER TABLE public.rag_documents ENABLE ROW LEVEL SECURITY;
-
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies
-        WHERE schemaname = 'public'
-          AND tablename = 'rag_documents'
-          AND policyname = 'Enable all for API'
-    ) THEN
-        CREATE POLICY "Enable all for API" ON public.rag_documents FOR ALL USING (true);
-    END IF;
-END
-$$;
+DROP POLICY IF EXISTS "Enable all for API" ON public.rag_documents;
 
 -- 5. Cosine Similarity Search RPC for Supabase REST / PostgREST
 CREATE OR REPLACE FUNCTION public.match_rag_documents(

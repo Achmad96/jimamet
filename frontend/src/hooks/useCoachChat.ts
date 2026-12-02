@@ -22,6 +22,7 @@ import {
   apiMarkChatStatus,
   apiListConsultations,
   apiListChat,
+  apiGetWsToken,
   getWsConsultationUrl,
 } from "@/lib/api";
 
@@ -239,24 +240,33 @@ function coachChatReducer(state: CoachChatState, action: CoachChatAction): Coach
       const idx = state.consultationChats.findIndex(
         (m) =>
           (action.chat.id && m.id === action.chat.id) ||
-          (action.tempId && m.id === action.tempId)
+          (action.tempId && m.id === action.tempId) ||
+          (m.status === "pending" &&
+            m.sender === action.chat.sender &&
+            m.message === action.chat.message)
       );
       if (idx === -1) {
         return { ...state, consultationChats: [...state.consultationChats, action.chat] };
       }
       return {
         ...state,
-        consultationChats: state.consultationChats.map((m, i) =>
-          i === idx
-            ? {
-                ...m,
-                ...action.chat,
-                id: action.chat.id || m.id,
-                sent_at: action.chat.sent_at || m.sent_at,
-                status: mergeMessageStatus(m.status, action.chat.status),
-              }
-            : m
-        ),
+        consultationChats: state.consultationChats
+          .map((m, i) =>
+            i === idx
+              ? {
+                  ...m,
+                  ...action.chat,
+                  id: action.chat.id || m.id,
+                  sent_at: action.chat.sent_at || m.sent_at,
+                  status: mergeMessageStatus(m.status, action.chat.status),
+                }
+              : m
+          )
+          .filter(
+            (m, i) =>
+              i === idx ||
+              !(action.tempId && m.id === action.tempId)
+          ),
       };
     }
     case "UPDATE_CONSULTATION_CHAT":
@@ -337,6 +347,8 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const wsPingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wsGenRef = useRef(0);
   const loadRequestIdRef = useRef(0);
 
   // Derived values using useMemo
@@ -365,6 +377,11 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
   // Clean up WebSocket on unmount
   useEffect(() => {
     return () => {
+      wsGenRef.current += 1;
+      if (wsPingRef.current) {
+        clearInterval(wsPingRef.current);
+        wsPingRef.current = null;
+      }
       if (wsRef.current) {
         wsRef.current.onopen = null;
         wsRef.current.onmessage = null;
@@ -419,6 +436,11 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
   // Stable callbacks using useCallback
   const closeWs = useCallback(() => {
+    wsGenRef.current += 1;
+    if (wsPingRef.current) {
+      clearInterval(wsPingRef.current);
+      wsPingRef.current = null;
+    }
     if (wsRef.current) {
       const oldWs = wsRef.current;
       wsRef.current = null;
@@ -606,26 +628,40 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
   const notifyReceipt = useCallback(
     (consultationId: string, status: "delivered" | "read", messageIds?: string[]) => {
+      // Backend REST endpoint persists status and broadcasts message_status via Channels
       apiMarkChatStatus(consultationId, status, messageIds).catch(() => {});
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: status === "read" ? "messages_read" : "messages_delivered",
-            reader: "user",
-            receiver: "user",
-            message_ids: messageIds || [],
-          })
-        );
-      }
     },
     []
   );
 
   const connectWebSocket = useCallback(
-    (consultationId: string): Promise<boolean> => {
+    async (consultationId: string): Promise<boolean> => {
       closeWs();
+      const myGen = ++wsGenRef.current;
+
+      let wsToken = "";
+      try {
+        const fetchedToken = await apiGetWsToken();
+        if (myGen !== wsGenRef.current) return false;
+        if (!fetchedToken) {
+          dispatch({ type: "SET_WS_CONNECTED", connected: false });
+          return false;
+        }
+        wsToken = fetchedToken;
+      } catch (err) {
+        console.error("WS token error:", err);
+        if (myGen === wsGenRef.current) {
+          dispatch({ type: "SET_WS_CONNECTED", connected: false });
+        }
+        return false;
+      }
 
       return new Promise((resolve) => {
+        if (myGen !== wsGenRef.current) {
+          resolve(false);
+          return;
+        }
+
         let settled = false;
         const settle = (connected: boolean) => {
           if (settled) return;
@@ -636,11 +672,11 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
         const timeoutId = setTimeout(() => {
           settle(wsRef.current?.readyState === WebSocket.OPEN);
-        }, 1500);
+        }, 2500);
 
         let ws: WebSocket;
         try {
-          ws = new WebSocket(getWsConsultationUrl(consultationId, "user"));
+          ws = new WebSocket(getWsConsultationUrl(consultationId, wsToken));
         } catch (err) {
           console.error("WS init error:", err);
           settle(false);
@@ -651,19 +687,17 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
 
         ws.onopen = () => {
           if (wsRef.current !== ws) {
+            ws.close();
             settle(false);
             return;
           }
           dispatch({ type: "SET_WS_CONNECTED", connected: true });
-          if (typeof document === "undefined" || document.visibilityState === "visible") {
-            ws.send(
-              JSON.stringify({
-                type: "messages_read",
-                reader: "user",
-                message_ids: [],
-              })
-            );
-          }
+          if (wsPingRef.current) clearInterval(wsPingRef.current);
+          wsPingRef.current = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+            }
+          }, 25_000);
           settle(true);
         };
 
@@ -671,6 +705,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
           if (wsRef.current !== ws) return;
           try {
             const data = JSON.parse(event.data);
+            if (data.type === "pong") return;
             if (data.type === "chat_message") {
               const incomingMsg: ConsultationChat = {
                 id: data.id || generateTempId("ws"),
@@ -701,9 +736,9 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
                 notifyReceipt(consultationId, isVisible ? "read" : "delivered", msgIds);
               }
 
-              apiListConsultations().then(({ ok, data }) => {
-                if (wsRef.current === ws && ok && Array.isArray(data)) {
-                  dispatch({ type: "SET_CONSULTATIONS", consultations: data });
+              apiListConsultations().then(({ ok, data: listData }) => {
+                if (wsRef.current === ws && ok && Array.isArray(listData)) {
+                  dispatch({ type: "SET_CONSULTATIONS", consultations: listData });
                 }
               });
             } else if (data.type === "message_status") {
@@ -730,7 +765,10 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
               if (data.id) {
                 dispatch({ type: "REMOVE_CONSULTATION_CHAT", messageId: data.id });
               }
-            } else if (data.type === "consultation_update") {
+            } else if (
+              data.type === "consultation_updated" ||
+              data.type === "consultation_update"
+            ) {
               const patch: Partial<Pick<Consultation, "status" | "handled_by" | "nutritionist_notes">> = {};
               if (data.status) patch.status = data.status;
               if (data.handled_by !== undefined) patch.handled_by = data.handled_by;
@@ -742,12 +780,19 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
           }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (ev) => {
           if (wsRef.current !== ws) {
             settle(false);
             return;
           }
+          if (wsPingRef.current) {
+            clearInterval(wsPingRef.current);
+            wsPingRef.current = null;
+          }
           dispatch({ type: "SET_WS_CONNECTED", connected: false });
+          if (ev.code === 4404) {
+            void loadConsultations();
+          }
           settle(false);
         };
 
@@ -761,7 +806,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         };
       });
     },
-    [closeWs, notifyReceipt]
+    [closeWs, notifyReceipt, loadConsultations]
   );
 
   // Mark incoming nutritionist messages as read when returning to visible tab
@@ -875,32 +920,22 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
       });
 
       try {
-        const { ok, data } = await apiSendChat(consultationId, text, "user");
+        const { ok, data } = await apiSendChat(consultationId, text);
         if (ok) {
           const realId = data?.id || generateTempId("sent");
           const sentAt = data?.sent_at || nowIso;
           dispatch({
-            type: "UPDATE_CONSULTATION_CHAT",
-            targetId: tempId,
-            patch: {
+            type: "RECONCILE_CONSULTATION_CHAT",
+            tempId,
+            chat: {
               id: realId,
+              consultation_id: consultationId,
+              sender: "user",
+              message: data?.message || text,
               sent_at: sentAt,
-              status: "sent",
+              status: data?.status || "sent",
             },
           });
-
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(
-              JSON.stringify({
-                id: realId,
-                client_temp_id: tempId,
-                message: text,
-                sender: "user",
-                sent_at: sentAt,
-                status: "sent",
-              })
-            );
-          }
         } else {
           dispatch({
             type: "UPDATE_CONSULTATION_CHAT",
@@ -938,17 +973,6 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
           targetId: msgId,
           patch: { message: data?.message || trimmed, edited_at: editedAt },
         });
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: "chat_edited",
-              id: msgId,
-              message: data?.message || trimmed,
-              edited_at: editedAt,
-              sender: "user",
-            })
-          );
-        }
         return true;
       } catch (e) {
         console.error(e);
@@ -968,15 +992,6 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         return;
       }
       dispatch({ type: "REMOVE_CONSULTATION_CHAT", messageId: msgId });
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: "chat_deleted",
-            id: msgId,
-            sender: "user",
-          })
-        );
-      }
     } catch (e) {
       console.error(e);
       alert("Terjadi kesalahan saat menghapus pesan.");
@@ -991,7 +1006,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
       try {
         const { ok, data } = await apiCreateConsultation(pesanCoachbot);
         if (ok && data?.id) {
-          await apiSendChat(data.id, "Halo Ahli Gizi, saya diarahkan oleh NutriCoach AI untuk berkonsultasi.", "user");
+          await apiSendChat(data.id, "Halo Ahli Gizi, saya diarahkan oleh NutriCoach AI untuk berkonsultasi.");
 
           dispatch({ type: "SET_KONSULTASI_STATUS", msgId, status: "sent" });
 

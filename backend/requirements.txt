@@ -6,27 +6,25 @@ Django>=6.0
 djangorestframework>=3.17
 django-cors-headers>=4.9
 
-# Supabase REST API
+# Supabase REST / Storage API & Direct PostgreSQL (Transaction Pooler :6543)
 requests>=2.32
+psycopg[binary,pool]>=3.2
 
 # Environment Variables
 python-dotenv>=1.0
 
-# Google Gemini AI (new SDK — replaces deprecated google-generativeai)
-google-genai>=2.0
-
 # Image Processing
 Pillow>=11.0
 
-# YOLO Object Detection
+# YOLO Object Detection (on CPU-only Linux VPS, install CPU torch first to avoid ~3GB CUDA wheels:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision)
+opencv-python-headless>=4.10
 ultralytics>=8.3
-
-# PostgreSQL (migration scripts)
-psycopg2-binary>=2.9
 
 # WebSocket (real-time consultation chat)
 channels>=4.3
 daphne>=4.2
 
-# Information Retrieval & Machine Learning
-scikit-learn>=1.4.0
+# Multi-worker cache, throttling, and Channels pub/sub (used when REDIS_URL is set)
+redis>=5.0
+channels-redis>=4.2

@@ -2,7 +2,16 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { apiSendChat, apiEditChat, apiMarkChatStatus, apiDeleteChat, apiUpdateConsultation, apiGetMe, getWsConsultationUrl } from "@/lib/api";
+import {
+  apiSendChat,
+  apiEditChat,
+  apiMarkChatStatus,
+  apiDeleteChat,
+  apiUpdateConsultation,
+  apiGetMe,
+  apiGetWsToken,
+  getWsConsultationUrl,
+} from "@/lib/api";
 import { MessageStatus, generateTempId, mergeMessageStatus } from "@/lib/coach-utils";
 import { PatientDetailHeader } from "./PatientDetailHeader";
 import { PatientProfileSidebar } from "./PatientProfileSidebar";
@@ -72,6 +81,7 @@ interface PatientDetailClientProps {
   consultationId: string;
   initialProfile: PatientProfile | null;
   initialFoodHistory: FoodRecord[];
+  initialFoodHistoryError?: boolean;
   initialStatus: string;
   initialHandledBy?: string;
   initialCoachMessage?: string;
@@ -83,6 +93,7 @@ export function PatientDetailClient({
   consultationId,
   initialProfile,
   initialFoodHistory,
+  initialFoodHistoryError = false,
   initialStatus,
   initialHandledBy = "",
   initialCoachMessage = "",
@@ -107,6 +118,8 @@ export function PatientDetailClient({
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const wsPingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wsGenRef = useRef(0);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const draggingInfoRef = useRef(false);
 
@@ -140,50 +153,67 @@ export function PatientDetailClient({
 
   const notifyReceipt = useCallback(
     (status: "delivered" | "read", messageIds?: string[]) => {
+      // Backend REST endpoint persists status and broadcasts message_status via Channels
       apiMarkChatStatus(consultationId, status, messageIds).catch(() => {});
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: status === "read" ? "messages_read" : "messages_delivered",
-            reader: "nutritionist",
-            receiver: "nutritionist",
-            message_ids: messageIds || [],
-          })
-        );
-      }
     },
     [consultationId]
   );
 
   // WebSocket Live Updates
-  const connectWebSocket = useCallback(() => {
+  const connectWebSocket = useCallback(async () => {
+    const myGen = ++wsGenRef.current;
+    if (wsPingRef.current) {
+      clearInterval(wsPingRef.current);
+      wsPingRef.current = null;
+    }
     if (wsRef.current) {
       wsRef.current.onopen = null;
       wsRef.current.onmessage = null;
       wsRef.current.onclose = null;
       wsRef.current.onerror = null;
       wsRef.current.close();
+      wsRef.current = null;
     }
 
-    const ws = new WebSocket(getWsConsultationUrl(consultationId, "nutritionist"));
+    let wsToken = "";
+    try {
+      const fetchedToken = await apiGetWsToken();
+      if (myGen !== wsGenRef.current) return;
+      if (!fetchedToken) return;
+      wsToken = fetchedToken;
+    } catch (err) {
+      console.error("WS token error", err);
+      return;
+    }
+
+    if (myGen !== wsGenRef.current) return;
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(getWsConsultationUrl(consultationId, wsToken));
+    } catch (err) {
+      console.error("WS init error", err);
+      return;
+    }
 
     ws.onopen = () => {
-      if (wsRef.current !== ws) return;
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        ws.send(
-          JSON.stringify({
-            type: "messages_read",
-            reader: "nutritionist",
-            message_ids: [],
-          })
-        );
+      if (wsRef.current !== ws) {
+        ws.close();
+        return;
       }
+      if (wsPingRef.current) clearInterval(wsPingRef.current);
+      wsPingRef.current = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+        }
+      }, 25_000);
     };
 
     ws.onmessage = (event) => {
       if (wsRef.current !== ws) return;
       try {
         const data = JSON.parse(event.data);
+        if (data.type === "pong") return;
         if (data.type === "chat_message") {
           const isVisible =
             typeof document === "undefined" || document.visibilityState === "visible";
@@ -192,7 +222,10 @@ export function PatientDetailClient({
             const matchIdx = prev.findIndex(
               (m) =>
                 (data.id && m.id === data.id) ||
-                (data.client_temp_id && m.id === data.client_temp_id)
+                (data.client_temp_id && m.id === data.client_temp_id) ||
+                (m.status === "pending" &&
+                  m.sender === data.sender &&
+                  m.message === data.message)
             );
             const incomingStatus: MessageStatus =
               data.sender === "nutritionist"
@@ -260,6 +293,13 @@ export function PatientDetailClient({
           if (data.id) {
             setChatMsgs((prev) => prev.filter((m) => m.id !== data.id));
           }
+        } else if (
+          data.type === "consultation_updated" ||
+          data.type === "consultation_update"
+        ) {
+          if (data.status) setConsultationStatus(data.status);
+          if (data.handled_by !== undefined) setHandledBy(data.handled_by || "");
+          if (data.nutritionist_notes !== undefined) setCatatan(data.nutritionist_notes || "");
         }
       } catch (e) {
         console.error("WS Parse error", e);
@@ -268,6 +308,10 @@ export function PatientDetailClient({
 
     ws.onclose = () => {
       if (wsRef.current !== ws) return;
+      if (wsPingRef.current) {
+        clearInterval(wsPingRef.current);
+        wsPingRef.current = null;
+      }
     };
 
     ws.onerror = () => {
@@ -278,7 +322,7 @@ export function PatientDetailClient({
   }, [consultationId, notifyReceipt]);
 
   useEffect(() => {
-    connectWebSocket();
+    void connectWebSocket();
     const hasUnread = initialChat.some((m) => m.sender === "user" && m.status !== "read");
     if (hasUnread) {
       apiMarkChatStatus(consultationId, "read")
@@ -292,6 +336,11 @@ export function PatientDetailClient({
         .catch(() => {});
     }
     return () => {
+      wsGenRef.current += 1;
+      if (wsPingRef.current) {
+        clearInterval(wsPingRef.current);
+        wsPingRef.current = null;
+      }
       if (wsRef.current) {
         wsRef.current.onopen = null;
         wsRef.current.onmessage = null;
@@ -348,39 +397,31 @@ export function PatientDetailClient({
       ]);
 
       try {
-        const { ok, data } = await apiSendChat(consultationId, text, "nutritionist");
+        const { ok, data } = await apiSendChat(consultationId, text);
         if (ok) {
           const realId = data?.id || generateTempId("sent");
           const sentAt = data?.sent_at || nowIso;
-          setChatMsgs((prev) =>
-            prev.map((m) =>
+          setChatMsgs((prev) => {
+            const hasReal = prev.some((m) => m.id === realId);
+            if (hasReal) {
+              return prev.filter((m) => m.id !== tempId);
+            }
+            return prev.map((m) =>
               m.id === tempId
                 ? {
                     ...m,
                     id: realId,
                     sent_at: sentAt,
-                    status: mergeMessageStatus(m.status, "sent"),
+                    status: mergeMessageStatus(m.status, data?.status || "sent"),
                   }
                 : m
-            )
-          );
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(
-              JSON.stringify({
-                id: realId,
-                client_temp_id: tempId,
-                message: text,
-                sender: "nutritionist",
-                sent_at: sentAt,
-                status: "sent",
-              })
             );
-          }
+          });
         } else {
           setChatMsgs((prev) =>
             prev.map((m) => (m.id === tempId ? { ...m, status: "failed" } : m))
           );
-          alert("Gagal mengirim pesan chat.");
+          alert(data?.error || "Gagal mengirim pesan chat.");
         }
       } catch (e) {
         console.error(e);
@@ -412,17 +453,6 @@ export function PatientDetailClient({
               : m
           )
         );
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: "chat_edited",
-              id: msgId,
-              message: data?.message || trimmed,
-              edited_at: editedAt,
-              sender: "nutritionist",
-            })
-          );
-        }
         return true;
       } catch (e) {
         console.error(e);
@@ -440,15 +470,6 @@ export function PatientDetailClient({
         const { ok, data } = await apiDeleteChat(msgId);
         if (ok) {
           setChatMsgs((prev) => prev.filter((m) => m.id !== msgId));
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(
-              JSON.stringify({
-                type: "chat_deleted",
-                id: msgId,
-                sender: "nutritionist",
-              })
-            );
-          }
         } else {
           alert(data?.error || "Gagal menghapus pesan.");
         }
@@ -460,98 +481,84 @@ export function PatientDetailClient({
     []
   );
 
-  const broadcastConsultationUpdate = useCallback(
-    (payload: { status: string; handled_by?: string; nutritionist_notes?: string }) => {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: "consultation_update",
-            ...payload
-          })
-        );
-      }
-    },
-    []
-  );
-
   const handleSaveCatatan = useCallback(async () => {
     setSavingCatatan(true);
     setCatatanSavedMsg("");
-    const { ok } = await apiUpdateConsultation(consultationId, {
+    const { ok, data } = await apiUpdateConsultation(consultationId, {
       nutritionist_notes: catatan
     });
     setSavingCatatan(false);
     if (ok) {
-      broadcastConsultationUpdate({
-        status: consultationStatus,
-        handled_by: handledBy,
-        nutritionist_notes: catatan
-      });
       setCatatanSavedMsg("Catatan klinis tersimpan & disinkronkan ke pasien.");
       setTimeout(() => setCatatanSavedMsg(""), 3500);
     } else {
-      alert("Gagal menyimpan catatan.");
+      alert(data?.error || "Gagal menyimpan catatan.");
     }
-  }, [consultationId, catatan, consultationStatus, handledBy, broadcastConsultationUpdate]);
+  }, [consultationId, catatan]);
 
   const handleTangani = useCallback(async () => {
     const { ok: meOk, data: me } = await apiGetMe();
     const nutritionistName = meOk && me ? me.full_name || me.username : "Ahli Gizi";
 
-    const { ok } = await apiUpdateConsultation(consultationId, {
+    const { ok, data } = await apiUpdateConsultation(consultationId, {
       status: "active",
       handled_by: nutritionistName
     });
     if (ok) {
       setConsultationStatus("active");
-      setHandledBy(nutritionistName);
-      broadcastConsultationUpdate({
-        status: "active",
-        handled_by: nutritionistName,
-        nutritionist_notes: catatan
-      });
+      setHandledBy(data?.handled_by || nutritionistName);
+      if (data?.welcome_message?.id) {
+        const wm = data.welcome_message;
+        setChatMsgs((prev) =>
+          prev.some((m) => m.id === wm.id)
+            ? prev
+            : [
+                ...prev,
+                {
+                  id: wm.id,
+                  sender: wm.sender || "nutritionist",
+                  message: wm.message,
+                  sent_at: wm.sent_at || new Date().toISOString(),
+                  status: wm.status || "sent",
+                },
+              ]
+        );
+      }
+      window.dispatchEvent(new Event("ag-badges-refresh"));
     } else {
-      alert("Gagal mengambil alih konsultasi.");
+      alert(data?.error || "Gagal mengambil alih konsultasi.");
     }
-  }, [consultationId, catatan, broadcastConsultationUpdate]);
+  }, [consultationId]);
 
   const handleComplete = useCallback(async () => {
     if (!confirm("Tandai konsultasi ini sebagai SELESAI?")) return;
-    const { ok } = await apiUpdateConsultation(consultationId, {
+    const { ok, data } = await apiUpdateConsultation(consultationId, {
       status: "completed",
       nutritionist_notes: catatan
     });
     if (ok) {
       setConsultationStatus("completed");
-      broadcastConsultationUpdate({
-        status: "completed",
-        handled_by: handledBy,
-        nutritionist_notes: catatan
-      });
+      window.dispatchEvent(new Event("ag-badges-refresh"));
       router.push("/ahli-gizi/pasien");
     } else {
-      alert("Gagal menyelesaikan konsultasi.");
+      alert(data?.error || "Gagal menyelesaikan konsultasi.");
     }
-  }, [consultationId, catatan, handledBy, broadcastConsultationUpdate, router]);
+  }, [consultationId, catatan, router]);
 
   const handleCancel = useCallback(async () => {
     if (!confirm("Batalkan sesi konsultasi ini?")) return;
-    const { ok } = await apiUpdateConsultation(consultationId, {
+    const { ok, data } = await apiUpdateConsultation(consultationId, {
       status: "cancelled",
       nutritionist_notes: catatan
     });
     if (ok) {
       setConsultationStatus("cancelled");
-      broadcastConsultationUpdate({
-        status: "cancelled",
-        handled_by: handledBy,
-        nutritionist_notes: catatan
-      });
+      window.dispatchEvent(new Event("ag-badges-refresh"));
       router.push("/ahli-gizi/pasien");
     } else {
-      alert("Gagal membatalkan konsultasi.");
+      alert(data?.error || "Gagal membatalkan konsultasi.");
     }
-  }, [consultationId, catatan, handledBy, broadcastConsultationUpdate, router]);
+  }, [consultationId, catatan, router]);
 
   const bmiInfo = useMemo(() => {
     if (profile?.weight && profile?.height) {
@@ -600,7 +607,11 @@ export function PatientDetailClient({
                   onSaveCatatan={handleSaveCatatan}
                 />
               ) : (
-                <PatientFoodLogSidebar foodHistory={foodHistory} formatDateShort={formatDateShort} />
+                <PatientFoodLogSidebar
+                  foodHistory={foodHistory}
+                  foodHistoryError={initialFoodHistoryError}
+                  formatDateShort={formatDateShort}
+                />
               )}
             </div>
           </aside>

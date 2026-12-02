@@ -9,12 +9,22 @@ class FoodRecordModel:
     TABLE = "food_records"
 
     @classmethod
-    def find_by_user(cls, user_id, order: str = "recorded_at.desc", extra_params: dict = None) -> list:
-        """Find all food analysis records for a user, with optional filters."""
+    def find_by_user(
+        cls,
+        user_id,
+        order: str = "recorded_at.desc",
+        extra_params: dict = None,
+        limit: int = 100,
+        offset: int = 0,
+        include_images: bool = True,
+    ) -> list:
+        """Find paginated food analysis records for a user, with optional filters."""
         params = {
             "user_id": f"eq.{user_id}",
             "order": order,
-            "select": "*,images(file_path)",
+            "select": "*,images(file_path)" if include_images else "*",
+            "limit": str(limit),
+            "offset": str(offset),
         }
         if extra_params:
             params.update(extra_params)

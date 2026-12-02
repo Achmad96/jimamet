@@ -1,0 +1,34 @@
+[Unit]
+Description=Jimamet Web Frontend (Next.js)
+After=network-online.target jimamet-backend.service
+Wants=jimamet-backend.service
+
+[Service]
+Type=simple
+User=__FRONTEND_USER__
+Group=__FRONTEND_GROUP__
+WorkingDirectory=__APP_DIR__/frontend
+StateDirectory=jimamet-frontend
+StateDirectoryMode=0700
+CacheDirectory=jimamet-frontend
+CacheDirectoryMode=0700
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/jimamet-frontend
+Environment=PATH=__NODE_BIN__:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-__APP_DIR__/frontend/.env.local
+ExecStart=__APP_DIR__/frontend/node_modules/.bin/next start -H 127.0.0.1 -p 3000
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=__PROTECT_HOME__
+ReadWritePaths=__APP_DIR__/frontend/.next/cache
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

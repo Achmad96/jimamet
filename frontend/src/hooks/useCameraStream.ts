@@ -5,7 +5,7 @@ import {
   CameraErrorInfo,
 } from "@/lib/camera";
 import { DetectionBox, drawDetections } from "@/lib/food-detection";
-import { apiDetectFrame, getWsDetectUrl, isDetectWsSupported } from "@/lib/api";
+import { apiDetectFrame, apiGetWsToken, getWsDetectUrl, isDetectWsSupported } from "@/lib/api";
 
 interface CameraState {
   cameraActive: boolean;
@@ -270,55 +270,60 @@ export function useCameraStream() {
 
         if (!useFallback) {
           try {
-            const wsUrl = getWsDetectUrl();
-            ws = new WebSocket(wsUrl);
-            cameraWsRef.current = ws;
-
-            ws.onerror = () => {
+            const wsToken = await apiGetWsToken();
+            if (!wsToken) {
               useFallback = true;
-            };
+            } else {
+              const wsUrl = getWsDetectUrl(wsToken);
+              ws = new WebSocket(wsUrl);
+              cameraWsRef.current = ws;
 
-            ws.onclose = () => {
-              useFallback = true;
-            };
+              ws.onerror = () => {
+                useFallback = true;
+              };
 
-            ws.onmessage = (event) => {
-              try {
-                const res = JSON.parse(event.data);
-                if (res.status === "success") {
-                  const dets: DetectionBox[] = res.detections || [];
-                  dispatch({
-                    type: "SET_DETECTIONS",
-                    detections: dets,
-                    personDetected: Boolean(res.person_detected),
-                  });
+              ws.onclose = () => {
+                useFallback = true;
+              };
 
-                  if (res.ts) {
-                    const rtt = Date.now() - res.ts;
-                    const avgFps =
-                      fpsHistoryRef.current.length > 0
-                        ? Math.round(
-                            (fpsHistoryRef.current.reduce((a, b) => a + b, 0) /
-                              fpsHistoryRef.current.length) *
-                              10
-                          ) / 10
-                        : 0;
-                    dispatch({ type: "UPDATE_METRICS", fps: avgFps, latency: rtt });
+              ws.onmessage = (event) => {
+                try {
+                  const res = JSON.parse(event.data);
+                  if (res.status === "success") {
+                    const dets: DetectionBox[] = res.detections || [];
+                    dispatch({
+                      type: "SET_DETECTIONS",
+                      detections: dets,
+                      personDetected: Boolean(res.person_detected),
+                    });
+
+                    if (res.ts) {
+                      const rtt = Date.now() - res.ts;
+                      const avgFps =
+                        fpsHistoryRef.current.length > 0
+                          ? Math.round(
+                              (fpsHistoryRef.current.reduce((a, b) => a + b, 0) /
+                                fpsHistoryRef.current.length) *
+                                10
+                            ) / 10
+                          : 0;
+                      dispatch({ type: "UPDATE_METRICS", fps: avgFps, latency: rtt });
+                    }
+
+                    if (cameraCanvasRef.current && cameraVideoRef.current) {
+                      const v = cameraVideoRef.current;
+                      cameraCanvasRef.current.width = v.videoWidth || 640;
+                      cameraCanvasRef.current.height = v.videoHeight || 480;
+                      drawDetections(cameraCanvasRef.current, dets, null, facing === "user");
+                    }
                   }
-
-                  if (cameraCanvasRef.current && cameraVideoRef.current) {
-                    const v = cameraVideoRef.current;
-                    cameraCanvasRef.current.width = v.videoWidth || 640;
-                    cameraCanvasRef.current.height = v.videoHeight || 480;
-                    drawDetections(cameraCanvasRef.current, dets, null, facing === "user");
-                  }
+                } catch (e) {
+                  console.error("WS parse error:", e);
+                } finally {
+                  cameraInFlightRef.current = false;
                 }
-              } catch (e) {
-                console.error("WS parse error:", e);
-              } finally {
-                cameraInFlightRef.current = false;
-              }
-            };
+              };
+            }
           } catch {
             useFallback = true;
           }

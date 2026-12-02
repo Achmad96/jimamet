@@ -1,32 +1,34 @@
 """
 TDD Test Suite for End-to-End Hybrid RAG Pipeline:
-- EmbeddingService (Gemini 768-dim embeddings, L2 normalization, caching, fallback)
-- RAGService (Corpus indexing, lexical TF-IDF, local dense search, pgvector RPC, RRF fusion)
-- NutriCoach AI RAG grounding & citation metadata (PredictionService.chat)
-- Food Detection RAG grounding for portion & fallback macro estimation (DetectionService)
+- EmbeddingService (optional lazy Gemini 768-dim embeddings, L2 normalization, caching, fallback)
+- RAGService (pure-Python TF-IDF corpus indexing, local dense search, pgvector RPC, RRF fusion)
+- NutriCoach AI RAG grounding & citation metadata (PredictionService.chat via 9Router)
+- Food Detection RAG grounding for fallback macro estimation (detection_nutrition)
 - RAG API Controller endpoints (/api/rag/status/, /api/rag/search/, /api/rag/sync/)
 """
 
 import os
-import json
 import unittest
 from unittest.mock import patch, MagicMock
 import numpy as np
+from django.test import override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from api.services.embedding_service import EmbeddingService
 from api.services.rag_service import RAGService
 from api.services.prediction_service import PredictionService
-from api.services.detection_service import DetectionService
+from api.services import detection_nutrition
 from api.controllers.rag_controller import rag_status_api, rag_search_api, rag_sync_api
 
 
 class DummyAuthUser:
     is_authenticated = True
 
-    def __init__(self, user_id="u-rag-1", username="raguser"):
+    def __init__(self, user_id="u-rag-1", username="raguser", role="user"):
         self.id = user_id
+        self.pk = user_id
         self.username = username
+        self.role = role
 
 
 def _fake_unit_vec(dim: int = 768, hot_index: int = 0) -> list[float]:
@@ -38,12 +40,18 @@ def _fake_unit_vec(dim: int = 768, hot_index: int = 0) -> list[float]:
 
 
 class TestEmbeddingService(unittest.TestCase):
-    """Unit tests for Gemini EmbeddingService."""
+    """Unit tests for optional lazy Gemini EmbeddingService."""
 
     def test_embed_query_returns_none_when_no_api_key(self):
         with patch.dict(os.environ, {}, clear=True):
             vec = EmbeddingService.embed_query("kalori sate ayam", use_cache=False)
             self.assertIsNone(vec)
+
+    def test_embed_query_returns_none_when_sdk_unavailable(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
+            with patch("api.services.embedding_service._load_genai", return_value=(None, None)):
+                self.assertIsNone(EmbeddingService.embed_query("kalori sate ayam", use_cache=False))
+                self.assertIsNone(EmbeddingService.embed_documents(["doc 1"]))
 
     def test_embed_query_normalizes_and_caches_vector(self):
         fake_emb_obj = MagicMock()
@@ -53,9 +61,12 @@ class TestEmbeddingService(unittest.TestCase):
 
         mock_client = MagicMock()
         mock_client.models.embed_content.return_value = fake_resp
+        mock_genai = MagicMock()
+        mock_genai.Client.return_value = mock_client
+        mock_types = MagicMock()
 
         with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
-            with patch("api.services.embedding_service.genai.Client", return_value=mock_client):
+            with patch("api.services.embedding_service._load_genai", return_value=(mock_genai, mock_types)):
                 vec1 = EmbeddingService.embed_query("nutrisi tempe mendoan unik 123", use_cache=True)
                 vec2 = EmbeddingService.embed_query("nutrisi tempe mendoan unik 123", use_cache=True)
 
@@ -80,10 +91,13 @@ class TestEmbeddingService(unittest.TestCase):
 
         mock_client = MagicMock()
         mock_client.models.embed_content.side_effect = _fake_embed_content
+        mock_genai = MagicMock()
+        mock_genai.Client.return_value = mock_client
+        mock_types = MagicMock()
 
         texts = [f"Dokumen nutrisi ke-{i}" for i in range(5)]
         with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
-            with patch("api.services.embedding_service.genai.Client", return_value=mock_client):
+            with patch("api.services.embedding_service._load_genai", return_value=(mock_genai, mock_types)):
                 vectors = EmbeddingService.embed_documents(texts, batch_size=2)
 
         self.assertIsNotNone(vectors)
@@ -207,12 +221,14 @@ class TestRAGServiceHybridRetrieval(unittest.TestCase):
 
 
 class TestRAGServiceIntegrations(unittest.TestCase):
-    """Integration tests verifying PredictionService & DetectionService use RAG context."""
+    """Integration tests verifying PredictionService & detection_nutrition use RAG context."""
 
+    @override_settings(DATABASE_URL="")
     @patch("api.cache.delete")
     @patch("api.models.CoachSessionModel.update")
-    @patch("api.models.CoachMessageModel.create")
-    @patch("api.services.prediction_service.PredictionService._call_gemini")
+    @patch("api.models.CoachMessageModel.create_many")
+    @patch("api.services.prediction_service.call_ninerouter")
+    @patch("api.services.prediction_service.is_ninerouter_configured", return_value=True)
     @patch("api.services.prediction_service.PredictionService._build_nutrition_context")
     @patch("api.models.CoachMessageModel.find_by_session")
     @patch("api.models.CoachSessionModel.find_by_id_and_user")
@@ -221,10 +237,11 @@ class TestRAGServiceIntegrations(unittest.TestCase):
         mock_find_sess,
         mock_find_msg,
         mock_nutrition,
-        mock_gemini,
-        mock_create_msg,
+        _mock_nr_cfg,
+        mock_ninerouter,
+        _mock_create_many,
         mock_update_sess,
-        mock_cache_del,
+        _mock_cache_del,
     ):
         mock_find_sess.return_value = {"id": "sess-1", "title": "Sesi RAG", "user_id": "u-1"}
         mock_find_msg.return_value = []
@@ -234,54 +251,51 @@ class TestRAGServiceIntegrations(unittest.TestCase):
             "total_protein": 25,
             "total_carbs": 50,
             "total_fat": 15,
+            "total_fiber": 6,
             "goal": "lose",
-            "today_meals": ["Sate Ayam (225 kkal)"],
+            "meals_today": ["Sate Ayam"],
         }
-        mock_gemini.return_value = "Berdasarkan data gizi, Tempe mendoan mengandung sekitar 200 kkal per 100g."
+        mock_ninerouter.return_value = "Berdasarkan data gizi, Tempe mendoan mengandung sekitar 200 kkal per 100g."
         mock_update_sess.return_value = {"id": "sess-1", "title": "Kalori tempe mendoan"}
 
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key"}):
-            with patch.object(EmbeddingService, "embed_query", return_value=None):
-                result = PredictionService.chat(
-                    "u-1",
-                    "sess-1",
-                    "Berapa kalori tempe mendoan dan batas minyak harian?",
-                )
+        with patch.object(EmbeddingService, "embed_query", return_value=None):
+            result = PredictionService.chat(
+                "u-1",
+                "sess-1",
+                "Berapa kalori tempe mendoan dan batas minyak harian?",
+            )
 
         self.assertIn("rag_sources", result)
         self.assertIsInstance(result["rag_sources"], list)
         self.assertGreater(len(result["rag_sources"]), 0)
 
-        # Verify the prompt passed to Gemini actually contains retrieved RAG context
-        sent_prompt = mock_gemini.call_args[0][0]
-        self.assertIn("REFERENSI BASIS PENGETAHUAN", sent_prompt)
-        self.assertIn("Tempe mendoan", sent_prompt)
+        # Verify system prompt sent to 9Router actually contains retrieved RAG context
+        sent_messages = mock_ninerouter.call_args[0][0]
+        system_prompt = sent_messages[0]["content"]
+        self.assertIn("REFERENSI BASIS PENGETAHUAN", system_prompt)
+        self.assertIn("Tempe mendoan", system_prompt)
 
-    def test_detection_service_unmatched_food_uses_rag_grounded_ai_fallback(self):
+    def test_detection_nutrition_unmatched_food_uses_rag_grounded_ai_fallback(self):
         captured_prompts = []
 
-        def _fake_gemini_nutrition(genai_mod, api_key, prompt, food_name):
-            captured_prompts.append(prompt)
-            return {
-                "calories": 310.0,
-                "protein": 18.0,
-                "carbs": 32.0,
-                "fat": 12.0,
-                "fiber": 2.5,
-                "sugar": 3.0,
-                "serving_size": 200.0,
-                "serving_unit": "g",
-                "source": "rag_ai_gemini",
-                "ai_food_name": "Nasi Campur Bali Spesial",
-            }
+        def _fake_ninerouter(messages, **_kwargs):
+            captured_prompts.append(messages[0]["content"])
+            return (
+                '{"food_name":"Nasi Campur Bali Spesial",'
+                '"food_portion":{"serving_size":200,"serving_unit":"g"},'
+                '"food_nutrition":{"calories":310,"protein":18,"carbs":32,"fat":12,"fiber":2.5,"sugar":3}}'
+            )
 
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key"}):
-            with patch.object(EmbeddingService, "embed_query", return_value=None):
-                with patch.object(DetectionService, "_call_gemini_nutrition", side_effect=_fake_gemini_nutrition):
-                    res = DetectionService._get_nutrition_data("Hidangan_Nusantara_Spesial_Ayam_Nasi_99")
+        with (
+            patch("api.services.food_catalog_service.FoodCatalogService.find_approved_match", return_value=None),
+            patch.object(EmbeddingService, "embed_query", return_value=None),
+            patch("api.services.detection_nutrition.is_ninerouter_configured", return_value=True),
+            patch("api.services.detection_nutrition.call_ninerouter", side_effect=_fake_ninerouter),
+        ):
+            res = detection_nutrition.get_nutrition_data("Hidangan_Nusantara_Spesial_Ayam_Nasi_99")
 
         self.assertEqual(res["calories"], 310.0)
-        self.assertTrue(res["source"].startswith("rag_ai"))
+        self.assertEqual(res["source"], "rag_ai_9router")
         self.assertIn("rag_references", res)
         self.assertEqual(len(captured_prompts), 1)
         self.assertIn("REFERENSI PANGAN TERDEKAT", captured_prompts[0])
@@ -301,37 +315,36 @@ class TestRAGControllerEndpoints(unittest.TestCase):
         self.assertIn("total_documents", resp.data)
 
     def test_rag_search_endpoint_validation_and_results(self):
-        # Empty query -> 400
         req_bad = self.factory.get("/api/rag/search/?q=")
-        resp_bad = rag_search_api(req_bad)
-        self.assertEqual(resp_bad.status_code, 400)
+        self.assertEqual(rag_search_api(req_bad).status_code, 400)
 
-        # Query too long -> 400
         req_long = self.factory.get("/api/rag/search/?q=" + ("a" * 305))
         self.assertEqual(rag_search_api(req_long).status_code, 400)
 
-        # Invalid doc_type -> 400
         req_type = self.factory.get("/api/rag/search/?q=ayam&type=invalid_type")
         self.assertEqual(rag_search_api(req_type).status_code, 400)
 
-        # Invalid k -> 400
         req_k = self.factory.get("/api/rag/search/?q=ayam&k=abc")
         self.assertEqual(rag_search_api(req_k).status_code, 400)
 
-        # Valid query -> 200 with ranked results
         with patch.object(EmbeddingService, "embed_query", return_value=None):
             req_ok = self.factory.get("/api/rag/search/?q=sate+ayam+tinggi+protein&k=4")
             resp_ok = rag_search_api(req_ok)
         self.assertEqual(resp_ok.status_code, 200)
         self.assertGreater(len(resp_ok.data["results"]), 0)
 
-    def test_rag_sync_requires_auth_and_triggers_sync(self):
+    def test_rag_sync_requires_nutritionist_auth_and_triggers_sync(self):
         req_unauth = self.factory.post("/api/rag/sync/")
-        resp_unauth = rag_sync_api(req_unauth)
-        self.assertIn(resp_unauth.status_code, (401, 403))
+        self.assertIn(rag_sync_api(req_unauth).status_code, (401, 403))
 
+        # Regular patient user must be rejected with 403
+        req_patient = self.factory.post("/api/rag/sync/")
+        force_authenticate(req_patient, user=DummyAuthUser(role="user"))
+        self.assertEqual(rag_sync_api(req_patient).status_code, 403)
+
+        # Authenticated nutritionist succeeds
         req_auth = self.factory.post("/api/rag/sync/")
-        force_authenticate(req_auth, user=DummyAuthUser())
+        force_authenticate(req_auth, user=DummyAuthUser(role="nutritionist"))
         with patch.object(
             RAGService,
             "sync_to_pgvector",

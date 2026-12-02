@@ -155,7 +155,7 @@ const nextBin = path.join(
   "next"
 );
 
-const args = [nextBin, "dev", "-H", "0.0.0.0", "--experimental-https"];
+const args = [nextBin, "dev", "--webpack", "-H", "0.0.0.0", "--experimental-https"];
 if (hasCustomCert) {
   args.push(
     "--experimental-https-key",

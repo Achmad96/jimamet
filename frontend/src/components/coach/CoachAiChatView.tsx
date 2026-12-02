@@ -7,12 +7,11 @@ interface CoachAiChatViewProps {
   messages: ChatMessage[];
   isTyping: boolean;
   konsultasiStatus: Record<string, "idle" | "loading" | "sent" | "error">;
-  onNewSession: () => void;
   onSendMessage: (text: string) => void;
   onKirimKonsultasi: (msgId: string, contextMsgText: string) => void;
 }
 
-export function CoachAiChatView({ activeSessionId, messages, isTyping, konsultasiStatus, onNewSession, onSendMessage, onKirimKonsultasi }: CoachAiChatViewProps) {
+export function CoachAiChatView({ activeSessionId, messages, isTyping, konsultasiStatus, onSendMessage, onKirimKonsultasi }: CoachAiChatViewProps) {
   const isDraftOrEmpty = !activeSessionId || activeSessionId === "draft" || messages.length === 0;
 
   return (

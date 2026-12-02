@@ -4,7 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { apiGetMe, apiLogout } from "@/lib/api";
+import { apiGetMe, apiListFoodRequests, apiLogout } from "@/lib/api";
 
 const MIN_MENU_WIDTH = 180;
 const MAX_MENU_WIDTH = 360;
@@ -14,6 +14,7 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
   const router = useRouter();
   const pathname = usePathname();
   const [user, setUser] = useState<{ full_name?: string; specialization?: string; spesialisasi?: string } | null>(null);
+  const [pendingCatalogCount, setPendingCatalogCount] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopMenuOpen, setDesktopMenuOpen] = useState(true);
   const [menuWidth, setMenuWidth] = useState(DEFAULT_MENU_WIDTH);
@@ -24,12 +25,31 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
     apiGetMe().then(({ ok, data }) => {
       const role = data?.role;
       if (!ok || (role !== "nutritionist" && role !== "ahli_gizi")) {
-        router.replace("/login");
+        router.replace("/login?role=ahli_gizi");
         return;
       }
       setUser(data);
     });
   }, [router]);
+
+  useEffect(() => {
+    let active = true;
+    const loadCounts = () => {
+      apiListFoodRequests(true)
+        .then(({ ok, data }) => {
+          if (active && ok && data?.counts) {
+            setPendingCatalogCount(Number(data.counts.pending || 0));
+          }
+        })
+        .catch(() => {});
+    };
+    loadCounts();
+    const timer = setInterval(loadCounts, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [pathname]);
 
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -59,13 +79,14 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
 
   const handleLogout = async () => {
     await apiLogout();
-    router.replace("/login");
+    router.replace("/login?role=ahli_gizi");
   };
 
   const navItems = [
     {
       href: "/ahli-gizi",
       label: "Ringkasan",
+      badge: 0,
       icon: (
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -78,9 +99,21 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
     {
       href: "/ahli-gizi/pasien",
       label: "Konsultasi Pasien",
+      badge: 0,
       icon: (
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+        </svg>
+      ),
+    },
+    {
+      href: "/ahli-gizi/katalog",
+      label: "Katalog Makanan",
+      badge: pendingCatalogCount,
+      icon: (
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
         </svg>
       ),
     },
@@ -152,7 +185,12 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
                 }`}
               >
                 {item.icon}
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1">{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-macro-protein px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                    {item.badge}
+                  </span>
+                )}
               </Link>
             );
           })}

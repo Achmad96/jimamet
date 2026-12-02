@@ -11,16 +11,25 @@ import logging
 from typing import List, Optional
 
 import numpy as np
-import google.genai as genai
-from google.genai import types as genai_types
 
 from api import cache as app_cache
 
 logger = logging.getLogger(__name__)
 
 
+def _load_genai():
+    """Lazily import optional google-genai SDK so CI/VPS stay lightweight when unset."""
+    try:
+        import google.genai as genai
+        from google.genai import types as genai_types
+
+        return genai, genai_types
+    except ImportError:
+        return None, None
+
+
 class EmbeddingService:
-    """Wrapper around Gemini Embeddings API with normalization, batching, and caching."""
+    """Optional wrapper around Gemini Embeddings API with normalization, batching, and caching."""
 
     MODEL_NAME = "gemini-embedding-001"
     EMBEDDING_DIM = 768
@@ -37,7 +46,7 @@ class EmbeddingService:
     def embed_query(cls, text: str, use_cache: bool = True) -> Optional[List[float]]:
         """
         Embed a single search query into a 768-dim L2-normalized vector.
-        Returns None cleanly if GEMINI_API_KEY is absent or API call fails.
+        Returns None cleanly if GEMINI_API_KEY is absent, google-genai is uninstalled, or API fails.
         """
         clean = (text or "").strip()
         if not clean:
@@ -52,6 +61,11 @@ class EmbeddingService:
             cached = app_cache.get(cache_key)
             if cached is not None:
                 return cached
+
+        genai, genai_types = _load_genai()
+        if genai is None:
+            logger.debug("[EmbeddingService] Optional google-genai package is not installed; skipping dense embedding.")
+            return None
 
         try:
             client = genai.Client(
@@ -87,7 +101,7 @@ class EmbeddingService:
         """
         Embed a list of corpus documents in batches using `RETRIEVAL_DOCUMENT`.
         Automatically respects Gemini Free-Tier per-minute `retryDelay` windows on 429.
-        Returns list of 768-dim normalized vectors or None if API key is missing / fails.
+        Returns list of 768-dim normalized vectors or None if API key/SDK is missing or fails.
         """
         if not texts:
             return []
@@ -95,6 +109,11 @@ class EmbeddingService:
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
             logger.warning("[EmbeddingService] GEMINI_API_KEY not set; cannot embed documents.")
+            return None
+
+        genai, genai_types = _load_genai()
+        if genai is None:
+            logger.warning("[EmbeddingService] Optional google-genai package is not installed; cannot embed documents.")
             return None
 
         client = genai.Client(

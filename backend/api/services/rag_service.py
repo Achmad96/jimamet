@@ -22,12 +22,13 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 from django.conf import settings
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 from api.supabase_client import supabase
 from api.services.embedding_service import EmbeddingService
-from api.services.nutrition_retrieval_service import NutritionRetrievalService
+from api.services.nutrition_retrieval_service import (
+    NutritionRetrievalService,
+    _SparseTfidfIndex,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,11 +64,9 @@ class RAGService:
     _food_count: int = 0
     _guideline_count: int = 0
 
-    # Lexical TF-IDF indexes
-    _vec_word: Optional[TfidfVectorizer] = None
-    _vec_char: Optional[TfidfVectorizer] = None
-    _matrix_word = None
-    _matrix_char = None
+    # Lexical pure-Python TF-IDF indexes
+    _word_index: Optional[_SparseTfidfIndex] = None
+    _char_index: Optional[_SparseTfidfIndex] = None
     _cleaned_titles: List[str] = []
 
     # Optional local dense embedding matrix (N x 768, float32 L2-normalized)
@@ -283,11 +282,13 @@ class RAGService:
                 lexical_corpus.append(cls._clean_search_text(combined, drop_stopwords=True))
                 cleaned_titles.append(cls._clean_search_text(doc["title"], drop_stopwords=False))
 
-            cls._vec_word = TfidfVectorizer(ngram_range=(1, 2), analyzer="word", sublinear_tf=True)
-            cls._matrix_word = cls._vec_word.fit_transform(lexical_corpus)
+            word_index = _SparseTfidfIndex("word", (1, 2))
+            word_index.fit(lexical_corpus)
+            char_index = _SparseTfidfIndex("char_wb", (3, 5))
+            char_index.fit(lexical_corpus)
 
-            cls._vec_char = TfidfVectorizer(ngram_range=(3, 5), analyzer="char_wb", sublinear_tf=True)
-            cls._matrix_char = cls._vec_char.fit_transform(lexical_corpus)
+            cls._word_index = word_index
+            cls._char_index = char_index
 
             cls._documents = documents
             cls._doc_by_key = {d["doc_key"]: d for d in documents}
@@ -336,29 +337,32 @@ class RAGService:
         if not clean_q:
             return []
 
-        q_word = cls._vec_word.transform([clean_q])
-        q_char = cls._vec_char.transform([clean_q])
+        if cls._word_index is None or cls._char_index is None:
+            return []
 
-        sim_word = cosine_similarity(q_word, cls._matrix_word)[0]
-        sim_char = cosine_similarity(q_char, cls._matrix_char)[0]
-        scores = (0.62 * sim_word) + (0.38 * sim_char)
+        sim_word = cls._word_index.cosine_scores(clean_q)
+        sim_char = cls._char_index.cosine_scores(clean_q)
+        scores = [(0.62 * sw) + (0.38 * sc) for sw, sc in zip(sim_word, sim_char)]
 
         q_tokens = set(clean_q.split())
+        ranked: List[tuple[int, float]] = []
         for idx, doc in enumerate(cls._documents):
             if doc_type and doc["doc_type"] != doc_type:
-                scores[idx] = -1.0
                 continue
+            score = scores[idx]
             title_clean = cls._cleaned_titles[idx]
             if title_clean and title_clean in raw_q:
-                scores[idx] += 0.25
+                score += 0.25
             elif q_tokens:
                 title_tokens = set(title_clean.split())
                 overlap = len(q_tokens & title_tokens)
                 if overlap > 0:
-                    scores[idx] += min(0.18, 0.07 * overlap)
+                    score += min(0.18, 0.07 * overlap)
+            if score > 0.0:
+                ranked.append((idx, float(score)))
 
-        top_indices = np.argsort(scores)[::-1][:top_k]
-        return [(int(i), float(scores[i])) for i in top_indices if scores[i] > 0.0]
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        return ranked[:top_k]
 
     @classmethod
     def _query_pgvector(

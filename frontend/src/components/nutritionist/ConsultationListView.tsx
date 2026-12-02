@@ -75,19 +75,21 @@ export function ConsultationListView({
       try {
         const { ok: meOk, data: me } = await apiGetMe();
         const nutritionistName = meOk && me ? me.full_name || me.username : "Ahli Gizi";
-        const { ok } = await apiUpdateConsultation(item.id, {
+        const { ok, data } = await apiUpdateConsultation(item.id, {
           status: "active",
           handled_by: nutritionistName
         });
         if (ok) {
+          const effectiveHandler = data?.handled_by || nutritionistName;
           setItems((prev) =>
             prev.map((i) =>
-              i.id === item.id ? { ...i, status: "active", handled_by: nutritionistName } : i
+              i.id === item.id ? { ...i, status: "active", handled_by: effectiveHandler } : i
             )
           );
+          window.dispatchEvent(new Event("ag-badges-refresh"));
           router.push(`/ahli-gizi/pasien/${item.id}`);
         } else {
-          alert("Gagal mengambil alih konsultasi.");
+          alert(data?.error || "Gagal mengambil alih konsultasi.");
         }
       } finally {
         setBusyId(null);
@@ -107,11 +109,12 @@ export function ConsultationListView({
 
       setBusyId(id);
       try {
-        const { ok } = await apiUpdateConsultation(id, { status: nextStatus });
+        const { ok, data } = await apiUpdateConsultation(id, { status: nextStatus });
         if (ok) {
           setItems((prev) => prev.map((i) => (i.id === id ? { ...i, status: nextStatus } : i)));
+          window.dispatchEvent(new Event("ag-badges-refresh"));
         } else {
-          alert("Gagal memperbarui status konsultasi.");
+          alert(data?.error || "Gagal memperbarui status konsultasi.");
         }
       } finally {
         setBusyId(null);
@@ -126,11 +129,12 @@ export function ConsultationListView({
 
     setBusyId(id);
     try {
-      const { ok } = await apiDeleteConsultation(id);
+      const { ok, data } = await apiDeleteConsultation(id);
       if (ok) {
         setItems((prev) => prev.filter((i) => i.id !== id));
+        window.dispatchEvent(new Event("ag-badges-refresh"));
       } else {
-        alert("Gagal menghapus konsultasi.");
+        alert(data?.error || "Gagal menghapus konsultasi.");
       }
     } finally {
       setBusyId(null);

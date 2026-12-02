@@ -1,31 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  AUTH_ROLE_COOKIE,
+  readPortalToken,
+} from "@/app/api/auth/_cookies";
 
 /**
- * Next.js Proxy — runs server-side BEFORE any page renders.
- * Checks for auth_token cookie on protected routes.
- * No content flash — instant redirect if unauthenticated.
+ * Next.js Proxy - runs server-side BEFORE any page renders.
+ * Enforces role-isolated authentication via per-portal HttpOnly cookies.
  */
 export function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const authToken = request.cookies.get("auth_token")?.value;
-  const authRole = request.cookies.get("auth_role")?.value;
+  const { pathname, searchParams } = request.nextUrl;
+  const userToken = readPortalToken(request.cookies, "user");
+  const agToken = readPortalToken(request.cookies, "ahli_gizi");
+  const lastRole = request.cookies.get(AUTH_ROLE_COOKIE)?.value;
 
-  // ── Protected routes: require auth_token cookie ──
-  const isProtectedRoute =
-    pathname.startsWith("/dashboard") || pathname.startsWith("/ahli-gizi");
+  const isDashboardRoute = pathname.startsWith("/dashboard");
+  const isNutritionistRoute = pathname.startsWith("/ahli-gizi");
 
-  if (isProtectedRoute && !authToken) {
-    const loginUrl = new URL("/login", request.url);
-    return NextResponse.redirect(loginUrl);
+  if (isNutritionistRoute && !agToken) {
+    return NextResponse.redirect(new URL("/login?role=ahli_gizi", request.url));
+  }
+  if (isDashboardRoute && !userToken) {
+    return NextResponse.redirect(new URL("/login?role=user", request.url));
   }
 
-  // ── If logged in and visiting /login or /register → redirect to dashboard ──
+  // Redirect already-authenticated users away from auth pages unless explicitly switching portals
   const isAuthPage = pathname === "/login" || pathname === "/register";
-
-  if (isAuthPage && authToken) {
-    const target =
-      authRole === "ahli_gizi" ? "/ahli-gizi" : "/dashboard";
-    return NextResponse.redirect(new URL(target, request.url));
+  const requestedRole = searchParams.get("role");
+  if (isAuthPage && !requestedRole) {
+    if (lastRole === "ahli_gizi" && agToken) {
+      return NextResponse.redirect(new URL("/ahli-gizi", request.url));
+    }
+    if (userToken) {
+      return NextResponse.redirect(new URL("/dashboard", request.url));
+    }
+    if (agToken) {
+      return NextResponse.redirect(new URL("/ahli-gizi", request.url));
+    }
+  } else if (isAuthPage && requestedRole === "ahli_gizi" && agToken) {
+    return NextResponse.redirect(new URL("/ahli-gizi", request.url));
+  } else if (isAuthPage && requestedRole === "user" && userToken) {
+    return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
   return NextResponse.next();
@@ -33,12 +48,9 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Protected routes
     "/dashboard/:path*",
     "/ahli-gizi/:path*",
-    // Auth pages (redirect if already logged in)
     "/login",
     "/register",
   ],
 };
-

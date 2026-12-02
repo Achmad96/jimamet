@@ -72,8 +72,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => {
     apiGetMe().then(({ ok, data }) => {
-      if (!ok) {
-        router.replace("/login");
+      const role = data?.role;
+      if (!ok || role === "nutritionist" || role === "ahli_gizi") {
+        router.replace("/login?role=user");
         return;
       }
       if (data?.full_name) {
@@ -89,7 +90,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const handleLogout = async () => {
     await apiLogout();
-    router.replace("/login");
+    router.replace("/login?role=user");
   };
 
   if (!ready) return <SkeletonLayout />;

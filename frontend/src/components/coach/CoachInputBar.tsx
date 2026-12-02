@@ -3,7 +3,6 @@ import { ViewMode, Consultation } from "@/lib/coach-utils";
 
 interface CoachInputBarProps {
   viewMode: ViewMode;
-  activeSessionId: string | null;
   activeConsultation: Consultation | null;
   input: string;
   consultationInput: string;
@@ -17,7 +16,6 @@ interface CoachInputBarProps {
 
 export function CoachInputBar({
   viewMode,
-  activeSessionId,
   activeConsultation,
   input,
   consultationInput,

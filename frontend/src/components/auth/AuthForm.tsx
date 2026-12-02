@@ -84,7 +84,9 @@ const inputBaseClass = "w-full py-2.5 pl-10 pr-3.5 border border-surface-high ro
 export function AuthForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialTab = searchParams.get("tab") === "register" ? "register" : "login";
+  const requestedRole = searchParams.get("role");
+  const isNutritionistPortal = requestedRole === "ahli_gizi";
+  const initialTab = !isNutritionistPortal && searchParams.get("tab") === "register" ? "register" : "login";
 
   const [state, dispatch] = useReducer(authReducer, {
     activeTab: initialTab,
@@ -155,6 +157,11 @@ export function AuthForm() {
         return;
       }
 
+      if (/^\d+$/.test(registerData.password)) {
+        dispatch({ type: "SET_ERROR", error: "Password tidak boleh hanya berisi angka." });
+        return;
+      }
+
       try {
         const { ok, data } = await apiRegister({
           full_name: registerData.full_name,
@@ -199,8 +206,14 @@ export function AuthForm() {
         <div className="w-full max-w-110">
           {/* Header */}
           <div className="mb-6">
-            <h2 className="font-headline text-[26px] font-bold text-on-surface tracking-tight mb-1.5">Selamat Datang</h2>
-            <p className="text-sm text-on-surface-variant">Silakan masuk atau daftar untuk melanjutkan.</p>
+            <h2 className="font-headline text-[26px] font-bold text-on-surface tracking-tight mb-1.5">
+              {isNutritionistPortal ? "Portal Ahli Gizi" : "Selamat Datang"}
+            </h2>
+            <p className="text-sm text-on-surface-variant">
+              {isNutritionistPortal
+                ? "Masuk menggunakan akun Ahli Gizi terdaftar untuk mengakses portal klinis."
+                : "Silakan masuk atau daftar untuk melanjutkan."}
+            </p>
           </div>
 
           {/* Tabs */}

@@ -9,22 +9,20 @@ class CoachMessageModel:
     TABLE = "coach_messages"
 
     @classmethod
-    def find_by_session(cls, session_id, order: str = "sent_at.asc") -> list:
-        """Find all chat messages for a coach session."""
-        return supabase.select(
+    def find_by_session(cls, session_id, limit: int = 200) -> list:
+        """Find the latest chat messages for a coach session in chronological order."""
+        # Query newest rows first so sessions with >200 messages never drop recent turns
+        rows = supabase.select(
             cls.TABLE,
             {
                 "session_id": f"eq.{session_id}",
-                "order": order,
+                "order": "sent_at.desc",
+                "limit": str(limit),
             },
         )
+        return list(reversed(rows))
 
     @classmethod
-    def create(cls, data: dict) -> dict:
-        """Insert a new chat message."""
-        return supabase.insert(cls.TABLE, data)
-
-    @classmethod
-    def delete(cls, message_id) -> bool:
-        """Delete a chat message by id."""
-        return supabase.delete(cls.TABLE, {"id": message_id})
+    def create_many(cls, rows: list[dict]) -> list:
+        """Insert multiple chat messages in a single request."""
+        return supabase.insert_many(cls.TABLE, rows)

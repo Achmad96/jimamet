@@ -1,110 +1,188 @@
-import json
+"""Detection controller: image, real-time frame, and video food detection."""
+
 import logging
-from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods
+import math
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+
 from api.services.detection_service import DetectionService
+from api.supabase_auth import IsPatientUser
+from api.throttles import (
+    DetectFoodRateThrottle,
+    DetectFrameRateThrottle,
+    DetectVideoRateThrottle,
+)
 
 logger = logging.getLogger(__name__)
 
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_VIDEO_BYTES = 25 * 1024 * 1024  # 25 MB
+_DETECT_ERROR = {"status": "error", "message": "Terjadi kesalahan saat memproses deteksi."}
 
-@csrf_exempt
-@require_http_methods(["POST"])
+
+def _clamp_int(val, lo: int, hi: int, default: int) -> int:
+    if isinstance(val, bool):
+        return default
+    try:
+        parsed = int(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(lo, min(hi, parsed))
+
+
+def _clamp_float(val, lo: float, hi: float, default: float) -> float:
+    if isinstance(val, bool):
+        return default
+    try:
+        parsed = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(parsed):
+        return default
+    return max(lo, min(hi, parsed))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsPatientUser])
+@throttle_classes([DetectFoodRateThrottle])
 def detect_food_api(request):
-    """
-    Endpoint untuk mengunggah gambar dan mendeteksi makanan menggunakan YOLOv8.
-    Mendukung mode cepat via query param fast=1 atau fast=true.
-    """
+    """Unggah gambar dan deteksi makanan menggunakan YOLOv8."""
+    # Photo uploads default to full AI portion/nutrition mode unless caller explicitly asks ?fast=1
+    fast_mode = request.query_params.get("fast", "0").lower() in ("1", "true", "yes")
+
     if "image" not in request.FILES:
-        return JsonResponse({"status": "error", "message": "Tidak ada gambar yang diunggah"}, status=400)
+        return Response(
+            {"status": "error", "message": "Tidak ada gambar yang diunggah"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
-    image_file = request.FILES["image"]
-    fast_mode = request.GET.get("fast", "0").lower() in ("1", "true", "yes")
+    image_input = request.FILES["image"]
+    if image_input.size > MAX_IMAGE_BYTES:
+        return Response(
+            {"status": "error", "message": "Ukuran gambar maksimal 10MB"},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
 
     try:
-        predictions = DetectionService.detect_food(image_file, fast_mode=fast_mode)
-        return JsonResponse({"status": "success", "message": "Deteksi berhasil", "data": predictions}, status=200)
-    except Exception as e:
-        logger.error(f"Detection API error: {str(e)}")
-        return JsonResponse({"status": "error", "message": str(e)}, status=500)
+        conf_threshold = _clamp_float(request.data.get("conf", 0.35), 0.05, 0.95, 0.35)
+        frame_result = DetectionService.detect_frame(
+            image_input,
+            imgsz=416,
+            conf_threshold=conf_threshold,
+            fast_mode=fast_mode,
+        )
+        predictions = frame_result.get("detections", [])
+        return Response(
+            {
+                "status": "success",
+                "message": "Deteksi berhasil",
+                "data": predictions,
+                "detections": predictions,
+                "person_detected": bool(frame_result.get("person_detected", False)),
+            },
+            status=status.HTTP_200_OK,
+        )
+    except ValueError as e:
+        return Response({"status": "error", "message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        logger.exception("Detection API error")
+        return Response(_DETECT_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-@csrf_exempt
-@require_http_methods(["POST"])
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsPatientUser])
+@throttle_classes([DetectFrameRateThrottle])
 def detect_frame_api(request):
-    """
-    Endpoint ultra low-latency untuk frame tunggal dari video atau kamera streaming.
-    Menerima JSON base64 {'frame': '...'} atau multipart {'image': file}.
-    """
+    """Endpoint ultra low-latency untuk frame tunggal dari video atau kamera streaming."""
     try:
-        conf_threshold = 0.35
-        imgsz = 384
-        fast_mode = True
         image_input = None
-
-        content_type = request.content_type or ""
-
-        if "multipart/form-data" in content_type:
-            if "image" in request.FILES:
-                image_input = request.FILES["image"]
-            elif "frame" in request.FILES:
-                image_input = request.FILES["frame"]
-            conf_threshold = float(request.POST.get("conf", 0.35))
-            imgsz = int(request.POST.get("imgsz", 384))
-            fast_mode = request.POST.get("fast", "true").lower() in ("1", "true", "yes")
+        if "image" in request.FILES or "frame" in request.FILES:
+            upload = request.FILES.get("image") or request.FILES.get("frame")
+            if upload.size > MAX_IMAGE_BYTES:
+                return Response(
+                    {"status": "error", "message": "Ukuran frame maksimal 10MB"},
+                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                )
+            image_input = upload
+            conf_threshold = _clamp_float(request.data.get("conf", 0.35), 0.05, 0.95, 0.35)
+            imgsz = _clamp_int(request.data.get("imgsz", 384), 160, 640, 384)
         else:
-            try:
-                body = json.loads(request.body.decode("utf-8")) if request.body else {}
-            except Exception:
-                body = {}
-
+            if not isinstance(request.data, dict):
+                return Response(
+                    {"status": "error", "message": "Payload JSON tidak valid."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            body = request.data
             image_input = body.get("frame") or body.get("image")
-            conf_threshold = float(body.get("conf", 0.35))
-            imgsz = int(body.get("imgsz", 384))
-            fast_mode = bool(body.get("fast", True))
+            if image_input is not None and not isinstance(image_input, str):
+                return Response(
+                    {"status": "error", "message": "Frame gambar harus berupa string base64."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if isinstance(image_input, str) and len(image_input) > int(MAX_IMAGE_BYTES * 1.4):
+                return Response(
+                    {"status": "error", "message": "Payload frame terlalu besar"},
+                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                )
+            conf_threshold = _clamp_float(body.get("conf", 0.35), 0.05, 0.95, 0.35)
+            imgsz = _clamp_int(body.get("imgsz", 384), 160, 640, 384)
 
         if not image_input:
-            return JsonResponse({"status": "error", "message": "Frame gambar tidak ditemukan"}, status=400)
+            return Response(
+                {"status": "error", "message": "Frame gambar tidak ditemukan"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
+        # High-frequency frame endpoint (180/min) always stays in fast mode; full AI belongs on /api/detect-food/ (30/min)
         result = DetectionService.detect_frame(
             image_input,
             imgsz=imgsz,
             conf_threshold=conf_threshold,
-            fast_mode=fast_mode,
+            fast_mode=True,
+        )
+        return Response(result, status=status.HTTP_200_OK)
+    except ValueError as e:
+        return Response({"status": "error", "message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        logger.exception("detect_frame_api error")
+        return Response(_DETECT_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsPatientUser])
+@throttle_classes([DetectVideoRateThrottle])
+def detect_video_api(request):
+    """Unggah file video (.mp4, .webm, .mov) untuk analisis deteksi makanan berbasis sampling."""
+    if "video" not in request.FILES:
+        return Response(
+            {"status": "error", "message": "Tidak ada file video yang diunggah"},
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
-        return JsonResponse(result, status=200)
-
-    except Exception as e:
-        logger.error(f"detect_frame_api error: {str(e)}")
-        return JsonResponse({"status": "error", "message": str(e)}, status=500)
-
-
-@csrf_exempt
-@require_http_methods(["POST"])
-def detect_video_api(request):
-    """
-    Endpoint untuk mengunggah file video (.mp4, .webm, .mov) dan melakukan
-    analisis deteksi makanan berbasis frame sampling dengan ringkasan nutrisi total.
-    """
-    if "video" not in request.FILES:
-        return JsonResponse({"status": "error", "message": "Tidak ada file video yang diunggah"}, status=400)
-
     video_file = request.FILES["video"]
+    if video_file.size > MAX_VIDEO_BYTES:
+        return Response(
+            {"status": "error", "message": "Ukuran video maksimal 25MB"},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+
     try:
-        sample_fps = float(request.POST.get("sample_fps", 2.0))
-        conf_threshold = float(request.POST.get("conf", 0.35))
-        imgsz = int(request.POST.get("imgsz", 384))
+        sample_fps = _clamp_float(request.data.get("sample_fps", 2.0), 0.5, 3.0, 2.0)
+        conf_threshold = _clamp_float(request.data.get("conf", 0.35), 0.05, 0.95, 0.35)
+        imgsz = _clamp_int(request.data.get("imgsz", 384), 160, 640, 384)
 
         result = DetectionService.process_video(
             video_file,
             sample_fps=sample_fps,
             conf_threshold=conf_threshold,
             imgsz=imgsz,
+            max_duration_sec=60.0,
         )
-
-        return JsonResponse(result, status=200)
-
-    except Exception as e:
-        logger.error(f"detect_video_api error: {str(e)}")
-        return JsonResponse({"status": "error", "message": str(e)}, status=500)
+        return Response(result, status=status.HTTP_200_OK)
+    except ValueError as e:
+        return Response({"status": "error", "message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        logger.exception("detect_video_api error")
+        return Response(_DETECT_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

@@ -13,6 +13,7 @@ from api.services.rag_service import RAGService
 logger = logging.getLogger(__name__)
 
 _ALLOWED_DOC_TYPES = {"food_nutrition", "clinical_guideline"}
+_SERVER_ERROR = {"error": "Terjadi kesalahan pada server."}
 
 
 @api_view(["GET"])
@@ -21,9 +22,9 @@ def rag_status_api(request):
     """Return RAG corpus & vector store status."""
     try:
         return Response(RAGService.get_status(), status=status.HTTP_200_OK)
-    except Exception as exc:
+    except Exception:
         logger.exception("rag_status_api error")
-        return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
@@ -74,21 +75,28 @@ def rag_search_api(request):
             },
             status=status.HTTP_200_OK,
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("rag_search_api error")
-        return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def rag_sync_api(request):
-    """Synchronize corpus embeddings into local cache & Supabase pgvector."""
+    """Synchronize corpus embeddings into local cache & Supabase pgvector (nutritionist only)."""
+    if getattr(request.user, "role", "user") != "nutritionist":
+        return Response(
+            {"error": "Hanya ahli gizi yang berwenang menyinkronkan indeks RAG."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    if request.data and not isinstance(request.data, dict):
+        return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
-        force = bool(request.data.get("force_reembed", False))
+        force = bool(request.data.get("force_reembed", False)) if isinstance(request.data, dict) else False
         summary = RAGService.sync_to_pgvector(force_reembed=force)
         return Response(summary, status=status.HTTP_200_OK)
     except RuntimeError as exc:
         return Response({"error": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-    except Exception as exc:
+    except Exception:
         logger.exception("rag_sync_api error")
-        return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(_SERVER_ERROR, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

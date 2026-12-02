@@ -13,7 +13,7 @@ export default async function NutriCoachPage() {
   let consultations: Consultation[] = [];
 
   try {
-    const [sessionsRes, consultRes] = await Promise.all([getServerCoachSessions(), getServerConsultations()]);
+    const [sessionsRes, consultRes] = await Promise.all([getServerCoachSessions(), getServerConsultations("user")]);
 
     if (sessionsRes.ok && Array.isArray(sessionsRes.data)) {
       sessions = sessionsRes.data;

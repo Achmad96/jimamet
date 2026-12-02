@@ -236,5 +236,8 @@ export function generateNutritionFeedback(
   if (fat > 30) {
     return `${foodName} memiliki kandungan lemak yang cukup tinggi (${fat}g). Pertimbangkan metode pengolahan minim minyak (kukus, rebus, atau panggang) pada waktu makan berikutnya.`;
   }
+  if (carbs >= 80 && protein < 15) {
+    return `${foodName} dominan karbohidrat (${carbs}g). Padukan dengan sumber protein tanpa lemak atau sayuran berserat agar rasa kenyang bertahan lebih lama.`;
+  }
   return `Porsi ${foodName} seimbang untuk kebutuhan energi harian Anda. Pastikan konsumsi air putih yang cukup untuk mendukung metabolisme optimal.`;
 }

@@ -1,102 +1,98 @@
-# Jimamet 2.0 - Medical Nutrition Platform
+# Jimamet
 
-Jimamet adalah platform analisis nutrisi klinis berbasis AI yang memungkinkan pengguna untuk melacak konsumsi makanan harian, mengelola profil kesehatan, dan mendapatkan rekomendasi nutrisi cerdas secara real-time.
+Jimamet adalah platform pelacakan nutrisi dan konsultasi gizi yang terdiri atas layanan API/WebSocket Django, aplikasi web Next.js, dan aplikasi mobile React Native (Expo). Pengguna dapat memindai makanan dengan kamera atau foto, memantau kalori serta zat gizi makro harian, berdiskusi dengan NutriCoach AI, dan berkonsultasi langsung dengan ahli gizi.
 
-Proyek ini dibangun menggunakan:
-- **Frontend**: Next.js (React), TypeScript, CSS Modules
-- **Backend**: Django (Python), Django REST Framework, Daphne (ASGI)
-- **Database**: Supabase (PostgreSQL) — satu-satunya database, tidak ada SQLite
-- **AI Engine (Chat & RAG)**: Google Gemini (`gemini-3.8-flash`) + Hybrid RAG (`gemini-embedding-001` 768-dim + Supabase `pgvector` + Dual TF-IDF RRF)
-- **AI Engine (Vision)**: Ultralytics YOLOv8 (Pendeteksi Makanan via file `JIMAMET_MODEL.pt` / `best.pt`)
+## Ringkasan Teknologi
 
----
+| Komponen | Stack |
+|---|---|
+| Backend API & WS | Django, Django REST Framework, Daphne (ASGI), Django Channels |
+| Web App | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4 |
+| Mobile App | React Native, Expo 58, Expo Router, TypeScript |
+| Basis Data | Supabase (PostgreSQL, UUID primary key, Row Level Security, pgvector) |
+| AI Chat & RAG | 9Router lokal (`oc/nemotron-3.5-super-vl-free`), fallback opsional OpenRouter + Hybrid RAG (Dual TF-IDF + opsional `pgvector`) |
+| AI Vision | Ultralytics YOLOv8 (`backend/ml_models/JIMAMET_MODEL.pt`) + katalog tervalidasi & pencocokan TF-IDF gizi makanan Indonesia |
 
-## 🛠️ Persyaratan Sistem (Prerequisites)
+## Ruang Lingkup Fitur
 
-1. **Node.js** (Minimal versi 18.x) & **npm**
-2. **Python** (Minimal versi 3.10)
-3. Akun **Supabase** (untuk database)
-4. Akun **Google AI Studio** (untuk Gemini API Key)
-5. Model **YOLOv8** khusus (`best.pt`) untuk deteksi makanan. Simpan di folder `backend/ml_models/`.
+| Modul | Fungsi Utama |
+|---|---|
+| Dashboard nutrisi | Memantau kalori harian, protein, karbohidrat, lemak, serat, dan grafik tren 7 hari dalam zona waktu WIB |
+| Scan AI makanan | Mendeteksi makanan dari unggah foto, kamera *real-time* (WebSocket), dan video disertai penyesuaian porsi |
+| Histori konsumsi | Mengelompokkan riwayat makan per tanggal WIB dengan filter tanggal, paginasi, dan penghapusan catatan beserta foto |
+| NutriCoach AI | Menjawab konsultasi gizi berbasis sesi dengan membaca profil dan asupan hari ini serta mendeteksi kondisi medis untuk rujukan |
+| Profil & kalkulator TDEE | Mengelola metrik tubuh, BMI, dan target kalori harian (rumus Mifflin-St Jeor, batas aman minimum 1.200 kkal/hari) |
+| Portal Ahli Gizi (`/ahli-gizi`) | Menampilkan ringkasan antrean *live*, filter status konsultasi, rekam profil dan konsumsi pasien (termasuk serat & gula), catatan klinis, serta ruang chat *real-time* |
 
----
+## Prasyarat
 
-## 🚀 Cara Menjalankan Proyek Secara Lokal
+- Node.js 20 atau lebih baru dan npm
+- Python 3.12 atau lebih baru (syarat Django 6.0)
+- Proyek Supabase (Project URL dan `service_role` key)
+- Penyedia AI utama: 9Router lokal (`NINEROUTER_API_KEY`), dengan fallback opsional OpenRouter (`OPENROUTER_API_KEY`)
+- Berkas bobot YOLOv8 di `backend/ml_models/JIMAMET_MODEL.pt` (atau `best.pt`)
 
-### 1. Clone Repository
+## Cara Menjalankan Lokal
+
+### 1. Clone repositori
+
 ```bash
-git clone https://github.com/Cahyooo69/jimamet2.0.git
-cd jimamet2.0
+git clone https://github.com/Cahyooo69/jimamet3.0.git
+cd jimamet3.0
 ```
 
----
+### 2. Siapkan basis data Supabase
 
-### 2. Setup Database Supabase
+1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).
+2. Buka **SQL Editor**, salin isi berkas `backend/sql/full_schema.sql`, lalu jalankan (**Run**).
+3. Untuk pengujian lokal saja, jalankan juga `backend/sql/seed_dev.sql` agar akun ahli gizi contoh tersedia (jangan jalankan `seed_dev.sql` di server produksi).
+4. Salin **Project URL** dan **Service Role Key** dari menu **Project Settings > API**.
 
-1. Buat project baru di [Supabase Dashboard](https://supabase.com/dashboard).
-2. Buka menu **SQL Editor**.
-3. Salin seluruh isi file **`backend/sql/full_schema.sql`** lalu *paste* ke SQL Editor.
-4. Klik **Run** untuk membuat semua tabel + data dummy ahli gizi.
-5. Buka menu **Project Settings → API** untuk mendapatkan **Project URL** dan **Service Role Key**.
+Skrip `full_schema.sql` membuat seluruh tabel, indeks, storage bucket, fungsi `pgvector`, dan kebijakan RLS tanpa menanam akun bawaan di produksi.
 
-> ⚠️ File `full_schema.sql` sudah mencakup **semua** tabel dan seed data. Hanya perlu dijalankan **sekali saja**.
-
----
-
-### 3. Setup Backend (Django)
+### 3. Jalankan Backend (Django + Daphne)
 
 ```bash
 cd backend
-```
+python -m venv venv
 
-**Buat Virtual Environment & Install Dependencies:**
-```bash
 # Windows
-python -m venv env
-env\Scripts\activate
+venv\Scripts\activate
+# macOS / Linux
+source venv/bin/activate
 
-# Mac/Linux
-python3 -m venv env
-source env/bin/activate
-
-# Install requirements
 pip install -r requirements.txt
 ```
 
-**Konfigurasi Environment Backend:**
+Salin `backend/.env.example` menjadi `backend/.env`, kemudian isi nilainya:
 
-Copy file `.env.example` menjadi `.env`, lalu isi dengan kredensial Anda:
 ```env
-SECRET_KEY=your-django-secret-key-here
+SECRET_KEY=ganti-dengan-secret-key-acak-minimal-50-karakter
 DEBUG=True
 ALLOWED_HOSTS=localhost,127.0.0.1
-CORS_ALLOWED_ORIGINS=http://localhost:3000
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
-SUPABASE_URL=https://[YOUR_PROJECT_REF].supabase.co
-SUPABASE_KEY=[YOUR_SUPABASE_SERVICE_ROLE_KEY]
-SUPABASE_REST_URL=https://[YOUR_PROJECT_REF].supabase.co/rest/v1/
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_KEY=your-supabase-service-role-key
+SUPABASE_REST_URL=https://your-project-ref.supabase.co/rest/v1/
 
-GEMINI_API_KEY=your-google-gemini-api-key
-OPENROUTER_API_KEY=your-openrouter-api-key  # opsional, fallback jika Gemini gagal
-SUPABASE_WEBHOOK_SECRET=isi-bebas-rahasia-anda
+NINEROUTER_BASE_URL=http://127.0.0.1:20128/v1
+NINEROUTER_MODEL=oc/nemotron-3.5-super-vl-free
+NINEROUTER_API_KEY=
+
+# Fallback opsional apabila 9Router tidak aktif
+OPENROUTER_API_KEY=
 ```
 
-**Jalankan Migrasi Django (struktur internal Django saja):**
+Nyalakan server ASGI untuk melayani HTTP sekaligus WebSocket:
+
 ```bash
-python manage.py migrate
+python -m daphne -b 0.0.0.0 -p 8000 config.asgi:application
 ```
 
-> 💡 Perintah ini hanya membuat tabel internal Django (sesi, admin). **Semua data aplikasi disimpan di Supabase**.
+Backend berjalan di `http://localhost:8000`.
 
-**Jalankan Server Backend:**
-```bash
-python manage.py runserver 8000
-```
-Server berjalan di `http://localhost:8000`.
-
----
-
-### 4. Setup Frontend (Next.js)
+### 4. Jalankan Web (Next.js)
 
 Buka terminal baru:
 
@@ -105,237 +101,222 @@ cd frontend
 npm install
 ```
 
-**Konfigurasi Environment Frontend:**
+Buat berkas `frontend/.env.local`:
 
-Buat file `.env.local` di dalam folder `frontend/`:
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:8000/api
 ```
 
-**Jalankan Server Frontend:**
+Jalankan server pengembangan:
+
 ```bash
 npm run dev
 ```
-Buka browser dan akses **`http://localhost:3000`**.
 
----
+Aplikasi web tersedia di `http://localhost:3000`. Untuk menguji kamera melalui browser HP di jaringan lokal, gunakan `npm run dev:https`.
 
-## 💡 Arsitektur Sistem
+### 5. Jalankan Mobile (Expo)
 
-### Backend — MVC Architecture
+Buka terminal baru:
 
-Backend menggunakan arsitektur **Model–Controller–Service** yang memisahkan tanggung jawab secara jelas:
-
-```
-Request → Controller → Service → Model → Supabase
-                                           ↓
-Response ← Controller ← Service ← Model ← Supabase
+```bash
+cd mobile
+npm install
+npx expo start --lan
 ```
 
-| Layer | Folder | Tanggung Jawab |
-|---|---|---|
-| **Controller** | `api/controllers/` | Menerima HTTP request, mengirim response |
-| **Service** | `api/services/` | Business logic (validasi, kalkulasi, dsb.) |
-| **Model** | `api/models/` | Data access layer (query ke Supabase) |
-| **Cache** | `api/cache.py` | Caching token & data sering diakses |
-| **Auth** | `api/supabase_auth.py` | Custom DRF authentication backend |
+Pindai kode QR melalui aplikasi Expo Go pada ponsel yang terhubung ke jaringan Wi-Fi yang sama. Untuk build produksi atau alamat server khusus, atur `EXPO_PUBLIC_API_URL` dan `EXPO_PUBLIC_WS_URL` di `mobile/.env`.
 
-### Database — Supabase Only (Schema V2)
+### Skrip Peluncur Cepat (Windows)
 
-Seluruh data disimpan di **Supabase (PostgreSQL)** dengan penamaan English:
-
-| Tabel | Isi |
+| Skrip | Fungsi |
 |---|---|
-| `users` | Akun user (id, username, email, password hash, token) |
-| `food_records` | Riwayat makanan yang dianalisis |
-| `daily_summary` | Rekapitulasi nutrisi harian per user |
-| `images` | Gambar makanan yang di-upload |
-| `recommendations` | Rekomendasi nutrisi |
-| `nutritionists` | Akun ahli gizi |
-| `consultations` | Sesi konsultasi user → ahli gizi |
-| `consultation_messages` | Chat antar user & ahli gizi |
-| `coach_sessions` | Sesi chat NutriCoach AI |
-| `coach_messages` | Pesan chat dalam sesi NutriCoach AI |
-| `rag_documents` | Vector store `pgvector(768)` pangan Indonesia & pedoman gizi klinis |
+| `start-all.bat` | Menjalankan 9Router (20128), Backend (8000), Web (3000), dan Mobile Expo (8081) sekaligus |
+| `start-all.bat https` | Menjalankan keempat layanan dengan Web dalam mode HTTPS untuk akses kamera lewat LAN |
+| `run-mobile.bat` | Menjalankan Expo Metro tersendiri dengan cache bersih |
+| `allow-port-8000.ps1` | Membuka port 8000 dan 8081 pada Windows Firewall khusus profil jaringan *Private* |
 
-### Autentikasi — Custom Supabase Token Auth
+## Akun Uji Coba (Lokal Saja)
 
-- Tidak menggunakan Django User model atau `rest_framework.authtoken`
-- Password di-hash menggunakan **PBKDF2** (Django hasher)
-- Token sesi disimpan di kolom `users.token` di Supabase
-- Setiap login, token **dirotasi** (token baru digenerate)
-- Token auth di-**cache** 5 menit untuk performa
-- Header: `Authorization: Token <token>`
-- Mendukung 2 role: **user** (pasien) dan **ahli_gizi** (nutritionist)
+- Portal Ahli Gizi (`/ahli-gizi`): jalankan `backend/sql/seed_dev.sql` khusus di lingkungan lokal untuk membuat akun uji coba `drsarah` / `Gizi1234!`. Di produksi, buat akun ahli gizi sendiri dengan password PBKDF2 unik.
+- Portal Pasien (`/dashboard` & aplikasi mobile): daftar akun baru langsung melalui tab registrasi pada halaman login.
 
-### Alur Register & Login
-```
-Register:
-  Input (username, email, password)
-    → Controller menerima request
-    → AuthService.register() — validasi, hash, generate token
-    → UserModel.create() — INSERT ke Supabase
-    → Return token + id (BIGSERIAL auto-increment)
+## Deploy di VPS Linux (Ubuntu + Nginx + systemd)
 
-Login:
-  Input (username, password)
-    → Cek tabel nutritionists dulu (plain password)
-    → Jika bukan, cek tabel users (verify PBKDF2 hash)
-    → Rotate token → Return token baru + role
-```
+Repositori sudah menyertakan konfigurasi siap pakai di folder `deploy/` (`systemd`, `nginx`, `setup-vps.sh`, dan `redeploy.sh`).
 
-### Alur NutriCoach AI → Konsultasi Ahli Gizi
-```
-1. User chat dengan NutriCoach AI di /dashboard/coach
-2. Jika AI mendeteksi kata kunci medis (diabetes, hamil, dll)
-   → Muncul tombol "🩺 Hubungi Ahli Gizi Sekarang"
-3. User klik tombol → Konsultasi terbuat di database
-4. Ahli gizi melihat & membalas di /ahli-gizi/pasien
-5. User melihat balasan ahli gizi di sidebar "Konsultasi Ahli Gizi"
-   pada halaman NutriCoach AI yang sama (klik Refresh untuk update)
-```
+### Cara Cepat (Skrip Otomatis)
 
----
+1. **Basis data Supabase**:
+   - Proyek baru: jalankan `backend/sql/full_schema.sql` di Supabase SQL Editor (jangan jalankan `seed_dev.sql` di produksi).
+   - Proyek lama (sudah berisi data): jalankan migrasi idempoten di `backend/sql/` (`add_validated_foods.sql`, `harden_and_index.sql`, `consultation_status_migration.sql`, `consultation_message_status_migration.sql`, `consultation_message_edit_migration.sql`, dan opsional `rag_pgvector_migration.sql`).
+2. **Clone repo & jalankan setup di VPS Ubuntu (22.04 / 24.04)**:
+   ```bash
+   git clone https://github.com/Cahyooo69/jimamet3.0.git
+   cd jimamet3.0
+   chmod +x deploy/setup-vps.sh deploy/redeploy.sh
 
-## 🔑 Akun Uji Coba (Test Credentials)
+   # Mode IP publik (HTTP sementara, Web di port 80 & Mobile API di port 8080):
+   sudo ./deploy/setup-vps.sh
 
-**👨‍⚕️ Ahli Gizi (Nutritionist Portal — `/ahli-gizi`)**
-- **Username:** `drsarah`
-- **Password:** `Gizi1234!`
+   # Atau langsung mode domain (jika DNS sudah diarahkan ke VPS):
+   # sudo WEB_DOMAIN=domain-anda.com API_DOMAIN=api.domain-anda.com ./deploy/setup-vps.sh
+   ```
+   Skrip otomatis memasang Python 3.12+, Node.js 20+, Redis, Nginx, PyTorch CPU, membangun Next.js, membuat `backend/.env` & `frontend/.env.local` dengan `SECRET_KEY` + `TRUSTED_PROXY_SECRET` acak, serta memasang 3 layanan `systemd` (`jimamet-9router`, `jimamet-backend`, `jimamet-frontend`).
+3. **Lengkapi kredensial & aktifkan 9Router (headless via SSH tunnel)**:
+   - Buka dashboard 9Router secara aman dari laptop Anda tanpa membuka port 20128 ke publik:
+     ```bash
+     ssh -L 20128:127.0.0.1:20128 <user-vps>@<IP_VPS>
+     ```
+     Akses `http://127.0.0.1:20128/dashboard`, hubungkan provider, lalu salin API key ke `NINEROUTER_API_KEY`.
+   - Isi `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_REST_URL`, dan `NINEROUTER_API_KEY` pada `backend/.env`.
+   - Restart layanan dan verifikasi kesiapan:
+     ```bash
+     sudo systemctl restart jimamet-backend jimamet-frontend
+     curl -s -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/api/ready/
+     ```
+     Pastikan respons mengembalikan `"status": "ready"` dengan `"supabase": true`, `"yolo_model": true`, dan `"validated_foods_cloud": true`.
+4. **Koneksi Aplikasi Mobile (`mobile/.env`)**:
+   - Mode IP HTTP sementara (Expo Go): salin `mobile/.env.example` ke `mobile/.env`, isi `EXPO_PUBLIC_API_URL=http://<IP_VPS>:8080/api` dan `EXPO_PUBLIC_WS_URL=ws://<IP_VPS>:8080`.
+   - Mode produksi (APK/AAB rilis): wajib HTTPS (`EXPO_PUBLIC_API_URL=https://api.domain-anda.com/api`, `EXPO_PUBLIC_WS_URL=wss://api.domain-anda.com`).
+5. **Upgrade ke Domain + HTTPS (Certbot)**:
+   Jalankan ulang setup dengan domain, lalu aktifkan TLS:
+   ```bash
+   sudo WEB_DOMAIN=domain-anda.com API_DOMAIN=api.domain-anda.com ./deploy/setup-vps.sh
+   sudo apt install -y certbot python3-certbot-nginx
+   sudo certbot --nginx -d domain-anda.com -d api.domain-anda.com
+   ```
+   Setelah HTTPS aktif, ubah `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, dan `SECURE_SSL_REDIRECT=True` di `backend/.env`, lalu `sudo systemctl restart jimamet-backend`.
+6. **Update kode berikutnya (redeploy)**:
+   ```bash
+   git pull && sudo ./deploy/redeploy.sh
+   ```
 
-**👤 Pasien (User Dashboard — `/dashboard`)**
-- *Belum ada akun default.* Klik **"Belum punya akun? Daftar"** di halaman Login untuk membuat akun pasien baru.
+*Catatan mode HTTP IP*: unggah foto/video, NutriCoach AI, dan konsultasi ahli gizi berjalan normal di HTTP IP, tetapi browser modern mewajibkan HTTPS untuk akses kamera langsung (`getUserMedia`); fitur kamera langsung browser aktif otomatis setelah domain + Certbot dipasang.
 
----
+## Struktur Direktori
 
-## 📁 Struktur Project
-
-```
-jimamet2.0/
+```text
+.
 ├── backend/
 │   ├── api/
-│   │   ├── controllers/        # HTTP layer (request → response)
-│   │   │   ├── auth_controller.py
-│   │   │   ├── profile_controller.py
-│   │   │   ├── analysis_controller.py
-│   │   │   ├── consultation_controller.py
-│   │   │   ├── coach_chat_controller.py
-│   │   │   └── prediction_controller.py
-│   │   ├── services/           # Business logic
-│   │   │   ├── auth_service.py
-│   │   │   ├── profile_service.py
-│   │   │   ├── analysis_service.py
-│   │   │   ├── consultation_service.py
-│   │   │   ├── coach_chat_service.py
-│   │   │   └── prediction_service.py
-│   │   ├── models/             # Data access layer (Supabase queries)
-│   │   │   ├── user_model.py
-│   │   │   ├── food_record_model.py
-│   │   │   ├── consultation_model.py
-│   │   │   ├── coach_session_model.py
-│   │   │   └── ...
-│   │   ├── supabase_auth.py    # Custom DRF auth backend
-│   │   ├── supabase_client.py  # REST client untuk Supabase
-│   │   ├── cache.py            # Caching layer (TTL-based)
-│   │   └── urls.py             # API route definitions
-│   ├── config/                 # Django settings, wsgi
-│   ├── sql/
-│   │   └── full_schema.sql     # ← Jalankan ini di Supabase SQL Editor
-│   ├── .env.example
-│   └── requirements.txt
+│   │   ├── controllers/        # Layer HTTP tipis (validasi request & kode status)
+│   │   ├── services/           # Logika bisnis, router AI, RAG, deteksi YOLO, dan siaran event
+│   │   ├── models/             # Akses data ke Supabase (Direct PostgreSQL / PostgREST)
+│   │   ├── tests/              # Pengujian unit layanan, RAG, RBAC, dan integrasi WebSocket
+│   │   ├── cache.py            # Helper cache berbasis TTL
+│   │   ├── consumers.py        # Consumer WebSocket chat konsultasi & kamera real-time
+│   │   ├── supabase_auth.py    # Autentikasi token bertanda tangan, tiket WS, dan izin peran
+│   │   └── urls.py             # Definisi endpoint REST API
+│   ├── config/                 # Konfigurasi Django, Channels, dan ASGI
+│   ├── ml_models/              # Bobot model YOLOv8 (JIMAMET_MODEL.pt)
+│   └── sql/full_schema.sql     # Skema utama basis data Supabase
 ├── frontend/
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── dashboard/      # User dashboard (pasien)
-│   │   │   ├── ahli-gizi/      # Nutritionist portal
-│   │   │   ├── login/          # Login & Register page
-│   │   │   └── page.tsx        # Landing page
-│   │   └── lib/api.ts          # API client (fetch helper)
-│   └── .env.local              # Buat sendiri (tidak di-commit)
-└── README.md
+│   ├── scripts/                # Server HTTPS lokal & tes keamanan allowlist proxy
+│   └── src/
+│       ├── app/                # Halaman Next.js (dashboard, ahli-gizi, login, route auth & proxy)
+│       ├── components/         # Komponen modular (coach, food-analysis, profile, skeleton)
+│       └── lib/                # Client API ber-cache, guard proxy, dan label makanan
+├── mobile/
+│   ├── app/                    # Layar Expo Router ((auth) & (tabs))
+│   ├── components/             # Komponen ruang konsultasi, riwayat sesi, dan kartu profil
+│   ├── constants/              # Token warna antarmuka
+│   └── lib/                    # Client API mobile (SecureStore) & label makanan
+└── 9router/                    # Peluncur gateway AI lokal
 ```
 
----
+### Skema Basis Data (`full_schema.sql`)
 
-## 🌐 API Endpoints
+Data disimpan pada tabel PostgreSQL di Supabase dengan Row Level Security aktif:
 
-### Auth
-| Method | Endpoint | Deskripsi | Auth |
-|---|---|---|---|
-| GET | `/api/health/` | Health check | ❌ |
-| POST | `/api/auth/register/` | Registrasi user baru | ❌ |
-| POST | `/api/auth/login/` | Login (user atau ahli gizi) | ❌ |
-| POST | `/api/auth/logout/` | Logout (hapus token) | ✅ |
-| GET | `/api/auth/me/` | Info user yang sedang login | ✅ |
-
-### Profile
-| Method | Endpoint | Deskripsi | Auth |
-|---|---|---|---|
-| GET | `/api/profile/` | Ambil profil user | ✅ |
-| PUT | `/api/profile/update/` | Update profil user | ✅ |
-
-### Food Analysis & Dashboard
-| Method | Endpoint | Deskripsi | Auth |
-|---|---|---|---|
-| GET | `/api/food/` | List riwayat makanan | ✅ |
-| POST | `/api/food/create/` | Tambah catatan makanan | ✅ |
-| GET | `/api/food/<id>/` | Detail satu makanan | ✅ |
-| DELETE | `/api/food/<id>/delete/` | Hapus catatan makanan | ✅ |
-| GET | `/api/dashboard/summary/` | Ringkasan nutrisi harian | ✅ |
-
-### NutriCoach AI (Session-based + Hybrid RAG)
-| Method | Endpoint | Deskripsi | Auth |
-|---|---|---|---|
-| GET | `/api/coach/sessions/` | List sesi chat AI | ✅ |
-| POST | `/api/coach/sessions/create/` | Buat sesi baru | ✅ |
-| GET | `/api/coach/sessions/<id>/` | Detail sesi + pesan | ✅ |
-| DELETE | `/api/coach/sessions/<id>/delete/` | Hapus sesi | ✅ |
-| POST | `/api/coach/sessions/<id>/chat/` | Kirim pesan ke AI (dengan grounding RAG + sitasi `rag_sources`) | ✅ |
-
-### Hybrid RAG Knowledge Base
-| Method | Endpoint | Deskripsi | Auth |
-|---|---|---|---|
-| GET | `/api/rag/status/` | Status indeks korpus pangan, pedoman klinis, & `pgvector` | ❌ |
-| GET | `/api/rag/search/?q=...&k=5` | Pencarian hybrid (`pgvector` + TF-IDF RRF) | ❌ |
-| POST | `/api/rag/sync/` | Sinkronisasi ulang vektor embedding ke Supabase `pgvector` | ✅ |
-
-### Konsultasi (User ↔ Ahli Gizi)
-| Method | Endpoint | Deskripsi | Auth |
-|---|---|---|---|
-| GET | `/api/consultations/` | Daftar semua konsultasi | ❌ |
-| POST | `/api/consultations/create/` | Buat permintaan konsultasi | ✅ |
-| PATCH | `/api/consultations/<id>/update/` | Update status konsultasi | ❌ |
-| DELETE | `/api/consultations/<id>/delete/` | Hapus konsultasi | ❌ |
-| GET | `/api/consultations/<id>/chat/` | List pesan chat | ❌ |
-| POST | `/api/consultations/<id>/chat/send/` | Kirim pesan chat | ❌ |
-| DELETE | `/api/chat/<id>/delete/` | Hapus pesan chat | ❌ |
-
----
-
-## 📝 Changelog
-
-### v2.1.0 — 1 Juni 2026
-
-**🔧 Bug Fixes:**
-- **Fix konsultasi tidak muncul di user:** Tambah panel konsultasi ahli gizi di halaman NutriCoach AI (sidebar + chat view + tombol Refresh manual).
-- **Fix polling membebani server:** Hapus auto-polling 5 detik, ganti dengan lazy-load + tombol Refresh manual.
-- **Fix `daily_calorie_target` tidak sinkron:** Kolom di database sekarang otomatis dihitung ulang (TDEE) saat register maupun update profil.
-
-**✨ Improvements:**
-- **CoachBot context-aware:** System prompt diperkaya dengan data profil user (berat, tinggi, usia, gender, aktivitas, goal) + data konsumsi harian. AI sekarang bisa menjawab pertanyaan spesifik seperti "berapa kebutuhan kalori harianku?" dengan angka yang akurat.
-- **Disclaimer otomatis:** Setiap respons AI ditambahkan footer: _"Rekomendasi ini berdasarkan data konsumsi dan goal kamu. Untuk kondisi kesehatan khusus, disarankan konsultasi dengan Nutritionist."_
-- **Error logging Gemini/OpenRouter:** Error dari API AI sekarang tampil jelas di terminal Django (sebelumnya silent/tersembunyi).
-
-**📁 File yang Diubah:**
-
-| File | Perubahan |
+| Tabel | Kegunaan |
 |---|---|
-| `backend/api/services/prediction_service.py` | System prompt diperkaya + disclaimer footer + error logging |
-| `backend/api/services/profile_service.py` | Auto-kalkulasi TDEE saat update profil → simpan ke `daily_calorie_target` |
-| `backend/api/services/auth_service.py` | Auto-kalkulasi TDEE saat register (jika data tersedia) |
-| `frontend/src/app/dashboard/coach/page.tsx` | Tambah panel konsultasi ahli gizi + lazy load + Refresh manual |
-| `frontend/src/app/dashboard/coach/coach.module.css` | Styling panel konsultasi + tombol Refresh |
+| `users` | Akun pasien, metrik tubuh, tujuan kesehatan, dan `daily_calorie_target` |
+| `images` | Referensi foto makanan yang tersimpan |
+| `food_records` | Catatan konsumsi makanan beserta kalori, protein, karbohidrat, lemak, serat, dan gula |
+| `nutritionists` | Akun dan spesialisasi ahli gizi |
+| `consultations` | Permintaan konsultasi rujukan beserta status, penangan (`handled_by` / `handled_by_id`), dan `nutritionist_notes` |
+| `consultation_messages` | Pesan obrolan antara pasien dan ahli gizi (dengan `status`, `read_at`, `edited_at`) |
+| `coach_sessions` | Sesi percakapan NutriCoach AI milik pasien |
+| `coach_messages` | Riwayat pesan pengguna dan jawaban NutriCoach AI per sesi |
+| `validated_foods` | Katalog makanan tervalidasi ahli gizi dan pengajuan makanan pasien |
+| `rag_documents` | Vector store opsional `pgvector(768)` pangan Indonesia & pedoman gizi klinis |
 
----
+### Keamanan & Isolasi Sesi
 
-Selamat mengembangkan! 🚀
+- Password pasien dan ahli gizi di-hash menggunakan Django PBKDF2.
+- Login menerbitkan token bertanda tangan per perangkat (`usr_` untuk pasien, `ag_` untuk ahli gizi) yang dapat dicabut satu per satu saat logout tanpa memutus perangkat lain.
+- Aplikasi web memisahkan HttpOnly cookie per portal (`auth_token_user` untuk `/dashboard` dan `auth_token_ag` untuk `/ahli-gizi`) melalui header `X-Portal-Role` serta meneruskan request lewat `/api/proxy/[...path]` yang dibatasi allowlist, sehingga sesi pasien dan ahli gizi tidak saling menimpa pada browser yang sama. Aplikasi mobile menyimpan token di `expo-secure-store`.
+- Seluruh koneksi WebSocket memakai tiket sekali pakai berumur 2 menit dari `/api/auth/ws-token/`.
+- Penghapusan pesan konsultasi diverifikasi berdasarkan pengirim asli dan diblokir otomatis setelah sesi berstatus selesai atau dibatalkan.
+
+## Daftar Endpoint API & WebSocket
+
+### Health & Autentikasi
+
+| Metode | Endpoint | Keterangan | Akses |
+|---|---|---|---|
+| GET | `/api/health/` | Pemeriksaan status hidup server | Publik |
+| GET | `/api/ready/` | Pemeriksaan koneksi Supabase dan ketersediaan model YOLO | Publik |
+| POST | `/api/auth/register/` | Registrasi akun pasien baru | Publik |
+| POST | `/api/auth/login/` | Login pasien atau ahli gizi | Publik |
+| POST | `/api/auth/logout/` | Pencabutan token sesi perangkat aktif | Token |
+| GET | `/api/auth/me/` | Informasi pengguna yang sedang login | Token |
+| GET | `/api/auth/ws-token/` | Penerbitan tiket WebSocket sekali pakai | Token |
+
+### Profil, Makanan & Dashboard
+
+| Metode | Endpoint | Keterangan | Akses |
+|---|---|---|---|
+| GET | `/api/profile/` | Profil tubuh dan target kalori harian | Pasien |
+| PUT / PATCH | `/api/profile/update/` | Pembaruan profil dan perhitungan ulang TDEE | Pasien |
+| GET | `/api/dashboard/summary/` | Ringkasan gizi harian dan tren kalori 7 hari | Pasien |
+| GET | `/api/food/` | Riwayat makanan dengan filter tanggal ISO dan paginasi | Pasien |
+| POST | `/api/food/create/` | Penyimpanan catatan konsumsi makanan dan kompresi foto | Pasien |
+| DELETE | `/api/food/<uuid>/delete/` | Penghapusan catatan makanan beserta fotonya | Pasien |
+
+### Deteksi AI Makanan
+
+| Metode / Protokol | Endpoint | Keterangan | Akses |
+|---|---|---|---|
+| POST | `/api/detect-food/` | Deteksi foto makanan (YOLO + estimasi gizi AI/CSV) | Pasien |
+| POST | `/api/detect-frame/` | Deteksi satu frame kamera | Pasien |
+| POST | `/api/detect-video/` | Deteksi sampel frame video makanan | Pasien |
+| WS | `/ws/detect-stream/?ws_token=...` | Streaming deteksi kamera *real-time* | Tiket WS Pasien |
+
+### NutriCoach AI & Konsultasi Ahli Gizi
+
+| Metode / Protokol | Endpoint | Keterangan | Akses |
+|---|---|---|---|
+| GET | `/api/coach/sessions/` | Daftar sesi percakapan NutriCoach AI | Pasien |
+| POST | `/api/coach/sessions/create/` | Pembuatan sesi NutriCoach AI baru | Pasien |
+| GET | `/api/coach/sessions/<uuid>/` | Detail sesi beserta riwayat pesan | Pasien |
+| DELETE | `/api/coach/sessions/<uuid>/delete/` | Penghapusan sesi percakapan | Pasien |
+| POST | `/api/coach/sessions/<uuid>/chat/` | Pengiriman pesan ke NutriCoach AI | Pasien |
+| GET | `/api/consultations/` | Daftar konsultasi sesuai peran pengguna | Token |
+| POST | `/api/consultations/create/` | Pembuatan rujukan konsultasi ke ahli gizi | Pasien |
+| PATCH | `/api/consultations/<uuid>/update/` | Klaim pasien, simpan catatan, atau selesaikan sesi secara atomik | Ahli Gizi |
+| DELETE | `/api/consultations/<uuid>/delete/` | Penghapusan data konsultasi | Pemilik / Ahli Gizi |
+| GET | `/api/consultations/<uuid>/patient/` | Profil pasien dan riwayat konsumsi terbaru | Pemilik / Ahli Gizi |
+| GET | `/api/consultations/<uuid>/chat/` | Riwayat pesan di ruang konsultasi | Pemilik / Ahli Gizi |
+| POST | `/api/consultations/<uuid>/chat/send/` | Pengiriman pesan konsultasi | Pemilik / Ahli Gizi |
+| DELETE | `/api/chat/<uuid>/delete/` | Penghapusan pesan milik sendiri selama sesi terbuka | Pengirim Asli |
+| WS | `/ws/consultation/<uuid>/?ws_token=...` | Sinkronisasi *real-time* pesan baru, hapus pesan, catatan, dan status sesi | Tiket WS |
+
+## Pengujian & Verifikasi
+
+```bash
+# Pengujian backend & integrasi WebSocket (74 test)
+cd backend
+venv\Scripts\python.exe manage.py test api.tests
+
+# Pemeriksaan tipe ketat, lint, & guard proxy pada Web
+cd frontend
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm run lint
+node --test scripts/test-proxy-guard.mjs
+
+# Pemeriksaan tipe ketat pada Mobile
+cd mobile
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+```

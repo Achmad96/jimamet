@@ -6,12 +6,19 @@ import {
   DetectionBox,
   drawDetections,
 } from "@/lib/food-detection";
-import { buildAnalysisResultFromDetection } from "@/lib/food-analysis-utils";
-import { apiCreateFoodRecord, apiDetectFood } from "@/lib/api";
+import {
+  buildAnalysisResultFromCatalog,
+  buildAnalysisResultFromDetection,
+} from "@/lib/food-analysis-utils";
+import { type CatalogFoodItem, apiCreateFoodRecord, apiDetectFood } from "@/lib/api";
 
 export function useFoodAnalysis() {
   const camera = useCameraStream();
   const video = useVideoAnalysis();
+
+  const [inputMode, setInputMode] = useState<"ai" | "manual">("ai");
+  const [selectedCatalogFood, setSelectedCatalogFood] = useState<CatalogFoodItem | null>(null);
+  const [manualGrams, setManualGrams] = useState<number>(100);
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -40,10 +47,51 @@ export function useFoodAnalysis() {
     setSelectedImage(null);
     setSelectedFile(null);
     setFileName("");
+    setSelectedCatalogFood(null);
+    setManualGrams(100);
     setResult(null);
     setSaveStatus("");
     setUploadDetections([]);
   }, [camera, video]);
+
+  const switchInputMode = useCallback(
+    (mode: "ai" | "manual") => {
+      if (mode === inputMode) return;
+      camera.stopCameraStream();
+      camera.setCameraError(null);
+      video.resetVideo();
+      setSelectedImage(null);
+      setSelectedFile(null);
+      setFileName("");
+      setUploadDetections([]);
+      setSelectedCatalogFood(null);
+      setManualGrams(100);
+      setResult(null);
+      setSaveStatus("");
+      setInputMode(mode);
+    },
+    [inputMode, camera, video]
+  );
+
+  const selectCatalogFood = useCallback((item: CatalogFoodItem) => {
+    const defaultGrams = Math.max(10, Math.round(item.serving_grams || 100));
+    setSelectedCatalogFood(item);
+    setManualGrams(defaultGrams);
+    setSaveStatus("");
+    setResult(buildAnalysisResultFromCatalog(item, defaultGrams));
+  }, []);
+
+  const updateManualGrams = useCallback(
+    (grams: number) => {
+      const clamped = Math.max(10, Math.min(2000, Math.round(grams || 10)));
+      setManualGrams(clamped);
+      setSaveStatus("");
+      if (selectedCatalogFood) {
+        setResult(buildAnalysisResultFromCatalog(selectedCatalogFood, clamped));
+      }
+    },
+    [selectedCatalogFood]
+  );
 
   const handleFile = useCallback(
     (file: File) => {
@@ -93,19 +141,25 @@ export function useFoodAnalysis() {
       formData.append("image", selectedFile);
 
       const { ok, data } = await apiDetectFood(formData, false);
+      const predictions: DetectionBox[] = Array.isArray(data?.data)
+        ? data.data
+        : Array.isArray(data?.detections)
+        ? data.detections
+        : [];
 
-      if (ok && data.status === "success" && data.data && data.data.length > 0) {
-        const detections: DetectionBox[] = data.data;
-        setUploadDetections(detections);
+      if (ok && data?.status === "success" && predictions.length > 0) {
+        setUploadDetections(predictions);
 
-        const top = [...detections].sort((a, b) => b.confidence - a.confidence)[0];
+        const top = [...predictions].sort((a, b) => b.confidence - a.confidence)[0];
         setResult(buildAnalysisResultFromDetection(top));
 
         if (uploadCanvasRef.current) {
-          drawDetections(uploadCanvasRef.current, detections, top.food_name);
+          drawDetections(uploadCanvasRef.current, predictions, top.food_name);
         }
+      } else if (ok && data?.person_detected) {
+        alert("Terdeteksi wajah/orang, bukan makanan. Silakan unggah foto hidangan makanan Anda.");
       } else {
-        alert("Makanan tidak terdeteksi: Pastikan objek makanan terlihat jelas.");
+        alert(data?.message || "Makanan tidak terdeteksi: Pastikan objek makanan terlihat jelas.");
       }
     } catch (err) {
       console.error(err);
@@ -173,7 +227,7 @@ export function useFoodAnalysis() {
   const saveToHistory = useCallback(async () => {
     if (!result) return;
     setSaveStatus("saving");
-    const { ok } = await apiCreateFoodRecord({
+    const { ok, data } = await apiCreateFoodRecord({
       food_name: result.foodName,
       calories: result.calories,
       protein: result.nutrients.find((n) => n.name === "Protein")?.value || 0,
@@ -181,19 +235,23 @@ export function useFoodAnalysis() {
       fat: result.nutrients.find((n) => n.name === "Lemak")?.value || 0,
       fiber: result.nutrients.find((n) => n.name === "Serat")?.value || 0,
       sugar: result.nutrients.find((n) => n.name === "Gula")?.value || 0,
-      portion: result.portion,
-      emoji: "🍽️",
-      confidence: result.confidence,
       image_url: selectedImage || undefined,
-      tags: result.tags,
-      recommendation: result.recommendation,
     });
+    if (!ok) {
+      alert(data?.error || "Gagal menyimpan makanan ke riwayat.");
+    }
     setSaveStatus(ok ? "saved" : "");
   }, [result, selectedImage]);
 
   return {
     camera,
     video,
+    inputMode,
+    switchInputMode,
+    selectedCatalogFood,
+    manualGrams,
+    selectCatalogFood,
+    updateManualGrams,
     selectedImage,
     selectedFile,
     fileName,

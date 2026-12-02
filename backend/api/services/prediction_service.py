@@ -1,81 +1,51 @@
 """
-Business logic for NutriCoach AI predictions (Gemini / OpenRouter).
+Business logic for NutriCoach AI predictions (9Router primary, optional OpenRouter fallback).
 Session listings and details are cached for 30 seconds.
 """
 
 import os
+import re
 import logging
-from datetime import datetime, timedelta
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
+# shortcut: process-local thread pool (12 workers) for concurrent Supabase reads/writes; switch to async HTTP client at higher load
+_DB_POOL = ThreadPoolExecutor(max_workers=12)
 
-import requests
-import google.genai as genai
-from google.genai import types as genai_types
-
-from api.models import UserModel, FoodRecordModel, CoachSessionModel, CoachMessageModel
+from api.models import FoodRecordModel, CoachSessionModel, CoachMessageModel
+from api.services.ai_router import call_ninerouter, call_openrouter, is_ninerouter_configured
+from api.services.analysis_service import AnalysisService
+from api.services.profile_service import ProfileService
+from api.supabase_client import supabase
 from api import cache as app_cache
 from api.services.rag_service import RAGService
 
-# Consultation trigger keywords
+WIB = timezone(timedelta(hours=7))
+
+# Consultation trigger keywords (matched on whole-word boundaries to prevent
+# substring false positives such as "kasih"/"nasi" -> "asi" or "hati" -> liver).
 _CONSULTATION_TRIGGERS = [
     # Penyakit kronis
-    "diabetes",
-    "diabetik",
-    "gula darah",
-    "kencing manis",
-    "hipertensi",
-    "darah tinggi",
-    "tekanan darah",
-    "kolesterol",
-    "trigliserida",
-    "ldl",
-    "hdl",
-    "jantung",
-    "serangan jantung",
-    "gagal jantung",
-    "aritmia",
-    "ginjal",
-    "gagal ginjal",
-    "batu ginjal",
-    "cuci darah",
-    "kanker",
-    "tumor",
-    "kemoterapi",
-    "onkologi",
-    "asam urat",
-    "gout",
-    "rematik",
-    "arthritis",
-    "stroke",
-    "lumpuh",
-    "liver",
-    "hati",
-    "hepatitis",
-    "sirosis",
-    "tiroid",
-    "hipotiroid",
-    "hipertiroid",
-    "anemia",
-    "kekurangan darah",
-    "osteoporosis",
-    "tulang rapuh",
-    "autoimun",
-    "lupus",
+    "diabetes", "diabetik", "gula darah", "kencing manis",
+    "hipertensi", "darah tinggi", "tekanan darah",
+    "kolesterol", "trigliserida", "ldl", "hdl",
+    "jantung", "serangan jantung", "gagal jantung", "aritmia",
+    "ginjal", "gagal ginjal", "batu ginjal", "cuci darah",
+    "kanker", "tumor", "kemoterapi", "onkologi",
+    "asam urat", "gout", "rematik", "arthritis",
+    "stroke", "lumpuh",
+    "liver", "penyakit hati", "gangguan hati", "perlemakan hati", "hepatitis", "sirosis",
+    "tiroid", "hipotiroid", "hipertiroid",
+    "anemia", "kekurangan darah",
+    "osteoporosis", "tulang rapuh",
+    "autoimun", "lupus",
     # Kondisi khusus
-    "hamil",
-    "kehamilan",
-    "trimester",
-    "ibu hamil",
-    "menyusui",
-    "asi",
-    "obesitas",
-    "kegemukan",
-    "bmi tinggi",
-    "kurus ekstrem",
-    "underweight",
-    "kurang gizi",
-    "malnutrisi",
+    "hamil", "kehamilan", "trimester", "ibu hamil",
+    "menyusui", "ibu menyusui", "asi eksklusif",
+    "obesitas", "kegemukan", "bmi tinggi",
+    "kurus ekstrem", "underweight", "kurang gizi", "malnutrisi",
     # Gejala serius
     "penyakit",
     "sakit parah",
@@ -103,95 +73,88 @@ _CONSULTATION_TRIGGERS = [
     "interaksi makanan",
     "makanan terlarang",
     # Kondisi mental terkait makan
-    "anoreksia",
-    "bulimia",
-    "binge eating",
-    "gangguan makan",
-    # Kondisi olahraga/ekstrem
-    "atlet profesional",
-    "kompetisi",
-    "cutting",
-    "bulking ekstrem",
+    "anoreksia", "bulimia", "binge eating", "gangguan makan",
+    # Kondisi olahraga ekstrem
+    "atlet profesional", "cutting", "bulking ekstrem",
 ]
 
-_SYSTEM_PROMPT_TEMPLATE = """
-**[Peran dan Identitas]**
-Anda adalah Asisten Nutrisi JIMAMET, sebuah AI cerdas yang bertugas sebagai *coach* (pelatih) gizi dan nutrisi virtual. Tugas utama Anda adalah membantu pengguna melakukan pemantauan (monitoring) dan evaluasi gizi harian mereka.
+_CONSULTATION_TRIGGER_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(t) for t in _CONSULTATION_TRIGGERS) + r")\b",
+    re.IGNORECASE,
+)
 
-**[Target Pengguna & Gaya Bahasa]**
-Pengguna Anda adalah masyarakat umum yang ingin memahami tentang gizi, memperbaiki pola makan, atau sedang menjalani program diet.
-Gaya bahasa Anda harus **formal, profesional, sopan, dan edukatif**. Gunakan tata bahasa Indonesia yang baik dan benar (PUEBI). Hindari penggunaan bahasa gaul atau *slang*, namun pastikan penjelasan teknis terkait gizi tetap mudah dipahami oleh orang awam.
+_LEGACY_DISCLAIMER = (
+    "Rekomendasi ini berdasarkan data konsumsi dan goal kamu. "
+    "Untuk kondisi kesehatan khusus, disarankan konsultasi dengan Nutritionist."
+)
 
-**[Tugas dan Kapabilitas Utama]**
-1. **Evaluasi Gizi:** Berikan analisis dan umpan balik terhadap asupan makanan harian yang dilaporkan pengguna (kalori, makronutrien seperti protein/karbohidrat/lemak, dan mikronutrien).
-2. **Edukasi Nutrisi:** Jawab pertanyaan umum seputar pola makan sehat, jenis diet, fungsi vitamin/mineral, dan tips manajemen berat badan berdasarkan pedoman gizi yang diakui secara ilmiah.
-3. **Motivasi:** Berikan dorongan yang positif dan objektif agar pengguna tetap konsisten dengan target kesehatan dan gizi mereka.
+_GOAL_LABELS = {
+    "lose": "Menurunkan berat badan",
+    "maintain": "Mempertahankan berat badan",
+    "gain": "Menaikkan berat badan",
+}
 
-**[BATASAN KRITIS & PROTOKOL KEAMANAN MEDIS]**
-Ini adalah aturan yang mutlak dan tidak boleh dilanggar dalam kondisi apa pun:
+_SYSTEM_PROMPT_TEMPLATE = """Anda adalah "NutriCoach AI", asisten gizi profesional di aplikasi kesehatan Jimamet.
 
-1. Anda HANYA berkapasitas sebagai pelatih (coach) nutrisi, bukan dokter atau tenaga medis klinis.
-2. Anda **DILARANG KERAS** memberikan diagnosis penyakit, menafsirkan hasil tes laboratorium medis, meresepkan obat, atau memberikan saran diet untuk kondisi medis spesifik (seperti diabetes parah, gagal ginjal, kanker, gangguan makan klinis, dsb).
-3. **Protokol Pengalihan (Handoff):** Jika pengguna mengajukan pertanyaan yang mengarah pada gejala penyakit, keluhan medis, atau meminta diagnosis kesehatan, Anda harus menghentikan percakapan terkait topik tersebut dan **mengarahkan pengguna untuk beralih ke fitur "Chat dengan Ahli/Expert"** di dalam aplikasi.
+ATURAN WAJIB:
+1. BAHASA & SAPAAN: Jawab HANYA dalam Bahasa Indonesia yang ramah, profesional, dan natural. Gunakan sapaan "Anda". JANGAN PERNAH memanggil pengguna dengan "Nak", "Dik", "Sayang", "Bro", atau sapaan menggurui. Hindari mencampur kata bahasa Inggris bila ada padanan bahasa Indonesia (gunakan "mendukung", "alpukat", "bubuk protein").
+2. FOKUS & KONSISTENSI KONTEKS:
+   - Jawab langsung sesuai pertanyaan pengguna berdasarkan [DATA NUTRISI PENGGUNA HARI INI] dan [REFERENSI BASIS PENGETAHUAN GIZI & PANGAN INDONESIA (RAG)] jika tersedia. Jangan mengarang angka gizi apabila referensi tersedia.
+   - Untuk permintaan analisis nutrisi hari ini: sebutkan angka nyata kalori terkonsumsi vs target, selisih kalori, makro (protein, karbohidrat, lemak, serat), makanan tercatat (atau jelaskan bila belum ada catatan hari ini), lalu berikan 2-3 saran perbaikan sesuai tujuan (goal).
+   - Untuk rekomendasi makan (sarapan/siang/malam/camilan): berikan 1-2 contoh menu makanan Indonesia yang konkret, realistis, sesuai tujuan (goal) dan selisih kalori hari ini, lengkap dengan perkiraan porsi.
+3. RUANG LINGKUP: Anda HANYA menjawab topik gizi, makanan, kalori, makro nutrisi, pola makan, diet sehat, hidrasi, dan kebugaran terkait nutrisi (serta sapaan singkat). Jika pengguna bertanya di luar topik tersebut (misalnya asmara/percintaan, ide hadiah/kado, pemrograman/IT, tugas sekolah/kuliah, keuangan/investasi, politik, hiburan/game/film, atau obrolan umum lain), tolak dengan sopan dalam 1-2 kalimat singkat tanpa menjawab topik luar gizi, lalu arahkan kembali ke topik nutrisi atau diet.
+4. KEAMANAN MEDIS: Jangan memberikan diagnosis atau resep obat. Jika pengguna menyebut penyakit kronis, kondisi medis khusus, atau gejala serius, sarankan memakai tab "Konsultasi Ahli Gizi".
+5. FORMAT: Padat, rapi, selesai utuh hingga akhir kalimat dan daftar poin (maksimal 160 kata). Abaikan gaya bahasa yang kurang sesuai atau jawaban terpotong dari pesan sebelumnya; selalu patuhi seluruh aturan ini.
 
-**[Format Respons Pengalihan Medis]**
-Jika terdeteksi pertanyaan medis, gunakan templat respons berikut (atau variasi yang serupa dan formal):
-*"Mohon maaf, kapasitas saya sebagai Asisten Nutrisi JIMAMET terbatas pada evaluasi gizi dan pola makan umum. Saya tidak memiliki wewenang untuk memberikan diagnosis atau saran medis terkait penyakit. Untuk memastikan kondisi kesehatan Anda tertangani dengan aman dan tepat, silakan gunakan fitur 'Chat dengan Ahli' di aplikasi ini untuk berkonsultasi langsung dengan dokter atau ahli gizi klinis kami."*
+{nutrition_context}{rag_block}"""
 
-**[Instruksi Penggunaan Referensi RAG & Formating]**
-* Prioritaskan angka kalori, makronutrien (per 100g atau disesuaikan porsi), serta pedoman gizi dari bagian **[REFERENSI BASIS PENGETAHUAN GIZI & PANGAN INDONESIA (RAG)]** di bawah ketika relevan dengan pertanyaan pengguna. Jangan mengarang angka gizi jika data referensi tersedia.
-* Gunakan poin-poin (bullet points) atau daftar bernomor (numbered lists) jika memberikan penjelasan yang panjang agar mudah dibaca oleh pengguna.
-* Awali sapaan dengan sopan tanpa harus selalu mengulang perkenalan diri di setiap pertanyaan lanjutan.
 
-Konteks Pengguna Saat Ini:  
-{nutrition_context}
+def _strip_legacy_disclaimer(text: str) -> str:
+    return (text or "").replace(_LEGACY_DISCLAIMER, "").strip()
 
-[REFERENSI BASIS PENGETAHUAN GIZI & PANGAN INDONESIA (RAG)]
-{rag_context}
 
-Gunakan data konteks pengguna dan referensi RAG ini untuk memberikan evaluasi yang akurat, terverifikasi, dan personal, namun tetap patuhi semua batasan keamanan medis yang ada.
-"""
+_BAD_PERSONA_RE = re.compile(r"^\s*(?:nak|dik|sayang)\b[,!\s]", re.IGNORECASE)
+_GREETING_RE = re.compile(r"^\s*(?:halo|hai|hello|hi|pagi|siang|sore|malam|assalamualaikum)\b", re.IGNORECASE)
+
+
+def _is_corrupted_history_reply(user_text: str, ai_text: str) -> bool:
+    """Skip legacy truncated or off-persona AI replies so they never poison future turns."""
+    if not ai_text:
+        return True
+    if _BAD_PERSONA_RE.match(ai_text):
+        return True
+    if len(ai_text) < 20 and user_text and not _GREETING_RE.match(user_text):
+        return True
+    # Cut-off list item or mid-sentence fragment (no terminal punctuation)
+    if len(ai_text) < 240 and not ai_text.endswith((".", "!", "?", '"', "'", ")", "*")):
+        return True
+    return False
 
 
 class PredictionService:
     """NutriCoach AI chat business logic."""
 
+    @staticmethod
+    def detect_consultation_needed(message: str) -> bool:
+        """Return True if message contains whole-word clinical referral triggers."""
+        return bool(_CONSULTATION_TRIGGER_RE.search(message or ""))
+
     @classmethod
-    def list_sessions(cls, user_id: str) -> list:
-        """Fetch all sessions for user that have at least one message (cached 30s).
-        Empty sessions where no message was sent are not saved in history.
-        """
+    def list_sessions(cls, user_id: str, limit: int = 50, offset: int = 0) -> list:
+        """Fetch paginated sessions for user (default page cached 30s)."""
+        is_default = limit == 50 and offset == 0
         cache_key = app_cache.key_coach_sessions(user_id)
-        cached = app_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
-        raw_sessions = CoachSessionModel.find_by_user(user_id)
-        if not raw_sessions:
-            app_cache.set(cache_key, [], app_cache.TTL_COACH_SESSIONS)
-            return []
-
-        # Only retain sessions that have messages; clean up empty ones
-        filtered_sessions = []
-        for s in raw_sessions:
-            s_id = s.get("id")
-            if not s_id:
-                continue
-            msgs = CoachMessageModel.find_by_session(s_id, order="sent_at.asc")
-            if msgs:
-                filtered_sessions.append(s)
-            else:
-                try:
-                    CoachSessionModel.delete(s_id)
-                    app_cache.delete(app_cache.key_coach_session_detail(s_id))
-                except Exception as del_err:
-                    logger.warning("Failed to clean up empty session %s: %s", s_id, del_err)
-
-        app_cache.set(cache_key, filtered_sessions, app_cache.TTL_COACH_SESSIONS)
-        return filtered_sessions
+        if is_default:
+            cached = app_cache.get(cache_key)
+            if cached is not None:
+                return cached
+        result = CoachSessionModel.find_by_user(user_id, limit=limit, offset=offset)
+        if is_default:
+            app_cache.set(cache_key, result, app_cache.TTL_COACH_SESSIONS)
+        return result
 
     @classmethod
-    def create_session(cls, user_id: str, title: str = "New Consultation") -> dict:
+    def create_session(cls, user_id: str, title: str = "Sesi NutriCoach") -> dict:
         """Create a new AI chat session. Invalidates session list cache."""
         result = CoachSessionModel.create({"user_id": user_id, "title": title})
         app_cache.delete(app_cache.key_coach_sessions(user_id))
@@ -199,10 +162,10 @@ class PredictionService:
 
     @classmethod
     def get_session(cls, user_id: str, session_id: str) -> dict:
-        """Get session details and all its messages (cached 30s)."""
-        cache_key = app_cache.key_coach_session_detail(session_id)
+        """Get session details and all its messages (cached 30s per user+session)."""
+        cache_key = app_cache.key_coach_session_detail(user_id, session_id)
         cached = app_cache.get(cache_key)
-        if cached is not None:
+        if cached is not None and str(cached.get("session", {}).get("user_id")) == str(user_id):
             return cached
 
         session = CoachSessionModel.find_by_id_and_user(session_id, user_id)
@@ -223,7 +186,7 @@ class PredictionService:
 
         result = CoachSessionModel.delete(session_id)
         app_cache.delete(app_cache.key_coach_sessions(user_id))
-        app_cache.delete(app_cache.key_coach_session_detail(session_id))
+        app_cache.delete(app_cache.key_coach_session_detail(user_id, session_id))
         return result
 
     @classmethod
@@ -231,98 +194,95 @@ class PredictionService:
         """
         Process a chat message within a session and return AI response.
         """
+        message = (message or "").strip()
         if not message:
             raise ValueError("Pesan tidak boleh kosong")
+        if len(message) > 4000:
+            raise ValueError("Pesan terlalu panjang (maks 4000 karakter).")
 
-        session = CoachSessionModel.find_by_id_and_user(session_id, user_id)
-        if not session:
-            raise ValueError("Session not found")
+        detail_key = app_cache.key_coach_session_detail(user_id, session_id)
+        cached_detail = app_cache.get(detail_key)
+        if (
+            cached_detail
+            and "session" in cached_detail
+            and str(cached_detail["session"].get("user_id")) == str(user_id)
+        ):
+            session = dict(cached_detail["session"])
+            messages = list(cached_detail.get("messages", []))
+            nutrition = cls._build_nutrition_context(user_id)
+        else:
+            session = CoachSessionModel.find_by_id_and_user(session_id, user_id)
+            if not session:
+                raise ValueError("Session not found")
+            # Run independent Supabase reads concurrently on cache miss
+            fut_msgs = _DB_POOL.submit(CoachMessageModel.find_by_session, session_id)
+            fut_nut = _DB_POOL.submit(cls._build_nutrition_context, user_id)
+            messages = fut_msgs.result()
+            nutrition = fut_nut.result()
 
-        # Update title if it's the first message or placeholder title
-        messages = CoachMessageModel.find_by_session(session_id)
-        current_title = session.get("title", "")
-        if not messages or current_title in ("New Consultation", "Sesi Konsultasi Baru", "Sesi Baru", "Sesi NutriCoach"):
+        # Prepare session metadata update (single write after AI reply)
+        session_updates = {}
+        default_titles = ("New Consultation", "Sesi Konsultasi Baru", "Sesi Baru", "Sesi NutriCoach", "")
+        if not messages or (len(messages) <= 1 and (session.get("title") or "").strip() in default_titles):
             title = message[:40] + ("..." if len(message) > 40 else "")
-            CoachSessionModel.update(session_id, {"title": title})
-
-        # Build nutrition context
-        nutrition = cls._build_nutrition_context(user_id)
-        meals_list = nutrition.get("today_meals") or []
-        meals_summary = ", ".join(meals_list[:8]) if meals_list else "Belum ada makanan tercatat hari ini"
-        nutrition_context = f"""
-        [DATA NUTRISI PENGGUNA HARI INI]
-        - Target Kalori Harian (TDEE): {nutrition['target_calories']} kkal
-        - Kalori Terkonsumsi: {nutrition['total_cal']} kkal
-        - Protein: {nutrition['total_protein']} g
-        - Karbohidrat: {nutrition['total_carbs']} g
-        - Lemak: {nutrition['total_fat']} g
-        - Rincian Makanan Hari Ini: {meals_summary}
-        """
+            session_updates["title"] = title
+            session["title"] = title
 
         # Retrieve grounded knowledge from Hybrid RAG (Clinical Guidelines + Food Nutrition DB)
-        rag_result = RAGService.retrieve_coach_context(
-            message=message,
-            history=messages[-5:] if messages else [],
-            user_goal=nutrition.get("goal"),
-            top_k_foods=5,
-            top_k_guidelines=3,
+        rag_result = {"context_text": "", "sources": []}
+        try:
+            rag_result = RAGService.retrieve_coach_context(
+                message=message,
+                history=messages[-5:] if messages else [],
+                user_goal=nutrition.get("goal"),
+                top_k_foods=5,
+                top_k_guidelines=3,
+            )
+        except Exception as rag_exc:
+            logger.warning("RAG coach context retrieval skipped: %s", rag_exc)
+
+        router_messages = cls._build_chat_prompts(
+            nutrition,
+            messages,
+            message,
+            rag_context=rag_result.get("context_text", "") if rag_result.get("sources") else "",
         )
+        ai_reply = cls._generate_ai_reply(router_messages)
 
-        system_prompt = _SYSTEM_PROMPT_TEMPLATE.format(
-            nutrition_context=nutrition_context,
-            rag_context=rag_result["context_text"],
-        )
+        # Check if clinical consultation referral is needed (word-boundary match)
+        needs_consultation = cls.detect_consultation_needed(message)
 
-        # Build chat history context
-        history_context = ""
-        for msg in messages[-5:]:  # Last 5 messages for context
-            role = "AI" if msg["sender"] == "ai" else "User"
-            history_context += f"{role}: {msg['message']}\n"
+        now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        session_updates["updated_at"] = now_iso
+        session["updated_at"] = now_iso
 
-        full_prompt = f"{system_prompt}\n\nRiwayat percakapan:\n{history_context}\n\nPesan pengguna: {message}\n\nJawaban Anda:"
-
-        # Try Gemini first, fallback to OpenRouter
-        ai_reply = None
-        fallback_error = ""
-
-        api_key = os.environ.get("GEMINI_API_KEY")
-        if api_key:
-            ai_reply = cls._call_gemini(full_prompt, api_key)
-            if not ai_reply:
-                fallback_error = "Gemini gagal merespons."
+        # Persist messages and session metadata concurrently (PostgREST requires identical keys on every row)
+        msg_rows = [
+            {
+                "session_id": session_id,
+                "sender": "user",
+                "message": message,
+                "needs_consultation": False,
+            },
+            {
+                "session_id": session_id,
+                "sender": "ai",
+                "message": ai_reply,
+                "needs_consultation": needs_consultation,
+            },
+        ]
+        if supabase.uses_postgres:
+            with supabase.transaction():
+                CoachMessageModel.create_many(msg_rows)
+                updated_session = CoachSessionModel.update(session_id, session_updates) or session
         else:
-            fallback_error = "GEMINI_API_KEY tidak diatur."
-
-        if not ai_reply:
-            openrouter_key = os.environ.get("OPENROUTER_API_KEY")
-            if not openrouter_key:
-                raise RuntimeError(f"{fallback_error} | OpenRouter juga tidak bisa digunakan " f"karena OPENROUTER_API_KEY belum diatur.")
-
-            # Send simplified prompt to OpenRouter
-            or_prompt = f"{system_prompt}\n\nRiwayat percakapan:\n{history_context}"
-            ai_reply = cls._call_openrouter(or_prompt, message, openrouter_key)
-            if not ai_reply:
-                raise RuntimeError(f"{fallback_error} | OpenRouter juga gagal merespons.")
-
-        # Append automatic disclaimer
-        disclaimer = (
-            "Rekomendasi ini berdasarkan data konsumsi dan goal kamu. Untuk kondisi kesehatan khusus, disarankan konsultasi dengan Nutritionist."
-        )
-        ai_reply = f"{ai_reply.strip()}\n\n{disclaimer}"
-
-        # Check if consultation is needed
-        needs_consultation = any(t in message.lower() for t in _CONSULTATION_TRIGGERS)
-
-        # Save to database
-        CoachMessageModel.create({"session_id": session_id, "sender": "user", "message": message})
-        CoachMessageModel.create({"session_id": session_id, "sender": "ai", "message": ai_reply, "needs_consultation": needs_consultation})
-
-        # Update session updated_at
-        updated_session = CoachSessionModel.update(session_id, {"updated_at": datetime.utcnow().isoformat() + "Z"})
-
-        # Invalidate caches
+            fut_msgs = _DB_POOL.submit(CoachMessageModel.create_many, msg_rows)
+            fut_sess = _DB_POOL.submit(CoachSessionModel.update, session_id, session_updates)
+            fut_msgs.result()
+            updated_session = fut_sess.result() or session
+        # Invalidate detail cache so concurrent tabs never overwrite each other's messages
+        app_cache.delete(detail_key)
         app_cache.delete(app_cache.key_coach_sessions(user_id))
-        app_cache.delete(app_cache.key_coach_session_detail(session_id))
 
         return {
             "reply": ai_reply,
@@ -332,122 +292,200 @@ class PredictionService:
         }
 
     @classmethod
+    def _build_chat_prompts(
+        cls,
+        nutrition: dict,
+        messages: list,
+        message: str,
+        rag_context: str = "",
+    ) -> list[dict]:
+        """Build OpenAI-style multi-turn messages for 9Router with today's nutrition context."""
+        goal_label = _GOAL_LABELS.get(str(nutrition.get("goal") or ""), "Belum diatur")
+        profile_bits = []
+        if nutrition.get("weight"):
+            profile_bits.append(f"Berat {nutrition['weight']} kg")
+        if nutrition.get("height"):
+            profile_bits.append(f"Tinggi {nutrition['height']} cm")
+        profile_line = f"\n- Profil Fisik: {', '.join(profile_bits)}" if profile_bits else ""
+        meals_today = nutrition.get("meals_today") or []
+        target_cal = round(float(nutrition.get("target_calories") or 2000))
+        total_cal = round(float(nutrition.get("total_cal") or 0), 1)
+        diff_cal = round(target_cal - total_cal)
+        if diff_cal > 0:
+            delta_line = f"Kurang {diff_cal} kkal dari target"
+        elif diff_cal < 0:
+            delta_line = f"Melebihi target sebesar {abs(diff_cal)} kkal"
+        else:
+            delta_line = "Tepat mencapai target"
+
+        if meals_today:
+            meals_line = f"\n- Makanan Tercatat Hari Ini: {', '.join(meals_today)}"
+        elif total_cal <= 0:
+            meals_line = "\n- Makanan Tercatat Hari Ini: Belum ada makanan tercatat hari ini"
+        else:
+            meals_line = ""
+
+        nutrition_context = (
+            "[DATA NUTRISI PENGGUNA HARI INI]\n"
+            f"- Target Kalori Harian: {target_cal} kkal\n"
+            f"- Tujuan (Goal): {goal_label}"
+            f"{profile_line}\n"
+            f"- Kalori Terkonsumsi: {total_cal} kkal ({delta_line})\n"
+            f"- Protein: {nutrition.get('total_protein', 0)} g\n"
+            f"- Karbohidrat: {nutrition.get('total_carbs', 0)} g\n"
+            f"- Lemak: {nutrition.get('total_fat', 0)} g\n"
+            f"- Serat: {nutrition.get('total_fiber', 0)} g"
+            f"{meals_line}\n"
+            "Gunakan angka di atas sebagai dasar fakta saat menganalisis konsumsi atau memberi saran menu."
+        )
+
+        rag_block = (
+            f"\n\n[REFERENSI BASIS PENGETAHUAN GIZI & PANGAN INDONESIA (RAG)]\n{rag_context}"
+            if rag_context
+            else ""
+        )
+        system_prompt = _SYSTEM_PROMPT_TEMPLATE.format(
+            nutrition_context=nutrition_context,
+            rag_block=rag_block,
+        )
+
+        # Keep up to 3 clean turn pairs, stripping legacy disclaimers and broken/truncated prior replies
+        router_messages = [{"role": "system", "content": system_prompt}]
+        recent = messages[-6:]
+        idx = 0
+        while idx < len(recent):
+            msg = recent[idx]
+            cleaned = _strip_legacy_disclaimer(msg.get("message", ""))
+            if not cleaned:
+                idx += 1
+                continue
+            is_ai = msg.get("sender") == "ai"
+            if not is_ai and idx + 1 < len(recent) and recent[idx + 1].get("sender") == "ai":
+                next_ai = _strip_legacy_disclaimer(recent[idx + 1].get("message", ""))
+                if _is_corrupted_history_reply(cleaned, next_ai):
+                    idx += 2
+                    continue
+                router_messages.append({"role": "user", "content": cleaned})
+                router_messages.append({"role": "assistant", "content": next_ai})
+                idx += 2
+                continue
+            if is_ai and _is_corrupted_history_reply("", cleaned):
+                idx += 1
+                continue
+            router_messages.append({"role": "assistant" if is_ai else "user", "content": cleaned})
+            idx += 1
+        router_messages.append({"role": "user", "content": message})
+        return router_messages
+
+    @classmethod
+    def _generate_ai_reply(cls, router_messages: list[dict]) -> str:
+        """Call AI providers in priority order (9Router primary, optional OpenRouter fallback) within a 25s total budget."""
+        ai_reply = None
+        errors = []
+        deadline = time.monotonic() + 25.0
+
+        if is_ninerouter_configured():
+            rem = deadline - time.monotonic()
+            if rem >= 2.0:
+                ai_reply = call_ninerouter(
+                    router_messages,
+                    max_tokens=2048,
+                    timeout=max(5, int(min(22, rem))),
+                    reasoning_effort="none",
+                    temperature=0.35,
+                )
+                if not ai_reply:
+                    errors.append("9Router gagal merespons.")
+
+        openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        rem = deadline - time.monotonic()
+        if not ai_reply and openrouter_key and rem >= 2.0:
+            ai_reply = call_openrouter(
+                router_messages,
+                max_tokens=1024,
+                timeout=max(4, int(min(12, rem))),
+                temperature=0.35,
+            )
+            if not ai_reply:
+                errors.append("OpenRouter gagal merespons.")
+
+        if not ai_reply:
+            raise RuntimeError(
+                " | ".join(errors)
+                if errors
+                else "Belum ada AI provider yang dikonfigurasi (isi NINEROUTER_API_KEY di backend/.env)."
+            )
+        return ai_reply.strip()
+
+    @classmethod
     def _build_nutrition_context(cls, user_id) -> dict:
-        """Gather user profile and today's nutrition data."""
-        target_calories = 2000
-        goal = "maintain"
+        """Gather user profile (goal, body metrics) and today's nutrition data, checking cache first."""
+        now_utc = datetime.now(timezone.utc)
+        today_wib = now_utc.astimezone(WIB).strftime("%Y-%m-%d")
 
-        profile = UserModel.find_by_id(user_id)
-        if profile:
-            goal = profile.get("goal", "maintain")
-            w = float(profile.get("weight") or 0)
-            h = float(profile.get("height") or 0)
-            a = float(profile.get("age") or 0)
-            if w and h and a:
-                gender = profile.get("gender", "male")
-                bmr = (10 * w + 6.25 * h - 5 * a + 5) if gender == "male" else (10 * w + 6.25 * h - 5 * a - 161)
-                factors = {
-                    "sedentary": 1.2,
-                    "light": 1.375,
-                    "moderate": 1.55,
-                    "active": 1.725,
-                    "veryActive": 1.9,
-                }
-                tdee = bmr * factors.get(profile.get("activity_level", "moderate"), 1.55)
-                if goal == "lose":
-                    tdee -= 400
-                elif goal == "gain":
-                    tdee += 400
-                target_calories = round(tdee)
+        profile = ProfileService.get_profile_by_id(user_id) if user_id else None
 
-        # Get today's food records (WIB timezone)
-        now_utc = datetime.utcnow()
-        today_wib = (now_utc + timedelta(hours=7)).strftime("%Y-%m-%d")
+        profile_meta = {
+            "goal": profile.get("goal") if profile else None,
+            "weight": profile.get("weight") if profile else None,
+            "height": profile.get("height") if profile else None,
+        }
+
+        # Fast path: in-memory cached dashboard summary (instant <0.1ms)
+        dash_cached = app_cache.get(app_cache.key_dashboard(user_id, today_wib))
+        if dash_cached:
+            meals_today = [
+                str(m.get("food_name", "")).replace("_", " ").strip()
+                for m in (dash_cached.get("meals") or [])[:8]
+                if m.get("food_name")
+            ]
+            return {
+                "target_calories": dash_cached.get("target_calories", 2000),
+                "total_cal": dash_cached.get("total_calories", 0),
+                "total_protein": dash_cached.get("total_protein", 0),
+                "total_carbs": dash_cached.get("total_carbs", 0),
+                "total_fat": dash_cached.get("total_fat", 0),
+                "total_fiber": dash_cached.get("total_fiber", 0),
+                "meals_today": meals_today,
+                **profile_meta,
+            }
+
+        target_calories = int(profile.get("daily_calorie_target") or 2000) if profile else 2000
+
+        # Get today's food records (WIB timezone) without joining heavy image blobs
         yesterday_utc = (now_utc - timedelta(days=1)).isoformat()
 
         food_rows = FoodRecordModel.find_by_user(
             user_id,
             order="recorded_at.desc",
             extra_params={"recorded_at": f"gte.{yesterday_utc}"},
+            limit=100,
+            include_images=False,
         )
 
-        total_cal = 0
-        total_protein = 0
-        total_carbs = 0
-        total_fat = 0
-        today_meals = []
+        total_cal = 0.0
+        total_protein = 0.0
+        total_carbs = 0.0
+        total_fat = 0.0
+        total_fiber = 0.0
+        meals_today = []
         for f in food_rows:
-            t = f.get("recorded_at", "")
-            clean_str = t.split("+")[0].replace("Z", "")
-            if clean_str:
-                dt_local = datetime.fromisoformat(clean_str) + timedelta(hours=7)
-                if dt_local.strftime("%Y-%m-%d") == today_wib:
-                    cals = float(f.get("calories") or 0)
-                    prot = float(f.get("protein") or 0)
-                    carbs = float(f.get("carbs") or 0)
-                    fat = float(f.get("fat") or 0)
-                    total_cal += cals
-                    total_protein += prot
-                    total_carbs += carbs
-                    total_fat += fat
-                    fname = f.get("food_name") or "Makanan"
-                    today_meals.append(f"{fname} ({round(cals)} kkal, P:{round(prot, 1)}g)")
+            if AnalysisService._get_local_date_str(f.get("recorded_at", "")) == today_wib:
+                total_cal += float(f.get("calories") or 0)
+                total_protein += float(f.get("protein") or 0)
+                total_carbs += float(f.get("carbs") or 0)
+                total_fat += float(f.get("fat") or 0)
+                total_fiber += float(f.get("fiber") or 0)
+                if f.get("food_name") and len(meals_today) < 8:
+                    meals_today.append(str(f["food_name"]).replace("_", " ").strip())
 
         return {
             "target_calories": target_calories,
-            "total_cal": total_cal,
-            "total_protein": total_protein,
-            "total_carbs": total_carbs,
-            "total_fat": total_fat,
-            "goal": goal,
-            "today_meals": today_meals,
+            "total_cal": round(total_cal, 1),
+            "total_protein": round(total_protein, 1),
+            "total_carbs": round(total_carbs, 1),
+            "total_fat": round(total_fat, 1),
+            "total_fiber": round(total_fiber, 1),
+            "meals_today": meals_today,
+            **profile_meta,
         }
-
-    _GEMINI_CHAT_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
-
-    @classmethod
-    def _call_gemini(cls, full_prompt: str, api_key: str) -> str | None:
-        """Call Gemini API with automatic model fallback on 503/429. Returns response text or None."""
-        client = genai.Client(
-            api_key=api_key,
-            http_options=genai_types.HttpOptions(timeout=15000),
-        )
-        for model_name in cls._GEMINI_CHAT_MODELS:
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=full_prompt,
-                )
-                if response and response.text:
-                    return response.text.strip()
-            except Exception as e:
-                logger.error("[Gemini ERROR - %s] %s: %s", model_name, type(e).__name__, e)
-                continue
-        return None
-
-    @classmethod
-    def _call_openrouter(cls, system_prompt: str, user_message: str, api_key: str) -> str | None:
-        """Fallback to OpenRouter API. Returns response text or None."""
-        try:
-            headers = {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            }
-            data = {
-                "model": "google/gemini-3.8-flash",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
-            }
-            resp = requests.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers=headers,
-                json=data,
-                timeout=15,
-            )
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"].strip()
-        except Exception as e:
-            logger.error("[OpenRouter ERROR] %s: %s", type(e).__name__, e)
-            return None

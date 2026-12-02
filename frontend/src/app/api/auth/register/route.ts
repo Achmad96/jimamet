@@ -1,67 +1,78 @@
 import { NextResponse } from "next/server";
-import { getDjangoApiBase, parseJsonSafely } from "@/lib/backend-proxy";
+import {
+  isJsonContentType,
+  isSameOriginRequest,
+  readBoundedJsonObject,
+} from "@/lib/proxy-guard.mjs";
+import { buildProxyClientHeaders, DJANGO_API, parseJsonSafe, setAuthCookies } from "../_cookies";
+
+const MAX_AUTH_JSON_BYTES = 8192;
 
 export async function POST(request: Request) {
-  try {
-    const body = await request.json();
-    const djangoApi = getDjangoApiBase();
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json(
+      { error: "Permintaan lintas origin ditolak." },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  if (!isJsonContentType(request)) {
+    return NextResponse.json(
+      { error: "Content-Type harus application/json." },
+      { status: 415, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 
-    const djangoRes = await fetch(`${djangoApi}/auth/register/`, {
+  const parsed = await readBoundedJsonObject(request, MAX_AUTH_JSON_BYTES);
+  if (!parsed.ok) {
+    return NextResponse.json(
+      { error: parsed.error },
+      { status: parsed.status, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  try {
+    const djangoRes = await fetch(`${DJANGO_API}/auth/register/`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        ...buildProxyClientHeaders(request),
+      },
+      body: JSON.stringify(parsed.data),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
     });
 
-    const data = await parseJsonSafely(djangoRes);
+    const data = await parseJsonSafe(djangoRes);
 
-    if (!djangoRes.ok) {
+    if (!djangoRes.ok || !data) {
       return NextResponse.json(
+        { error: data?.error || data?.detail || "Registrasi gagal." },
         {
-          error:
-            (typeof data.error === "string" && data.error) ||
-            (typeof data.detail === "string" && data.detail) ||
-            "Registrasi gagal.",
-        },
-        { status: djangoRes.status }
+          status: djangoRes.ok ? 502 : djangoRes.status,
+          headers: { "Cache-Control": "no-store" },
+        }
       );
     }
 
-    // Build response
-    const response = NextResponse.json({
-      success: true,
-      user: data.user,
-      role: (typeof data.role === "string" && data.role) || "user",
-    });
+    const response = NextResponse.json(
+      {
+        success: true,
+        user: data.user,
+        role: data.role || "user",
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
 
-    // Set auth cookie if token is returned on registration
     if (typeof data.token === "string" && data.token) {
-      response.cookies.set({
-        name: "auth_token",
-        value: data.token,
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 7,
-      });
-
-      response.cookies.set({
-        name: "auth_role",
-        value: (typeof data.role === "string" && data.role) || "user",
-        httpOnly: false,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 7,
-      });
+      setAuthCookies(response, data.token, data.role, request);
     }
 
     return response;
   } catch (err) {
-    console.error("[api/auth/register] Failed:", err);
+    const isTimeout = err instanceof Error && err.name === "TimeoutError";
     return NextResponse.json(
-      { error: "Tidak dapat terhubung ke server." },
-      { status: 500 }
+      { error: isTimeout ? "Permintaan registrasi melebihi batas waktu." : "Tidak dapat terhubung ke server." },
+      { status: isTimeout ? 504 : 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

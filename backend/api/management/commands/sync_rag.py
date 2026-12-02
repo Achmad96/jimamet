@@ -32,7 +32,7 @@ class Command(BaseCommand):
         )
 
     def _apply_pgvector_migration(self):
-        import psycopg2
+        import psycopg
 
         db_url = (os.getenv("DATABASE_URL") or "").strip().strip('"').strip("'")
         password = os.getenv("DATABASE_PASSWORD") or ""
@@ -47,21 +47,18 @@ class Command(BaseCommand):
         with open(sql_path, "r", encoding="utf-8") as f:
             sql = f.read()
 
-        conn = psycopg2.connect(
+        with psycopg.connect(
             host=parsed.hostname,
             port=parsed.port or 5432,
             dbname=(parsed.path or "/postgres").lstrip("/"),
             user=parsed.username or "postgres",
             password=password or parsed.password,
             connect_timeout=15,
-        )
-        try:
-            conn.autocommit = True
+            autocommit=True,
+        ) as conn:
             with conn.cursor() as cur:
                 cur.execute(sql)
-            self.stdout.write(self.style.SUCCESS("Applied sql/rag_pgvector_migration.sql successfully."))
-        finally:
-            conn.close()
+        self.stdout.write(self.style.SUCCESS("Applied sql/rag_pgvector_migration.sql successfully."))
 
     def handle(self, *args, **options):
         if options["apply_schema"]:

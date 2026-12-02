@@ -4,7 +4,7 @@ Wraps Django's cache framework with typed helpers and TTL constants.
 """
 
 import hashlib
-from django.core.cache import cache
+from django.core.cache import cache, caches
 
 # TTL Constants (seconds)
 
@@ -14,6 +14,7 @@ TTL_DASHBOARD = 60  # 1 min — dashboard summary
 TTL_FOOD_RECORDS = 60  # 1 min — food record listing
 TTL_COACH_SESSIONS = 30  # 30s  — coach session listing
 TTL_COACH_MESSAGES = 30  # 30s  — messages within a session
+TTL_FOOD_CATALOG = 300  # 5 min — approved validated food catalog & status counts
 TTL_RAG_EMBEDDING = 3600  # 1 hr — query embedding vector cache
 TTL_RAG_SEARCH = 300  # 5 min — hybrid RAG search results
 
@@ -24,10 +25,29 @@ def _key(prefix: str, *parts) -> str:
     return f"jm:{prefix}:{':'.join(str(p) for p in parts)}"
 
 
+def token_digest(token: str) -> str:
+    """Stable 16-hex-char SHA-256 prefix identifying a signed session token."""
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
 def key_auth_token(token: str) -> str:
     """Cache key for token auth — hashed for safety."""
-    h = hashlib.sha256(token.encode()).hexdigest()[:16]
-    return _key("auth", h)
+    return _key("auth", token_digest(token))
+
+
+def key_revoked_token(token: str) -> str:
+    """Cache key marking a signed token as revoked after logout."""
+    return _key("revoked", token_digest(token))
+
+
+def key_revoked_session_digest(digest: str) -> str:
+    """Cache key matching key_revoked_token() from an already-computed token digest."""
+    return _key("revoked", digest)
+
+
+def key_used_ws_token(nonce: str) -> str:
+    """Cache key marking a one-time WebSocket ticket nonce as consumed."""
+    return _key("wsused", nonce)
 
 
 def key_profile(user_id) -> str:
@@ -46,8 +66,24 @@ def key_coach_sessions(user_id) -> str:
     return _key("csess", user_id)
 
 
-def key_coach_session_detail(session_id) -> str:
-    return _key("csdet", session_id)
+def key_coach_session_detail(user_id, session_id) -> str:
+    return _key("csdet", user_id, session_id)
+
+
+def key_consultations_list() -> str:
+    return _key("consul", "list")
+
+
+def key_user_consultations(user_id) -> str:
+    return _key("consul", "user", user_id)
+
+
+def key_validated_foods_approved() -> str:
+    return _key("vfoods", "approved")
+
+
+def key_validated_foods_counts() -> str:
+    return _key("vfoods", "counts")
 
 
 def key_rag_embedding(text: str) -> str:
@@ -77,10 +113,20 @@ def delete(key: str):
     cache.delete(key)
 
 
-def invalidate_user(user_id):
-    """Invalidate all cached data for a user (profile, dashboard, food, sessions)."""
-    cache.delete(key_profile(user_id))
-    cache.delete(key_food_records(user_id))
-    cache.delete(key_coach_sessions(user_id))
-    # Dashboard keys include date, so we can't easily clear all of them.
-    # But TTL is only 60s, so they expire quickly.
+def _revocation_store():
+    return caches["auth_revocations"]
+
+
+def revocation_get(key: str):
+    """Read from the dedicated revocation cache so normal traffic cannot evict security entries."""
+    return _revocation_store().get(key)
+
+
+def revocation_set(key: str, value, ttl: int):
+    """Write to the dedicated revocation cache with TTL in seconds."""
+    _revocation_store().set(key, value, ttl)
+
+
+def revocation_add(key: str, value, ttl: int) -> bool:
+    """Atomically insert into the revocation cache; returns False if key already exists."""
+    return bool(_revocation_store().add(key, value, ttl))
