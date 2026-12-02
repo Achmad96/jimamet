@@ -14,17 +14,10 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
-import { AnimatedSegmentedTabs, AnimatedSwitchPanel } from '@/components/AnimatedSegmentedTabs';
 import { showDialog } from '@/components/AppDialog';
 import { apiListFoodRecords, apiDeleteFoodRecord, registerCacheReset } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 import { round1 } from '@/components/profile/profileUtils';
-
-const FILTER_TABS = [
-  { key: 'all', label: 'Semua' },
-  { key: 'today', label: 'Hari Ini' },
-  { key: 'week', label: '7 Hari' },
-] as const;
 
 const PAGE_SIZE = 100;
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -99,7 +92,6 @@ registerCacheReset(() => {
 
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
-  const [filter, setFilter] = useState<'all' | 'today' | 'week'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(cachedHistoryRecords.length === 0);
   const [refreshing, setRefreshing] = useState(false);
@@ -224,16 +216,11 @@ export default function HistoryScreen() {
     });
   };
 
-  const todayWibKey = toWibParts(new Date()).dateKey;
-  const sevenDaysAgoWibKey = toWibParts(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)).dateKey;
   const queryLower = searchQuery.trim().toLowerCase();
 
-  const filtered = records.filter((r) => {
-    if (queryLower && !r.name.toLowerCase().includes(queryLower)) return false;
-    if (filter === 'today') return r.dateKey === todayWibKey;
-    if (filter === 'week') return r.dateKey !== '' && r.dateKey >= sevenDaysAgoWibKey;
-    return true;
-  });
+  const filtered = queryLower
+    ? records.filter((r) => r.name.toLowerCase().includes(queryLower))
+    : records;
 
   const totalCal = Math.round(filtered.reduce((s, i) => s + i.calories, 0));
   const totalProtein = round1(filtered.reduce((s, i) => s + i.protein, 0));
@@ -251,12 +238,7 @@ export default function HistoryScreen() {
   }
   const grouped = Array.from(groupMap.values());
 
-  const oldestKey = records[records.length - 1]?.dateKey || '';
-  const canLoadMore =
-    hasMore &&
-    (filter === 'all' ||
-      (filter === 'today' && (oldestKey === '' || oldestKey >= todayWibKey)) ||
-      (filter === 'week' && (oldestKey === '' || oldestKey >= sevenDaysAgoWibKey)));
+  const canLoadMore = hasMore;
 
   if (loading) {
     return (
@@ -301,16 +283,9 @@ export default function HistoryScreen() {
             </TouchableOpacity>
           ) : null}
         </View>
-
-        <AnimatedSegmentedTabs
-          items={FILTER_TABS}
-          activeKey={filter}
-          onChange={setFilter}
-          style={styles.filterTabs}
-        />
       </View>
 
-      <AnimatedSwitchPanel activeKey={filter} style={styles.body}>
+      <View style={styles.body}>
         {error && (
           <View style={styles.errorBanner} accessibilityRole="alert">
             <Text style={styles.errorText}>{error}</Text>
@@ -460,12 +435,12 @@ export default function HistoryScreen() {
               </View>
               <Text style={styles.emptyTitle}>Belum ada riwayat yang cocok</Text>
               <Text style={styles.emptyText}>
-                Coba ubah filter waktu atau kata kunci pencarian, atau mulai pindai makanan baru.
+                Coba ubah kata kunci pencarian atau mulai pindai makanan baru.
               </Text>
             </View>
           )}
         </View>
-      </AnimatedSwitchPanel>
+      </View>
     </KeyboardAwareScrollView>
   );
 }
@@ -526,9 +501,6 @@ const styles = StyleSheet.create({
     height: 44,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  filterTabs: {
-    marginTop: 4,
   },
   body: {
     paddingHorizontal: 16,

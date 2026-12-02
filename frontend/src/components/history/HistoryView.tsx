@@ -16,14 +16,13 @@ interface HistoryViewProps {
 export function HistoryView({ initialRecords }: HistoryViewProps) {
   const router = useRouter();
   const [records, setRecords] = useState<MealRecord[]>(initialRecords);
-  const [filter, setFilter] = useState<"all" | "today" | "week">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
 
   const filteredData = useMemo(
-    () => filterMealRecords(records, filter, searchQuery),
-    [records, filter, searchQuery]
+    () => filterMealRecords(records, searchQuery),
+    [records, searchQuery]
   );
 
   const grouped = useMemo(() => groupMealsByDateHeader(filteredData), [filteredData]);
@@ -32,10 +31,6 @@ export function HistoryView({ initialRecords }: HistoryViewProps) {
     () => calculateMacroSummary(filteredData),
     [filteredData]
   );
-
-  const handleFilterClick = useCallback((f: "all" | "today" | "week") => {
-    setFilter(f);
-  }, []);
 
   const handleSearchChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
     setSearchQuery(e.target.value);
@@ -116,12 +111,9 @@ export function HistoryView({ initialRecords }: HistoryViewProps) {
         totalFat={totalFat}
       />
 
-      {/* ── Filter & Search Toolbar Component ── */}
+      {/* ── Search Toolbar Component ── */}
       <HistoryFilterToolbar
-        filter={filter}
-        totalRecordsCount={records.length}
         searchQuery={searchQuery}
-        onFilterChange={handleFilterClick}
         onSearchChange={handleSearchChange}
       />
 

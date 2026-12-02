@@ -34,26 +34,6 @@ export function formatTime(isoStr: string): string {
   }
 }
 
-export function isToday(dateStr: string): boolean {
-  const today = new Date();
-  const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  const todayFormatted = `${today.getDate()} ${months[today.getMonth()]} ${today.getFullYear()}`;
-  return dateStr === todayFormatted;
-}
-
-export function isThisWeek(dateStr: string): boolean {
-  try {
-    const parts = dateStr.split(" ");
-    const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-    const d = new Date(parseInt(parts[2]), months.indexOf(parts[1]), parseInt(parts[0]));
-    const now = new Date();
-    const diff = now.getTime() - d.getTime();
-    return diff >= 0 && diff <= 7 * 24 * 60 * 60 * 1000;
-  } catch {
-    return false;
-  }
-}
-
 export function mapRawFoodRecords(data: unknown[]): MealRecord[] {
   if (!Array.isArray(data)) return [];
 
@@ -80,18 +60,10 @@ export function mapRawFoodRecords(data: unknown[]): MealRecord[] {
   });
 }
 
-export function filterMealRecords(
-  records: MealRecord[],
-  filter: "all" | "today" | "week",
-  searchQuery: string
-): MealRecord[] {
-  return records.filter((item) => {
-    const itemName = item.name || "";
-    const matchesSearch = itemName.toLowerCase().includes(searchQuery.toLowerCase());
-    if (filter === "today") return matchesSearch && isToday(item.date);
-    if (filter === "week") return matchesSearch && isThisWeek(item.date);
-    return matchesSearch;
-  });
+export function filterMealRecords(records: MealRecord[], searchQuery: string): MealRecord[] {
+  const query = searchQuery.trim().toLowerCase();
+  if (!query) return records;
+  return records.filter((item) => (item.name || "").toLowerCase().includes(query));
 }
 
 export function groupMealsByDateHeader(meals: MealRecord[]): Record<string, MealRecord[]> {
