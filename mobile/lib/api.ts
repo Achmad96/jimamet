@@ -76,7 +76,7 @@ async function handleUnauthorizedResponse(endpoint: string, res: Response): Prom
 }
 
 export function getActiveHost() {
-  if (!IS_DEV_MODE && envApiUrl) {
+  if (envApiUrl) {
     try {
       return new URL(envApiUrl).host;
     } catch {
@@ -159,8 +159,9 @@ async function removeAuthToken(): Promise<void> {
 // ── Base Fetch Helper ──
 async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
   const token = await getAuthToken();
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Token ${token}` } : {}),
     ...(options.headers as Record<string, string>),
   };
@@ -169,8 +170,8 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
 
   const isChat = cleanEndpoint.includes('/chat');
   const isDetect = cleanEndpoint.includes('detect');
-  // AI chat calls 9Router (with optional OpenRouter fallback), so give it extra budget
-  const timeoutMs = isChat ? 45000 : isDetect ? 35000 : 4000;
+  // AI chat & full detection call 9Router (with optional fallback); normal 4G API calls get 12s
+  const timeoutMs = isChat ? 45000 : isDetect ? 35000 : 12000;
 
   // Production builds never fall back to cleartext HTTP LAN probing (prevents token leaks on public Wi-Fi)
   if (!IS_DEV_MODE) {
@@ -262,6 +263,7 @@ export async function apiRegister(data: {
   });
   const json = await safeJson(res);
   if (res.ok && json.token) {
+    clearMobileCache();
     await setAuthToken(json.token);
   }
   return { ok: res.ok, data: json };
@@ -274,6 +276,7 @@ export async function apiLogin(data: { username: string; password: string }) {
   });
   const json = await safeJson(res);
   if (res.ok && json.token) {
+    clearMobileCache();
     await setAuthToken(json.token);
   }
   return { ok: res.ok, data: json };
@@ -368,7 +371,7 @@ export async function apiCreateFoodRecord(data: {
 }
 
 export async function apiDeleteFoodRecord(id: string) {
-  const res = await apiFetch(`/food/${id}/delete/`, { method: 'DELETE' });
+  const res = await apiFetch(`/food/${encodeURIComponent(id)}/delete/`, { method: 'DELETE' });
   return { ok: res.ok };
 }
 
@@ -392,20 +395,20 @@ export async function apiCreateCoachSession(title?: string) {
 }
 
 export async function apiGetCoachSession(sessionId: string) {
-  const res = await apiFetch(`/coach/sessions/${sessionId}/`);
+  const res = await apiFetch(`/coach/sessions/${encodeURIComponent(sessionId)}/`);
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
 export async function apiDeleteCoachSession(sessionId: string) {
-  const res = await apiFetch(`/coach/sessions/${sessionId}/delete/`, {
+  const res = await apiFetch(`/coach/sessions/${encodeURIComponent(sessionId)}/delete/`, {
     method: 'DELETE',
   });
   return { ok: res.ok };
 }
 
 export async function apiSendCoachMessage(sessionId: string, message: string) {
-  const res = await apiFetch(`/coach/sessions/${sessionId}/chat/`, {
+  const res = await apiFetch(`/coach/sessions/${encodeURIComponent(sessionId)}/chat/`, {
     method: 'POST',
     body: JSON.stringify({ message }),
   });
@@ -417,14 +420,23 @@ export async function apiSendCoachMessage(sessionId: string, message: string) {
 //  FOOD DETECTION (VISION & CAMERA)
 // ═══════════════════════════════════════════════════
 
-export async function apiDetectFrame(payload: {
-  frame: string;
-  conf?: number;
-  fast?: boolean;
-}) {
-  const res = await apiFetch('/detect-frame/', {
+export async function apiDetectFood(imageUri: string, conf = 0.30) {
+  const formData = new FormData();
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(imageUri)).blob();
+    formData.append('image', blob, 'meal.jpg');
+  } else {
+    formData.append('image', {
+      uri: imageUri,
+      name: 'meal.jpg',
+      type: 'image/jpeg',
+    } as unknown as Blob);
+  }
+  formData.append('conf', String(conf));
+
+  const res = await apiFetch('/detect-food/', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: formData,
   });
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
@@ -484,7 +496,7 @@ export async function apiCreateFoodRequest(payload: {
 }
 
 export async function apiDeleteFoodRequest(id: string) {
-  const res = await apiFetch(`/food/requests/${id}/`, {
+  const res = await apiFetch(`/food/requests/${encodeURIComponent(id)}/`, {
     method: 'DELETE',
   });
   const json = await safeJson(res);
@@ -511,7 +523,7 @@ export async function apiCreateConsultation(coach_message: string) {
 }
 
 export async function apiDeleteConsultation(consultationId: string) {
-  const res = await apiFetch(`/consultations/${consultationId}/delete/`, {
+  const res = await apiFetch(`/consultations/${encodeURIComponent(consultationId)}/delete/`, {
     method: 'DELETE',
   });
   const json = await safeJson(res);
@@ -519,13 +531,13 @@ export async function apiDeleteConsultation(consultationId: string) {
 }
 
 export async function apiListChat(consultationId: string) {
-  const res = await apiFetch(`/consultations/${consultationId}/chat/`);
+  const res = await apiFetch(`/consultations/${encodeURIComponent(consultationId)}/chat/`);
   const json = await safeJson(res);
   return { ok: res.ok, data: json };
 }
 
 export async function apiSendChat(consultationId: string, message: string) {
-  const res = await apiFetch(`/consultations/${consultationId}/chat/send/`, {
+  const res = await apiFetch(`/consultations/${encodeURIComponent(consultationId)}/chat/send/`, {
     method: 'POST',
     body: JSON.stringify({ message }),
   });
@@ -552,6 +564,6 @@ export async function getWsConsultationUrl(consultationId: string): Promise<stri
   // Prefer short-lived single-use ws_token so long-lived session tokens never enter WS URL logs
   const wsToken = await apiGetWsToken();
   const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : '';
-  return `${wsBase}/ws/consultation/${consultationId}/${query}`;
+  return `${wsBase}/ws/consultation/${encodeURIComponent(consultationId)}/${query}`;
 }
 

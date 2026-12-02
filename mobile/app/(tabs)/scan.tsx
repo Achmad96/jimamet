@@ -20,7 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ManualFoodTab, cleanDisplayFoodName } from '@/components/scan/ManualFoodTab';
-import { type CatalogFoodItem, apiDetectFrame, apiCreateFoodRecord } from '@/lib/api';
+import { type CatalogFoodItem, apiDetectFood, apiCreateFoodRecord } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 import { round1 } from '@/components/profile/profileUtils';
 
@@ -296,12 +296,8 @@ export default function ScanScreen() {
         return;
       }
 
-      // Use full mode (fast: false) so AI portion & non-CSV nutrition estimation run on static captures
-      const { ok, data } = await apiDetectFrame({
-        frame: manipResult.base64,
-        fast: false,
-        conf: 0.30,
-      });
+      // Use /detect-food/ multipart endpoint (30/min) for full AI portion & non-CSV nutrition estimation
+      const { ok, data } = await apiDetectFood(manipResult.uri, 0.30);
       if (requestIdRef.current !== reqId) return;
 
       if (ok && data) {

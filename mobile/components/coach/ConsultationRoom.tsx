@@ -152,10 +152,15 @@ export function ConsultationRoom({
           } catch {}
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           clearHeartbeat();
           if (cancelled) return;
           setWsConnected(false);
+          // Do not spin-reconnect on terminal server close codes (4401 revoked, 4403 forbidden, 4404 deleted)
+          if (event.code === 4401 || event.code === 4403 || event.code === 4404) {
+            if (event.code === 4404) onRefreshStatus();
+            return;
+          }
           const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
           attempt += 1;
           reconnectTimer = setTimeout(connect, delay);
