@@ -12,6 +12,7 @@ import {
 } from '@expo-google-fonts/poppins';
 
 import Colors from '@/constants/Colors';
+import { AppDialogProvider } from '@/components/AppDialog';
 import { getAuthToken, apiGetMe, onAuthStateChange, onUnauthorized } from '@/lib/api';
 
 export { ErrorBoundary } from 'expo-router';
@@ -98,14 +99,16 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={AppTheme}>
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Protected guard={isAuthenticated}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        </Stack.Protected>
-        <Stack.Protected guard={!isAuthenticated}>
-          <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
-        </Stack.Protected>
-      </Stack>
+      <AppDialogProvider>
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Protected guard={isAuthenticated}>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          </Stack.Protected>
+          <Stack.Protected guard={!isAuthenticated}>
+            <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+          </Stack.Protected>
+        </Stack>
+      </AppDialogProvider>
     </ThemeProvider>
   );
 }

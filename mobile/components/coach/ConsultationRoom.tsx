@@ -7,13 +7,13 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
-  Alert,
   RefreshControl,
   Keyboard,
   Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import Colors, { Fonts } from '@/constants/Colors';
+import { showDialog } from '@/components/AppDialog';
 import { apiListChat, apiSendChat, getWsConsultationUrl } from '@/lib/api';
 import {
   ConsultationItem,
@@ -260,11 +260,15 @@ export function ConsultationRoom({
       } else {
         setInput(textToSend);
         onRefreshStatus();
-        Alert.alert('Error', data?.error || 'Gagal mengirim pesan ke ahli gizi.');
+        showDialog({
+          title: 'Error',
+          message: data?.error || 'Gagal mengirim pesan ke ahli gizi.',
+          tone: 'danger',
+        });
       }
     } catch {
       setInput(textToSend);
-      Alert.alert('Koneksi Error', 'Terjadi gangguan jaringan.');
+      showDialog({ title: 'Koneksi Error', message: 'Terjadi gangguan jaringan.', tone: 'danger' });
     } finally {
       setSending(false);
     }
@@ -425,6 +429,7 @@ export function ConsultationRoom({
             placeholderTextColor={Colors.textMuted}
             value={input}
             onChangeText={setInput}
+            onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)}
             autoCapitalize="sentences"
             maxLength={MAX_CONSULTATION_CHAT_LENGTH}
             multiline

@@ -1,12 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import {
-  Consultation,
-  ConsultationChat,
-  canEditMessage,
-  formatTime,
-  getEffectiveConsultationStatus,
-  groupMessagesByDate,
-} from "@/lib/coach-utils";
+import { Consultation, ConsultationChat, canEditMessage, formatTime, getEffectiveConsultationStatus, groupMessagesByDate } from "@/lib/coach-utils";
 import { MessageStatusIcon } from "@/components/chat/MessageStatusIcon";
 import { ChatBubbleMenu, ChatInlineEditor } from "@/components/chat/MessageBubbleControls";
 
@@ -18,13 +11,7 @@ interface ConsultationChatViewProps {
   onDeleteChat: (msgId: string) => void;
 }
 
-export function ConsultationChatView({
-  activeConsultationId,
-  activeConsultation,
-  consultationChats,
-  onEditChat,
-  onDeleteChat,
-}: ConsultationChatViewProps) {
+export function ConsultationChatView({ activeConsultationId, activeConsultation, consultationChats, onEditChat, onDeleteChat }: ConsultationChatViewProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(Date.now);
 
@@ -33,10 +20,7 @@ export function ConsultationChatView({
     return () => clearInterval(timer);
   }, []);
 
-  const dateGroups = useMemo(
-    () => groupMessagesByDate(consultationChats, nowMs),
-    [consultationChats, nowMs]
-  );
+  const dateGroups = useMemo(() => groupMessagesByDate(consultationChats, nowMs), [consultationChats, nowMs]);
 
   if (!activeConsultationId) {
     return (
@@ -63,22 +47,21 @@ export function ConsultationChatView({
         <div
           className={`rounded-lg border px-4 py-3 text-xs leading-relaxed ${
             effStatus === "active"
-              ? "border-[#2b6f77]/30 bg-[#2b6f77]/8 text-on-surface"
+              ? "border-macro-fat/30 bg-macro-fat/8 text-on-surface"
               : effStatus === "completed"
                 ? "border-primary/25 bg-primary-fixed/45 text-on-surface"
                 : effStatus === "cancelled"
                   ? "border-surface-high bg-surface-low text-on-surface-variant"
-                  : "border-[#d9822b]/30 bg-[#d9822b]/8 text-on-surface"
+                  : "border-macro-carbs/30 bg-macro-carbs/8 text-on-surface"
           }`}>
           {effStatus === "pending" && (
             <span>
-              <strong className="font-semibold text-[#d9822b]">Menunggu Penanganan:</strong> Permintaan konsultasi Anda sudah masuk antrean dan menunggu diambil alih oleh Ahli Gizi.
+              <strong className="font-semibold text-macro-carbs">Menunggu Penanganan:</strong> Permintaan konsultasi Anda sudah masuk antrean dan menunggu diambil alih oleh Ahli Gizi.
             </span>
           )}
           {effStatus === "active" && (
             <span>
-              <strong className="font-semibold text-[#2b6f77]">Sedang Ditangani:</strong>{" "}
-              {activeConsultation.handled_by ? `${activeConsultation.handled_by} sedang menangani sesi Anda.` : "Ahli Gizi sedang menangani sesi Anda."} Anda dapat berdiskusi secara langsung melalui chat di bawah.
+              <strong className="font-semibold text-macro-fat">Sedang Ditangani:</strong> {activeConsultation.handled_by ? `${activeConsultation.handled_by} sedang menangani sesi Anda.` : "Ahli Gizi sedang menangani sesi Anda."} Anda dapat berdiskusi secara langsung melalui chat di bawah.
             </span>
           )}
           {effStatus === "completed" && (
@@ -98,12 +81,8 @@ export function ConsultationChatView({
       {clinicalNotes && (
         <div className="rounded-lg border border-primary/25 bg-surface-lowest p-4 shadow-xs">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-primary">
-              Catatan Klinis Ahli Gizi
-            </span>
-            {activeConsultation?.handled_by && (
-              <span className="font-mono text-[10px] text-outline">{activeConsultation.handled_by}</span>
-            )}
+            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-primary">Catatan Klinis Ahli Gizi</span>
+            {activeConsultation?.handled_by && <span className="font-mono text-[10px] text-outline">{activeConsultation.handled_by}</span>}
           </div>
           <p className="m-0 whitespace-pre-wrap text-[13px] leading-relaxed text-on-surface">{clinicalNotes}</p>
         </div>
@@ -119,9 +98,7 @@ export function ConsultationChatView({
       {dateGroups.map((group) => (
         <div key={group.key} className="flex flex-col gap-3">
           <div className="my-1 flex justify-center">
-            <span className="rounded-full border border-surface-high bg-surface-lowest px-3.5 py-1 font-mono text-[11px] font-medium text-on-surface-variant shadow-2xs">
-              {group.label}
-            </span>
+            <span className="rounded-full border border-surface-high bg-surface-lowest px-3.5 py-1 font-mono text-[11px] font-medium text-on-surface-variant shadow-2xs">{group.label}</span>
           </div>
 
           {group.items.map((msg, i) => {
@@ -133,42 +110,15 @@ export function ConsultationChatView({
 
             return (
               <div key={msg.id || i} className={`flex w-full ${isOutgoing ? "justify-end" : "justify-start"}`}>
-                <div
-                  className={`group relative max-w-[75%] sm:max-w-[72%] py-3.5 px-4.5 rounded-lg text-sm leading-relaxed ${
-                    isOutgoing
-                      ? "bg-primary text-on-primary rounded-br-sm"
-                      : "bg-surface-lowest text-on-surface rounded-bl-sm border border-surface-high border-l-3 border-l-macro-fat"
-                  }`}
-                >
-                  {canModify && !isEditing && (
-                    <ChatBubbleMenu
-                      canEdit={canEdit}
-                      canDelete={canModify}
-                      onStartEdit={() => setEditingId(msg.id)}
-                      onDelete={() => onDeleteChat(msg.id)}
-                    />
-                  )}
+                <div className={`group relative max-w-[75%] sm:max-w-[72%] py-3.5 px-4.5 rounded-lg text-sm leading-relaxed ${isOutgoing ? "bg-primary text-on-primary rounded-br-sm" : "bg-surface-lowest text-on-surface rounded-bl-sm border border-surface-high border-l-3 border-l-macro-fat"}`}>
+                  {canModify && !isEditing && <ChatBubbleMenu canEdit={canEdit} canDelete={canModify} onStartEdit={() => setEditingId(msg.id)} onDelete={() => onDeleteChat(msg.id)} />}
 
-                  {msg.sender === "nutritionist" && (
-                    <div className="font-mono text-[10px] font-semibold tracking-wider text-macro-fat mb-1.5">
-                      AHLI GIZI KLINIS
-                    </div>
-                  )}
+                  {msg.sender === "nutritionist" && <div className="font-mono text-[10px] font-semibold tracking-wider text-macro-fat mb-1.5">AHLI GIZI KLINIS</div>}
 
-                  {isEditing ? (
-                    <ChatInlineEditor
-                      initialText={msg.message}
-                      onSave={(newText) => onEditChat(msg.id, newText)}
-                      onCancel={() => setEditingId(null)}
-                    />
-                  ) : (
-                    <p className={`m-0 whitespace-pre-wrap ${canModify ? "pr-6" : ""}`}>{msg.message}</p>
-                  )}
+                  {isEditing ? <ChatInlineEditor initialText={msg.message} onSave={(newText) => onEditChat(msg.id, newText)} onCancel={() => setEditingId(null)} /> : <p className={`m-0 whitespace-pre-wrap ${canModify ? "pr-6" : ""}`}>{msg.message}</p>}
 
                   <div className="mt-2 flex items-center justify-end gap-1.5">
-                    {msg.edited_at && (
-                      <span className="font-mono text-[10px] opacity-60 italic">Diedit</span>
-                    )}
+                    {msg.edited_at && <span className="font-mono text-[10px] opacity-60 italic">Diedit</span>}
                     <span className="font-mono text-[10px] opacity-65">{formatTime(msg.sent_at)}</span>
                     {isOutgoing && <MessageStatusIcon status={msg.status || "sent"} />}
                   </div>

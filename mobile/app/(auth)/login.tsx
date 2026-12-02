@@ -1,29 +1,32 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, type ComponentRef } from 'react';
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
   StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
-  Modal,
   Image,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { KeyboardAwareScrollView, notifyKeyboardInputFocused } from '@/components/KeyboardAwareScrollView';
+import { AnimatedSegmentedTabs, AnimatedSwitchPanel } from '@/components/AnimatedSegmentedTabs';
+import { AppModal } from '@/components/AppModal';
 import {
   IS_DEV_MODE,
   apiLogin,
   apiRegister,
   getActiveHost,
-  getApiBaseUrl,
   setActiveHost,
   HOST_CANDIDATES,
 } from '@/lib/api';
+
+const AUTH_TABS = [
+  { key: 'login', label: 'Masuk' },
+  { key: 'register', label: 'Daftar' },
+] as const;
 
 export default function AuthScreen() {
   const insets = useSafeAreaInsets();
@@ -32,59 +35,50 @@ export default function AuthScreen() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
   const [currentHost, setCurrentHost] = useState(getActiveHost());
   const [showHostModal, setShowHostModal] = useState(false);
   const [customHostInput, setCustomHostInput] = useState(getActiveHost());
-  const [connectionStatus, setConnectionStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
 
-  const checkConnection = async (host?: string) => {
-    setConnectionStatus('checking');
-    const baseUrl = getApiBaseUrl();
-    const targetUrl = IS_DEV_MODE && host ? `http://${host}:8000/api/health/` : baseUrl ? `${baseUrl}/health/` : '';
-    if (!targetUrl) {
-      setConnectionStatus('disconnected');
-      return false;
-    }
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(targetUrl, { signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        setConnectionStatus('connected');
-        return true;
-      }
-    } catch {}
+  const loginPassRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const regEmailRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const regUserRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const regPassRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const regConfirmRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const regAgeRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const regHeightRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const regWeightRef = useRef<ComponentRef<typeof TextInput>>(null);
 
-    if (!IS_DEV_MODE || process.env.EXPO_PUBLIC_API_URL?.trim()) {
-      setConnectionStatus('disconnected');
-      return false;
-    }
-
-    const target = host || getActiveHost();
-    // Auto-probe other candidates if primary failed
-    for (const cand of HOST_CANDIDATES) {
-      if (cand === target) continue;
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 1500);
-        const res = await fetch(`http://${cand}:8000/api/health/`, { signal: controller.signal });
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          setActiveHost(cand);
-          setCurrentHost(cand);
-          setConnectionStatus('connected');
-          return true;
-        }
-      } catch {}
-    }
-
-    setConnectionStatus('disconnected');
-    return false;
-  };
-
+  // Dev builds silently discover a reachable LAN host on mount
   useEffect(() => {
-    checkConnection();
+    if (!IS_DEV_MODE || process.env.EXPO_PUBLIC_API_URL?.trim()) return;
+    let cancelled = false;
+
+    const probeDevHost = async () => {
+      const target = getActiveHost();
+      const candidates = [target, ...HOST_CANDIDATES.filter((h) => h !== target)];
+      for (const host of candidates) {
+        if (cancelled) return;
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 1500);
+          const res = await fetch(`http://${host}:8000/api/health/`, { signal: controller.signal });
+          clearTimeout(timer);
+          if (res.ok && !cancelled) {
+            if (host !== target) {
+              setActiveHost(host);
+              setCurrentHost(host);
+            }
+            return;
+          }
+        } catch {}
+      }
+    };
+
+    void probeDevHost();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
@@ -105,10 +99,11 @@ export default function AuthScreen() {
     setActiveTab(tab);
     setError('');
     setSuccess('');
+    setFocusedField(null);
   };
 
   const handleLogin = async () => {
-    if (!loginForm.username || !loginForm.password) {
+    if (!loginForm.username.trim() || !loginForm.password) {
       setError('Harap isi username dan password.');
       return;
     }
@@ -116,21 +111,28 @@ export default function AuthScreen() {
     setIsLoading(true);
 
     try {
-      const { ok, data } = await apiLogin(loginForm);
+      const { ok, data } = await apiLogin({
+        username: loginForm.username.trim(),
+        password: loginForm.password,
+      });
       if (ok) {
-        setSuccess('Login berhasil! Mengalihkan...');
+        setSuccess('Berhasil masuk...');
       } else {
         setError(data?.error || data?.detail || 'Username atau password salah.');
       }
     } catch {
-      setError(`Tidak dapat terhubung ke server (${currentHost}:8000). Pastikan HP & Laptop di jaringan Wi-Fi yang sama.`);
+      setError(
+        IS_DEV_MODE
+          ? `Tidak dapat terhubung ke server (${currentHost}:8000). Pastikan HP & Laptop di jaringan yang sama.`
+          : 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.'
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleRegister = async () => {
-    if (!registerForm.full_name || !registerForm.email || !registerForm.username || !registerForm.password) {
+    if (!registerForm.full_name.trim() || !registerForm.email.trim() || !registerForm.username.trim() || !registerForm.password) {
       setError('Harap isi semua kolom wajib.');
       return;
     }
@@ -148,9 +150,9 @@ export default function AuthScreen() {
 
     try {
       const { ok, data } = await apiRegister({
-        full_name: registerForm.full_name,
-        email: registerForm.email,
-        username: registerForm.username,
+        full_name: registerForm.full_name.trim(),
+        email: registerForm.email.trim(),
+        username: registerForm.username.trim(),
         password: registerForm.password,
         age: registerForm.age ? parseInt(registerForm.age, 10) : undefined,
         weight: registerForm.weight ? parseFloat(registerForm.weight) : undefined,
@@ -159,147 +161,103 @@ export default function AuthScreen() {
       });
 
       if (ok) {
-        setSuccess('Pendaftaran berhasil! Mengalihkan ke dashboard...');
+        setSuccess('Akun berhasil dibuat...');
       } else {
         setError(data?.error || 'Pendaftaran gagal. Periksa kembali data Anda.');
       }
     } catch {
-      setError(`Tidak dapat terhubung ke server (${currentHost}:8000). Pastikan HP & Laptop di jaringan Wi-Fi yang sama.`);
+      setError(
+        IS_DEV_MODE
+          ? `Tidak dapat terhubung ke server (${currentHost}:8000). Pastikan HP & Laptop di jaringan yang sama.`
+          : 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.'
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
-  const statusColor =
-    connectionStatus === 'connected'
-      ? Colors.primary
-      : connectionStatus === 'disconnected'
-      ? Colors.error
-      : Colors.warning;
+  const handleFocus = (name: string) => {
+    setFocusedField(name);
+    notifyKeyboardInputFocused();
+  };
 
-  const statusBg =
-    connectionStatus === 'connected'
-      ? Colors.primaryLight
-      : connectionStatus === 'disconnected'
-      ? Colors.errorContainer
-      : Colors.warningContainer;
+  const fieldStyle = (name: string) => [
+    styles.inputBox,
+    focusedField === name && styles.inputBoxFocused,
+  ];
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
+    <View style={styles.screen}>
+      <KeyboardAwareScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top + 20, 44),
+            paddingBottom: Math.max(insets.bottom + 28, 36),
+          },
+        ]}
         showsVerticalScrollIndicator={false}
+        extraScrollHeight={36}
       >
-        {/* Clean Brand Header */}
-        <View style={[styles.brandHeader, { paddingTop: Math.max(insets.top + 20, 48) }]}>
-          <View style={styles.logoBadge}>
-            <Image
-              source={require('@/assets/images/jimamet-logo.png')}
-              style={styles.logoImage}
-              resizeMode="contain"
-              accessibilityLabel="Logo Jimamet"
-            />
-          </View>
-          <Text style={styles.brandTitle}>Jimamet</Text>
-          <Text style={styles.brandSubtitle}>Platform Nutrisi & Analisis Makanan Klinis</Text>
-
-          <TouchableOpacity
-            onPress={() => {
-              if (IS_DEV_MODE && connectionStatus === 'disconnected') {
-                setCustomHostInput(getActiveHost());
-                setShowHostModal(true);
-              } else {
-                checkConnection();
-              }
-            }}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Status koneksi server backend"
-            style={[styles.statusChip, { backgroundColor: statusBg }]}
-          >
-            <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-            <Text style={[styles.statusChipText, { color: statusColor }]}>
-              {connectionStatus === 'connected'
-                ? IS_DEV_MODE
-                  ? `Terhubung (${currentHost}:8000)`
-                  : 'Terhubung ke Server'
-                : connectionStatus === 'disconnected'
-                ? IS_DEV_MODE
-                  ? `Backend Terputus (${currentHost}:8000) - Ketuk untuk ubah`
-                  : 'Server Tidak Terjangkau - Ketuk untuk coba lagi'
-                : 'Mengecek koneksi server...'}
-            </Text>
-          </TouchableOpacity>
+        <View style={styles.brandRow}>
+          <Image
+            source={require('@/assets/images/jimamet-logo.png')}
+            style={styles.logoImage}
+            resizeMode="contain"
+            accessibilityLabel="Logo Jimamet"
+          />
+          <Text style={styles.brandWordmark}>Jimamet</Text>
         </View>
 
-        {/* Form Body on Figma #F4F5F9 Canvas */}
-        <View style={styles.formSheet}>
-          <View style={styles.welcomeBlock}>
-            <Text style={styles.welcomeTitle}>
-              {activeTab === 'login' ? 'Selamat datang kembali' : 'Buat akun baru'}
-            </Text>
-            <Text style={styles.welcomeSub}>
-              {activeTab === 'login'
-                ? 'Masuk ke akun Jimamet untuk memantau asupan harian Anda.'
-                : 'Lengkapi data dasar agar target kalori harian dihitung akurat.'}
-            </Text>
+        <View style={styles.headingBlock}>
+          <Text style={styles.heading}>
+            {activeTab === 'login' ? 'Masuk' : 'Buat akun'}
+          </Text>
+          <Text style={styles.subheading}>
+            {activeTab === 'login'
+              ? 'Lanjutkan catatan nutrisi harian Anda.'
+              : 'Lengkapi data akun untuk mulai memantau asupan harian.'}
+          </Text>
+        </View>
+
+        <AnimatedSegmentedTabs
+          items={AUTH_TABS}
+          activeKey={activeTab}
+          onChange={switchTab}
+          style={styles.tabSwitcher}
+        />
+
+        {error ? (
+          <View style={styles.errorBox} accessibilityRole="alert">
+            <Feather name="alert-circle" size={16} color={Colors.error} />
+            <Text style={styles.errorText}>{error}</Text>
           </View>
+        ) : null}
 
-          <View style={styles.tabContainer}>
-            <TouchableOpacity
-              style={[styles.tabButton, activeTab === 'login' && styles.tabButtonActive]}
-              onPress={() => switchTab('login')}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'login' }}
-              activeOpacity={0.85}
-            >
-              <Text style={[styles.tabText, activeTab === 'login' && styles.tabTextActive]}>
-                Masuk
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tabButton, activeTab === 'register' && styles.tabButtonActive]}
-              onPress={() => switchTab('register')}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'register' }}
-              activeOpacity={0.85}
-            >
-              <Text style={[styles.tabText, activeTab === 'register' && styles.tabTextActive]}>
-                Daftar
-              </Text>
-            </TouchableOpacity>
+        {success ? (
+          <View style={styles.successBox} accessibilityRole="alert">
+            <Feather name="check-circle" size={16} color={Colors.primary} />
+            <Text style={styles.successText}>{success}</Text>
           </View>
+        ) : null}
 
-          {error ? (
-            <View style={styles.errorBox} accessibilityRole="alert">
-              <Feather name="alert-circle" size={18} color={Colors.error} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
-
-          {success ? (
-            <View style={styles.successBox} accessibilityRole="alert">
-              <Feather name="check-circle" size={18} color={Colors.primary} />
-              <Text style={styles.successText}>{success}</Text>
-            </View>
-          ) : null}
-
+        <AnimatedSwitchPanel activeKey={activeTab}>
           {activeTab === 'login' ? (
-            <View style={styles.fieldsStack}>
+            <View style={styles.formStack}>
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>Username</Text>
-                <View style={styles.inputWrapper}>
-                  <Feather name="user" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                <View style={fieldStyle('login_username')}>
                   <TextInput
                     style={styles.input}
                     placeholder="Masukkan username"
                     placeholderTextColor={Colors.textMuted}
                     accessibilityLabel="Username"
                     autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="next"
+                    onFocus={() => handleFocus('login_username')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={() => loginPassRef.current?.focus()}
                     value={loginForm.username}
                     onChangeText={(val) => setLoginForm({ ...loginForm, username: val })}
                   />
@@ -308,19 +266,23 @@ export default function AuthScreen() {
 
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>Password</Text>
-                <View style={styles.inputWrapper}>
-                  <Feather name="lock" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                <View style={fieldStyle('login_password')}>
                   <TextInput
+                    ref={loginPassRef}
                     style={styles.input}
                     placeholder="Masukkan password"
                     placeholderTextColor={Colors.textMuted}
                     accessibilityLabel="Password"
                     secureTextEntry={!showPassword}
+                    returnKeyType="done"
+                    onFocus={() => handleFocus('login_password')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={handleLogin}
                     value={loginForm.password}
                     onChangeText={(val) => setLoginForm({ ...loginForm, password: val })}
                   />
                   <TouchableOpacity
-                    onPress={() => setShowPassword(!showPassword)}
+                    onPress={() => setShowPassword((v) => !v)}
                     style={styles.eyeButton}
                     accessibilityRole="button"
                     accessibilityLabel={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
@@ -331,34 +293,26 @@ export default function AuthScreen() {
               </View>
 
               <PrimaryButton
-                label="Masuk ke Akun"
+                label="Masuk"
                 onPress={handleLogin}
                 loading={isLoading}
                 style={styles.submitBtn}
               />
-
-              <View style={styles.switchPrompt}>
-                <Text style={styles.switchPromptText}>Belum punya akun?</Text>
-                <TouchableOpacity
-                  onPress={() => switchTab('register')}
-                  style={styles.switchPromptBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.switchPromptLink}>Daftar</Text>
-                </TouchableOpacity>
-              </View>
             </View>
           ) : (
-            <View style={styles.fieldsStack}>
+            <View style={styles.formStack}>
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Nama Lengkap *</Text>
-                <View style={styles.inputWrapper}>
-                  <Feather name="user" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                <Text style={styles.label}>Nama Lengkap</Text>
+                <View style={fieldStyle('reg_name')}>
                   <TextInput
                     style={styles.input}
-                    placeholder="Nama Lengkap"
+                    placeholder="Nama lengkap Anda"
                     placeholderTextColor={Colors.textMuted}
                     accessibilityLabel="Nama Lengkap"
+                    returnKeyType="next"
+                    onFocus={() => handleFocus('reg_name')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={() => regEmailRef.current?.focus()}
                     value={registerForm.full_name}
                     onChangeText={(val) => setRegisterForm({ ...registerForm, full_name: val })}
                   />
@@ -366,16 +320,21 @@ export default function AuthScreen() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Email *</Text>
-                <View style={styles.inputWrapper}>
-                  <Feather name="mail" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                <Text style={styles.label}>Email</Text>
+                <View style={fieldStyle('reg_email')}>
                   <TextInput
+                    ref={regEmailRef}
                     style={styles.input}
                     placeholder="nama@email.com"
                     placeholderTextColor={Colors.textMuted}
                     accessibilityLabel="Email"
                     keyboardType="email-address"
                     autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="next"
+                    onFocus={() => handleFocus('reg_email')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={() => regUserRef.current?.focus()}
                     value={registerForm.email}
                     onChangeText={(val) => setRegisterForm({ ...registerForm, email: val })}
                   />
@@ -383,15 +342,20 @@ export default function AuthScreen() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Username *</Text>
-                <View style={styles.inputWrapper}>
-                  <Feather name="at-sign" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                <Text style={styles.label}>Username</Text>
+                <View style={fieldStyle('reg_user')}>
                   <TextInput
+                    ref={regUserRef}
                     style={styles.input}
-                    placeholder="Username akun"
+                    placeholder="Pilih username"
                     placeholderTextColor={Colors.textMuted}
                     accessibilityLabel="Username"
                     autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="next"
+                    onFocus={() => handleFocus('reg_user')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={() => regPassRef.current?.focus()}
                     value={registerForm.username}
                     onChangeText={(val) => setRegisterForm({ ...registerForm, username: val })}
                   />
@@ -399,20 +363,24 @@ export default function AuthScreen() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Password * (Min. 8 Karakter)</Text>
-                <View style={styles.inputWrapper}>
-                  <Feather name="lock" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                <Text style={styles.label}>Password</Text>
+                <View style={fieldStyle('reg_pass')}>
                   <TextInput
+                    ref={regPassRef}
                     style={styles.input}
-                    placeholder="Buat password"
+                    placeholder="Minimal 8 karakter"
                     placeholderTextColor={Colors.textMuted}
                     accessibilityLabel="Password"
                     secureTextEntry={!showPassword}
+                    returnKeyType="next"
+                    onFocus={() => handleFocus('reg_pass')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={() => regConfirmRef.current?.focus()}
                     value={registerForm.password}
                     onChangeText={(val) => setRegisterForm({ ...registerForm, password: val })}
                   />
                   <TouchableOpacity
-                    onPress={() => setShowPassword(!showPassword)}
+                    onPress={() => setShowPassword((v) => !v)}
                     style={styles.eyeButton}
                     accessibilityRole="button"
                     accessibilityLabel={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
@@ -423,286 +391,234 @@ export default function AuthScreen() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Konfirmasi Password *</Text>
-                <View style={styles.inputWrapper}>
-                  <Feather name="check" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                <Text style={styles.label}>Konfirmasi Password</Text>
+                <View style={fieldStyle('reg_confirm')}>
                   <TextInput
+                    ref={regConfirmRef}
                     style={styles.input}
                     placeholder="Ulangi password"
                     placeholderTextColor={Colors.textMuted}
                     accessibilityLabel="Konfirmasi Password"
                     secureTextEntry={!showPassword}
+                    returnKeyType="next"
+                    onFocus={() => handleFocus('reg_confirm')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={() => regAgeRef.current?.focus()}
                     value={registerForm.confirmPassword}
                     onChangeText={(val) => setRegisterForm({ ...registerForm, confirmPassword: val })}
                   />
                 </View>
               </View>
 
-              <View style={styles.metricsRow}>
-                <View style={styles.metricCol}>
-                  <Text style={styles.label}>Usia (Thn)</Text>
-                  <TextInput
-                    style={[styles.inputWrapper, styles.compactInput]}
-                    placeholder="25"
-                    placeholderTextColor={Colors.textMuted}
-                    accessibilityLabel="Usia dalam tahun"
-                    keyboardType="numeric"
-                    value={registerForm.age}
-                    onChangeText={(val) => setRegisterForm({ ...registerForm, age: val })}
-                  />
-                </View>
-                <View style={styles.metricCol}>
-                  <Text style={styles.label}>Tinggi (cm)</Text>
-                  <TextInput
-                    style={[styles.inputWrapper, styles.compactInput]}
-                    placeholder="170"
-                    placeholderTextColor={Colors.textMuted}
-                    accessibilityLabel="Tinggi badan dalam sentimeter"
-                    keyboardType="numeric"
-                    value={registerForm.height}
-                    onChangeText={(val) => setRegisterForm({ ...registerForm, height: val })}
-                  />
-                </View>
-                <View style={styles.metricCol}>
-                  <Text style={styles.label}>Berat (kg)</Text>
-                  <TextInput
-                    style={[styles.inputWrapper, styles.compactInput]}
-                    placeholder="65"
-                    placeholderTextColor={Colors.textMuted}
-                    accessibilityLabel="Berat badan dalam kilogram"
-                    keyboardType="numeric"
-                    value={registerForm.weight}
-                    onChangeText={(val) => setRegisterForm({ ...registerForm, weight: val })}
-                  />
+              <View style={styles.optionalSection}>
+                <Text style={styles.optionalTitle}>Data tubuh (opsional)</Text>
+                <View style={styles.metricsRow}>
+                  <View style={styles.metricCol}>
+                    <Text style={styles.label}>Usia</Text>
+                    <View style={[styles.inputBox, styles.metricInputBox, focusedField === 'reg_age' && styles.inputBoxFocused]}>
+                      <TextInput
+                        ref={regAgeRef}
+                        style={styles.input}
+                        placeholder="25"
+                        placeholderTextColor={Colors.textMuted}
+                        accessibilityLabel="Usia dalam tahun"
+                        keyboardType="number-pad"
+                        returnKeyType="next"
+                        onFocus={() => handleFocus('reg_age')}
+                        onBlur={() => setFocusedField(null)}
+                        onSubmitEditing={() => regHeightRef.current?.focus()}
+                        value={registerForm.age}
+                        onChangeText={(val) => setRegisterForm({ ...registerForm, age: val })}
+                      />
+                      <Text style={styles.unitText}>thn</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.metricCol}>
+                    <Text style={styles.label}>Tinggi</Text>
+                    <View style={[styles.inputBox, styles.metricInputBox, focusedField === 'reg_height' && styles.inputBoxFocused]}>
+                      <TextInput
+                        ref={regHeightRef}
+                        style={styles.input}
+                        placeholder="170"
+                        placeholderTextColor={Colors.textMuted}
+                        accessibilityLabel="Tinggi badan dalam sentimeter"
+                        keyboardType="decimal-pad"
+                        returnKeyType="next"
+                        onFocus={() => handleFocus('reg_height')}
+                        onBlur={() => setFocusedField(null)}
+                        onSubmitEditing={() => regWeightRef.current?.focus()}
+                        value={registerForm.height}
+                        onChangeText={(val) => setRegisterForm({ ...registerForm, height: val })}
+                      />
+                      <Text style={styles.unitText}>cm</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.metricCol}>
+                    <Text style={styles.label}>Berat</Text>
+                    <View style={[styles.inputBox, styles.metricInputBox, focusedField === 'reg_weight' && styles.inputBoxFocused]}>
+                      <TextInput
+                        ref={regWeightRef}
+                        style={styles.input}
+                        placeholder="65"
+                        placeholderTextColor={Colors.textMuted}
+                        accessibilityLabel="Berat badan dalam kilogram"
+                        keyboardType="decimal-pad"
+                        returnKeyType="done"
+                        onFocus={() => handleFocus('reg_weight')}
+                        onBlur={() => setFocusedField(null)}
+                        onSubmitEditing={handleRegister}
+                        value={registerForm.weight}
+                        onChangeText={(val) => setRegisterForm({ ...registerForm, weight: val })}
+                      />
+                      <Text style={styles.unitText}>kg</Text>
+                    </View>
+                  </View>
                 </View>
               </View>
 
               <PrimaryButton
-                label="Daftar Akun Baru"
+                label="Daftar"
                 onPress={handleRegister}
                 loading={isLoading}
                 style={styles.submitBtn}
               />
-
-              <View style={styles.switchPrompt}>
-                <Text style={styles.switchPromptText}>Sudah punya akun?</Text>
-                <TouchableOpacity
-                  onPress={() => switchTab('login')}
-                  style={styles.switchPromptBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.switchPromptLink}>Masuk</Text>
-                </TouchableOpacity>
-              </View>
             </View>
           )}
+        </AnimatedSwitchPanel>
 
-          {/* Server Host IP Control (dev builds only; production enforces fixed HTTPS URL) */}
-          {IS_DEV_MODE && (
-            <View style={styles.serverFooter}>
-              <TouchableOpacity
-                onPress={() => {
-                  setCustomHostInput(getActiveHost());
-                  setShowHostModal(true);
-                }}
-                style={styles.serverBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Ubah alamat IP server backend"
-              >
-                <Feather name="server" size={14} color={Colors.textMuted} />
-                <Text style={styles.serverBtnText}>Server: {currentHost}:8000</Text>
-                <Feather name="edit-2" size={12} color={Colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-      </ScrollView>
+        {IS_DEV_MODE && (
+          <TouchableOpacity
+            onPress={() => {
+              setCustomHostInput(getActiveHost());
+              setShowHostModal(true);
+            }}
+            style={styles.devHostBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Ubah alamat IP server backend"
+          >
+            <Feather name="server" size={13} color={Colors.textMuted} />
+            <Text style={styles.devHostText}>Dev API: {currentHost}:8000</Text>
+          </TouchableOpacity>
+        )}
+      </KeyboardAwareScrollView>
 
       {IS_DEV_MODE && (
-        <Modal visible={showHostModal} transparent animationType="fade" onRequestClose={() => setShowHostModal(false)}>
-          <View style={styles.modalBackdrop}>
-            <View style={styles.modalCard}>
-              <Text style={styles.modalTitle}>Pengaturan Server Backend</Text>
-              <Text style={styles.modalSubtitle}>
-                Pilih atau masukkan IP laptop Anda jika berpindah Wi-Fi / Hotspot.
-              </Text>
+        <AppModal
+          visible={showHostModal}
+          onClose={() => setShowHostModal(false)}
+          backdropAccessibilityLabel="Tutup pengaturan server"
+        >
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Server Backend (Dev)</Text>
+            <Text style={styles.modalSubtitle}>
+              Pilih atau masukkan IP laptop saat berpindah Wi-Fi atau hotspot.
+            </Text>
 
-              <TextInput
-                style={styles.modalInput}
-                value={customHostInput}
-                onChangeText={setCustomHostInput}
-                placeholder="Contoh: 192.168.137.6"
-                placeholderTextColor={Colors.textMuted}
-                accessibilityLabel="Alamat IP server backend"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
+            <TextInput
+              style={styles.modalInput}
+              value={customHostInput}
+              onChangeText={setCustomHostInput}
+              placeholder="Contoh: 192.168.137.6"
+              placeholderTextColor={Colors.textMuted}
+              accessibilityLabel="Alamat IP server backend"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
 
-              <Text style={styles.modalSectionLabel}>Pilihan IP Tersedia:</Text>
-              <View style={styles.hostChips}>
-                {HOST_CANDIDATES.map((h) => {
-                  const selected = customHostInput === h;
-                  return (
-                    <TouchableOpacity
-                      key={h}
-                      onPress={() => setCustomHostInput(h)}
-                      style={[styles.hostChip, selected && styles.hostChipActive]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={[styles.hostChipText, selected && styles.hostChipTextActive]}>{h}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+            <View style={styles.hostChips}>
+              {HOST_CANDIDATES.map((h) => {
+                const selected = customHostInput === h;
+                return (
+                  <TouchableOpacity
+                    key={h}
+                    onPress={() => setCustomHostInput(h)}
+                    style={[styles.hostChip, selected && styles.hostChipActive]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.hostChipText, selected && styles.hostChipTextActive]}>{h}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
 
-              <View style={styles.modalActions}>
-                <TouchableOpacity
-                  onPress={() => setShowHostModal(false)}
-                  style={styles.modalCancelBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.modalCancelText}>Batal</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    if (customHostInput.trim()) {
-                      const clean = customHostInput.trim();
-                      setActiveHost(clean);
-                      setCurrentHost(getActiveHost());
-                      setError('');
-                      checkConnection(clean);
-                    }
-                    setShowHostModal(false);
-                  }}
-                  style={styles.modalSaveBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.modalSaveText}>Simpan</Text>
-                </TouchableOpacity>
-              </View>
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                onPress={() => setShowHostModal(false)}
+                style={styles.modalCancelBtn}
+                accessibilityRole="button"
+              >
+                <Text style={styles.modalCancelText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  if (customHostInput.trim()) {
+                    setActiveHost(customHostInput.trim());
+                    setCurrentHost(getActiveHost());
+                    setError('');
+                  }
+                  setShowHostModal(false);
+                }}
+                style={styles.modalSaveBtn}
+                accessibilityRole="button"
+              >
+                <Text style={styles.modalSaveText}>Simpan</Text>
+              </TouchableOpacity>
             </View>
           </View>
-        </Modal>
+        </AppModal>
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.surfaceCard,
   },
   scrollContent: {
     flexGrow: 1,
-    paddingBottom: 36,
+    paddingHorizontal: 22,
   },
-  brandHeader: {
-    backgroundColor: Colors.surfaceCard,
+  brandRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingBottom: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  logoBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 16,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 8,
-    marginBottom: 12,
+    gap: 10,
+    marginBottom: 28,
   },
   logoImage: {
-    width: '100%',
-    height: '100%',
+    width: 34,
+    height: 34,
   },
-  brandTitle: {
-    fontSize: 24,
+  brandWordmark: {
+    fontSize: 20,
     fontFamily: Fonts.bold,
     color: Colors.text,
     letterSpacing: -0.3,
   },
-  brandSubtitle: {
-    fontSize: 13,
-    fontFamily: Fonts.regular,
-    color: Colors.textMuted,
-    marginTop: 2,
-    textAlign: 'center',
+  headingBlock: {
+    marginBottom: 20,
+    gap: 4,
   },
-  statusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 14,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    minHeight: 36,
-    borderRadius: 999,
-    gap: 6,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  statusChipText: {
-    fontSize: 12,
-    fontFamily: Fonts.medium,
-  },
-  formSheet: {
-    paddingHorizontal: 20,
-    paddingTop: 22,
-  },
-  welcomeBlock: {
-    marginBottom: 18,
-    gap: 2,
-  },
-  welcomeTitle: {
-    fontSize: 22,
-    fontFamily: Fonts.semiBold,
+  heading: {
+    fontSize: 26,
+    fontFamily: Fonts.bold,
     color: Colors.text,
+    letterSpacing: -0.4,
   },
-  welcomeSub: {
-    fontSize: 13,
+  subheading: {
+    fontSize: 14,
     fontFamily: Fonts.regular,
     color: Colors.textMuted,
     lineHeight: 20,
   },
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: Colors.surfaceCard,
-    borderRadius: 10,
-    padding: 4,
-    marginBottom: 18,
-    borderWidth: 1,
-    borderColor: Colors.border,
+  tabSwitcher: {
+    marginBottom: 20,
   },
-  tabButton: {
-    flex: 1,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-  },
-  tabButtonActive: {
-    backgroundColor: Colors.primaryLight,
-  },
-  tabText: {
-    fontSize: 14,
-    fontFamily: Fonts.medium,
-    color: Colors.textMuted,
-  },
-  tabTextActive: {
-    fontFamily: Fonts.semiBold,
-    color: Colors.primary,
-  },
-  fieldsStack: {
-    gap: 12,
+  formStack: {
+    gap: 14,
   },
   fieldGroup: {
     gap: 6,
@@ -712,24 +628,22 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.medium,
     color: Colors.textSecondary,
   },
-  inputWrapper: {
+  inputBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: Colors.surfaceCard,
+    borderRadius: 10,
+    backgroundColor: Colors.surface,
     paddingHorizontal: 14,
-    height: 54,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    height: 50,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
   },
-  compactInput: {
-    paddingHorizontal: 12,
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: Colors.text,
+  inputBoxFocused: {
+    backgroundColor: Colors.surfaceCard,
+    borderColor: Colors.primary,
   },
-  inputIcon: {
-    marginRight: 10,
+  metricInputBox: {
+    paddingHorizontal: 11,
   },
   input: {
     flex: 1,
@@ -737,12 +651,30 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.regular,
     color: Colors.text,
   },
+  unitText: {
+    fontSize: 12,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
+    marginLeft: 4,
+  },
   eyeButton: {
     width: 44,
     height: 44,
     marginRight: -10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  optionalSection: {
+    marginTop: 4,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    gap: 10,
+  },
+  optionalTitle: {
+    fontSize: 12,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
   },
   metricsRow: {
     flexDirection: 'row',
@@ -753,29 +685,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   submitBtn: {
-    marginTop: 8,
-  },
-  switchPrompt: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     marginTop: 6,
-    gap: 4,
-  },
-  switchPromptText: {
-    fontSize: 13,
-    fontFamily: Fonts.regular,
-    color: Colors.textMuted,
-  },
-  switchPromptBtn: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  switchPromptLink: {
-    fontSize: 13,
-    fontFamily: Fonts.semiBold,
-    color: Colors.primary,
   },
   errorBox: {
     flexDirection: 'row',
@@ -809,35 +719,23 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.medium,
     flex: 1,
   },
-  serverFooter: {
-    marginTop: 18,
-    alignItems: 'center',
-  },
-  serverBtn: {
+  devHostBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.surfaceCard,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    minHeight: 40,
-    paddingHorizontal: 14,
-    borderRadius: 999,
+    alignSelf: 'center',
     gap: 6,
+    marginTop: 28,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
   },
-  serverBtnText: {
+  devHostText: {
     fontSize: 12,
-    fontFamily: Fonts.medium,
+    fontFamily: Fonts.regular,
     color: Colors.textMuted,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(17,20,17,0.45)',
-    justifyContent: 'center',
-    padding: 20,
   },
   modalCard: {
     backgroundColor: Colors.surfaceCard,
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 20,
   },
   modalTitle: {
@@ -857,19 +755,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
     backgroundColor: Colors.surface,
-    borderRadius: 8,
+    borderRadius: 10,
     paddingHorizontal: 14,
     height: 48,
     fontSize: 14,
     fontFamily: Fonts.regular,
     color: Colors.text,
     marginBottom: 14,
-  },
-  modalSectionLabel: {
-    fontSize: 12,
-    fontFamily: Fonts.medium,
-    color: Colors.textSecondary,
-    marginBottom: 8,
   },
   hostChips: {
     flexDirection: 'row',
@@ -917,7 +809,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: 20,
-    borderRadius: 8,
+    borderRadius: 10,
   },
   modalSaveText: {
     fontSize: 14,

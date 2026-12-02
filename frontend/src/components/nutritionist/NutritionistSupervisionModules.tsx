@@ -15,12 +15,12 @@ export function NutritionistSupervisionModules({ stats }: { stats: SupervisionSt
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-xl border border-surface-high bg-surface-lowest p-5">
           <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-outline">Menunggu</span>
-          <div className="mt-2 font-mono text-3xl font-bold text-[#d9822b]">{stats.pending}</div>
+          <div className="mt-2 font-mono text-3xl font-bold text-macro-carbs">{stats.pending}</div>
           <p className="mt-1 text-xs text-on-surface-variant">Perlu diambil alih</p>
         </div>
         <div className="rounded-xl border border-surface-high bg-surface-lowest p-5">
           <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-outline">Sedang Ditangani</span>
-          <div className="mt-2 font-mono text-3xl font-bold text-[#2b6f77]">{stats.active}</div>
+          <div className="mt-2 font-mono text-3xl font-bold text-macro-fat">{stats.active}</div>
           <p className="mt-1 text-xs text-on-surface-variant">Konsultasi berlangsung</p>
         </div>
         <div className="rounded-xl border border-surface-high bg-surface-lowest p-5">
@@ -40,7 +40,7 @@ export function NutritionistSupervisionModules({ stats }: { stats: SupervisionSt
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-headline text-[17px] font-bold tracking-[-0.02em] text-on-surface">Modul Supervisi Klinis</h2>
         </div>
-        <div className="grid grid-cols-2 gap-4 max-[768px]:grid-cols-1">
+        <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
           <Link href="/ahli-gizi/pasien" className="flex items-start gap-4 rounded-xl border border-surface-high bg-surface-lowest p-6 transition-all hover:border-outline-variant hover:shadow-md">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-primary/8 text-primary">
               <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -53,7 +53,7 @@ export function NutritionistSupervisionModules({ stats }: { stats: SupervisionSt
             </div>
           </Link>
           <Link href="/ahli-gizi/pasien?status=active" className="flex items-start gap-4 rounded-xl border border-surface-high bg-surface-lowest p-6 transition-all hover:border-outline-variant hover:shadow-md">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-[#2b6f77]/12 text-[#2b6f77]">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-macro-fat/12 text-macro-fat">
               <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                 <polyline points="14 2 14 8 20 8" />

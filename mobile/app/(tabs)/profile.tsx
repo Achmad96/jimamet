@@ -3,20 +3,24 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
+import { AnimatedSegmentedTabs } from '@/components/AnimatedSegmentedTabs';
+import { showDialog } from '@/components/AppDialog';
 import { apiGetProfile, apiUpdateProfile, apiDashboardSummary, apiLogout, registerCacheReset } from '@/lib/api';
+
+const GENDER_TABS = [
+  { key: 'male', label: 'Laki-laki' },
+  { key: 'female', label: 'Perempuan' },
+] as const;
 import {
   type ProfileForm,
   EMPTY_FORM,
@@ -111,7 +115,7 @@ export default function ProfileScreen() {
 
     const validation = validateProfileForm(form);
     if ('error' in validation) {
-      Alert.alert('Validasi', validation.error);
+      showDialog({ title: 'Validasi', message: validation.error, tone: 'warning' });
       return;
     }
 
@@ -127,12 +131,12 @@ export default function ProfileScreen() {
         setForm(syncedForm);
         cachedProfileForm = syncedForm;
         isDirtyRef.current = false;
-        Alert.alert('Sukses', 'Profil berhasil diperbarui!');
+        showDialog({ title: 'Tersimpan', message: 'Profil berhasil diperbarui.', tone: 'success' });
       } else {
-        Alert.alert('Error', data?.error || 'Gagal menyimpan profil.');
+        showDialog({ title: 'Error', message: data?.error || 'Gagal menyimpan profil.', tone: 'danger' });
       }
     } catch {
-      Alert.alert('Error', 'Terjadi kesalahan jaringan.');
+      showDialog({ title: 'Koneksi Error', message: 'Terjadi kesalahan jaringan.', tone: 'danger' });
     } finally {
       setSaving(false);
     }
@@ -140,23 +144,33 @@ export default function ProfileScreen() {
 
   const handleLogout = () => {
     if (loggingOut) return;
-    Alert.alert('Konfirmasi Logout', 'Apakah Anda yakin ingin keluar dari akun?', [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Keluar',
-        style: 'destructive',
-        onPress: async () => {
-          if (loggingOut) return;
-          setLoggingOut(true);
-          try {
-            await apiLogout();
-          } catch {
-            Alert.alert('Error', 'Gagal keluar dari akun. Silakan coba lagi.');
-            setLoggingOut(false);
-          }
+    showDialog({
+      title: 'Konfirmasi Keluar',
+      message: 'Apakah Anda yakin ingin keluar dari akun?',
+      tone: 'danger',
+      icon: 'log-out',
+      buttons: [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Keluar',
+          style: 'destructive',
+          onPress: async () => {
+            if (loggingOut) return;
+            setLoggingOut(true);
+            try {
+              await apiLogout();
+            } catch {
+              showDialog({
+                title: 'Error',
+                message: 'Gagal keluar dari akun. Silakan coba lagi.',
+                tone: 'danger',
+              });
+              setLoggingOut(false);
+            }
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const bmi = computeBmi(form.weight, form.height);
@@ -171,16 +185,13 @@ export default function ProfileScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardAwareScrollView
+      containerStyle={styles.container}
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+      extraScrollHeight={36}
     >
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
         <AvatarCard
           fullName={form.fullName}
           username={form.username}
@@ -304,30 +315,11 @@ export default function ProfileScreen() {
 
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>Jenis Kelamin</Text>
-            <View style={styles.toggleRow} accessibilityRole="radiogroup">
-              <TouchableOpacity
-                style={[styles.toggleBtn, form.gender === 'male' && styles.toggleBtnActive]}
-                onPress={() => updateField('gender', 'male')}
-                activeOpacity={0.85}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: form.gender === 'male' }}
-              >
-                <Text style={[styles.toggleBtnText, form.gender === 'male' && styles.toggleBtnTextActive]}>
-                  Laki-laki
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.toggleBtn, form.gender === 'female' && styles.toggleBtnActive]}
-                onPress={() => updateField('gender', 'female')}
-                activeOpacity={0.85}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: form.gender === 'female' }}
-              >
-                <Text style={[styles.toggleBtnText, form.gender === 'female' && styles.toggleBtnTextActive]}>
-                  Perempuan
-                </Text>
-              </TouchableOpacity>
-            </View>
+            <AnimatedSegmentedTabs
+              items={GENDER_TABS}
+              activeKey={form.gender === 'female' ? 'female' : 'male'}
+              onChange={(val) => updateField('gender', val)}
+            />
           </View>
 
           <View style={styles.field}>
@@ -418,8 +410,7 @@ export default function ProfileScreen() {
             )}
           </TouchableOpacity>
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
   );
 }
 
@@ -557,36 +548,6 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     gap: 12,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    backgroundColor: Colors.surface,
-    borderRadius: 10,
-    padding: 4,
-  },
-  toggleBtn: {
-    flex: 1,
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  toggleBtnActive: {
-    backgroundColor: Colors.surfaceCard,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  toggleBtnText: {
-    fontSize: 13,
-    fontFamily: Fonts.medium,
-    color: Colors.textMuted,
-  },
-  toggleBtnTextActive: {
-    fontFamily: Fonts.semiBold,
-    color: Colors.primary,
   },
   activityList: {
     gap: 8,

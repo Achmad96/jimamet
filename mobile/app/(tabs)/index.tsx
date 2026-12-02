@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,13 +7,18 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
-  Alert,
+  Animated,
+  Easing,
+  AccessibilityInfo,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
+import { showDialog } from '@/components/AppDialog';
 import { apiDashboardSummary, apiGetMe, apiDeleteFoodRecord, registerCacheReset } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 import { formatTime } from '@/components/coach/types';
@@ -81,6 +86,104 @@ function formatNumber(val: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
+function AnimatedProgressBar({
+  percent,
+  color,
+  style,
+  delay = 0,
+  animKey,
+  reducedMotion,
+}: {
+  percent: number;
+  color: string;
+  style?: StyleProp<ViewStyle>;
+  delay?: number;
+  animKey: number;
+  reducedMotion: boolean;
+}) {
+  const anim = useRef(new Animated.Value(0)).current;
+  const lastKeyRef = useRef(-1);
+
+  useEffect(() => {
+    const clamped = Math.max(0, Math.min(100, percent));
+    if (reducedMotion) {
+      anim.setValue(clamped);
+      lastKeyRef.current = animKey;
+      return;
+    }
+    if (lastKeyRef.current !== animKey) {
+      anim.setValue(0);
+      lastKeyRef.current = animKey;
+    }
+    const animation = Animated.timing(anim, {
+      toValue: clamped,
+      duration: 580,
+      delay,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [percent, delay, animKey, reducedMotion, anim]);
+
+  const width = anim.interpolate({
+    inputRange: [0, 100],
+    outputRange: ['0%', '100%'],
+  });
+
+  return <Animated.View style={[style, { width, backgroundColor: color }]} />;
+}
+
+function AnimatedChartBar({
+  heightPx,
+  color,
+  delay,
+  animKey,
+  reducedMotion,
+}: {
+  heightPx: number;
+  color: string;
+  delay: number;
+  animKey: number;
+  reducedMotion: boolean;
+}) {
+  const anim = useRef(new Animated.Value(0)).current;
+  const lastKeyRef = useRef(-1);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      anim.setValue(heightPx);
+      lastKeyRef.current = animKey;
+      return;
+    }
+    if (lastKeyRef.current !== animKey) {
+      anim.setValue(0);
+      lastKeyRef.current = animKey;
+    }
+    const animation = Animated.timing(anim, {
+      toValue: heightPx,
+      duration: 540,
+      delay,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [heightPx, delay, animKey, reducedMotion, anim]);
+
+  return (
+    <Animated.View
+      style={[
+        styles.chartBarFill,
+        {
+          height: anim,
+          backgroundColor: color,
+        },
+      ]}
+    />
+  );
+}
+
 let cachedSummaryData: DashboardSummary | null = null;
 let cachedUserData: { full_name?: string; username?: string } | null = null;
 registerCacheReset(() => {
@@ -98,6 +201,21 @@ export default function DashboardScreen() {
   const [todayStr, setTodayStr] = useState(() => getTodayLabel());
   const [user, setUser] = useState<{ full_name?: string; username?: string } | null>(cachedUserData);
   const [summary, setSummary] = useState<DashboardSummary>(cachedSummaryData || EMPTY_SUMMARY);
+  const [animKey, setAnimKey] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [displayCals, setDisplayCals] = useState(() =>
+    Math.round(Number(cachedSummaryData?.total_calories) || 0)
+  );
+
+  const sectionAnims = useRef(Array.from({ length: 6 }, () => new Animated.Value(0))).current;
+  const donutScale = useRef(new Animated.Value(0.9)).current;
+  const calAnim = useRef(new Animated.Value(Math.round(Number(cachedSummaryData?.total_calories) || 0))).current;
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then(setReducedMotion)
+      .catch(() => {});
+  }, []);
 
   const loadData = useCallback(async () => {
     setGreeting(getGreetingByHour(new Date().getHours()));
@@ -127,8 +245,44 @@ export default function DashboardScreen() {
   useFocusEffect(
     useCallback(() => {
       loadData();
+      setAnimKey((k) => k + 1);
     }, [loadData])
   );
+
+  useEffect(() => {
+    if (loading) return;
+    if (reducedMotion) {
+      sectionAnims.forEach((v) => v.setValue(1));
+      donutScale.setValue(1);
+      return;
+    }
+    sectionAnims.forEach((v) => v.setValue(0));
+    donutScale.setValue(0.88);
+
+    const entrance = Animated.parallel([
+      Animated.stagger(
+        65,
+        sectionAnims.map((v) =>
+          Animated.timing(v, {
+            toValue: 1,
+            duration: 360,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          })
+        )
+      ),
+      Animated.spring(donutScale, {
+        toValue: 1,
+        delay: 220,
+        damping: 16,
+        stiffness: 180,
+        mass: 0.8,
+        useNativeDriver: true,
+      }),
+    ]);
+    entrance.start();
+    return () => entrance.stop();
+  }, [loading, animKey, reducedMotion, sectionAnims, donutScale]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -138,10 +292,12 @@ export default function DashboardScreen() {
   const confirmDeleteMeal = (meal: MealItem) => {
     if (!meal.id || deletingId) return;
     const foodLabel = formatFoodLabel(meal.food_name || 'Makanan');
-    Alert.alert(
-      'Hapus Catatan Makan?',
-      `"${foodLabel}" akan dihapus dari riwayat hari ini.`,
-      [
+    showDialog({
+      title: 'Hapus Catatan Makan?',
+      message: `"${foodLabel}" akan dihapus dari riwayat hari ini.`,
+      tone: 'danger',
+      icon: 'trash-2',
+      buttons: [
         { text: 'Batal', style: 'cancel' },
         {
           text: 'Hapus',
@@ -153,17 +309,25 @@ export default function DashboardScreen() {
               if (ok) {
                 await loadData();
               } else {
-                Alert.alert('Error', 'Gagal menghapus catatan makanan.');
+                showDialog({
+                  title: 'Gagal Menghapus',
+                  message: 'Gagal menghapus catatan makanan.',
+                  tone: 'danger',
+                });
               }
             } catch {
-              Alert.alert('Koneksi Error', 'Tidak dapat terhubung ke server.');
+              showDialog({
+                title: 'Koneksi Error',
+                message: 'Tidak dapat terhubung ke server.',
+                tone: 'danger',
+              });
             } finally {
               setDeletingId(null);
             }
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const target = summary.target_calories || 2000;
@@ -173,6 +337,43 @@ export default function DashboardScreen() {
   const targetFiber = summary.target_fiber || Math.max(20, Math.min(45, Math.round((target / 1000) * 14)));
 
   const cals = round1(Number(summary.total_calories) || 0);
+  const roundedCals = Math.round(cals);
+
+  useEffect(() => {
+    if (loading) return;
+    if (reducedMotion) {
+      calAnim.setValue(roundedCals);
+      setDisplayCals(roundedCals);
+      return;
+    }
+    const listenerId = calAnim.addListener(({ value }) => {
+      setDisplayCals(Math.round(value));
+    });
+    const animation = Animated.timing(calAnim, {
+      toValue: roundedCals,
+      duration: 550,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => {
+      animation.stop();
+      calAnim.removeListener(listenerId);
+    };
+  }, [roundedCals, loading, animKey, reducedMotion, calAnim]);
+
+  const sectionStyle = (idx: number) => ({
+    opacity: sectionAnims[idx],
+    transform: [
+      {
+        translateY: sectionAnims[idx].interpolate({
+          inputRange: [0, 1],
+          outputRange: [14, 0],
+        }),
+      },
+    ],
+  });
+
   const prot = round1(Number(summary.total_protein) || 0);
   const carbs = round1(Number(summary.total_carbs) || 0);
   const fat = round1(Number(summary.total_fat) || 0);
@@ -242,38 +443,47 @@ export default function DashboardScreen() {
 
       <View style={styles.body}>
         {/* Primary Hero Card: Daily Calories */}
-        <LinearGradient
-          colors={Colors.primaryGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.heroCard}
-        >
-          <View style={styles.heroTopRow}>
-            <View>
-              <Text style={styles.heroLabel}>Kalori Hari Ini</Text>
-              <View style={styles.heroValueRow}>
-                <Text style={styles.heroValue}>{Math.round(cals).toLocaleString('id-ID')}</Text>
-                <Text style={styles.heroTarget}>/ {target.toLocaleString('id-ID')} kkal</Text>
+        <Animated.View style={sectionStyle(0)}>
+          <LinearGradient
+            colors={Colors.primaryGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.heroCard}
+          >
+            <View style={styles.heroTopRow}>
+              <View>
+                <Text style={styles.heroLabel}>Kalori Hari Ini</Text>
+                <View style={styles.heroValueRow}>
+                  <Text style={styles.heroValue}>{displayCals.toLocaleString('id-ID')}</Text>
+                  <Text style={styles.heroTarget}>/ {target.toLocaleString('id-ID')} kkal</Text>
+                </View>
+              </View>
+              <View style={styles.heroPctBadge}>
+                <Text style={styles.heroPctText}>{Math.round(calPct)}%</Text>
               </View>
             </View>
-            <View style={styles.heroPctBadge}>
-              <Text style={styles.heroPctText}>{Math.round(calPct)}%</Text>
+
+            <View style={styles.heroProgressTrack}>
+              <AnimatedProgressBar
+                percent={calPct}
+                color="#FFFFFF"
+                style={styles.heroProgressFill}
+                delay={100}
+                animKey={animKey}
+                reducedMotion={reducedMotion}
+              />
             </View>
-          </View>
 
-          <View style={styles.heroProgressTrack}>
-            <View style={[styles.heroProgressFill, { width: `${calPct}%` }]} />
-          </View>
+            <Text style={styles.heroFootNote}>
+              {calRemaining >= 0
+                ? `Sisa ${calRemaining.toLocaleString('id-ID')} kkal menuju target harian.`
+                : `Melebihi target harian sebesar ${Math.abs(calRemaining).toLocaleString('id-ID')} kkal.`}
+            </Text>
+          </LinearGradient>
+        </Animated.View>
 
-          <Text style={styles.heroFootNote}>
-            {calRemaining >= 0
-              ? `Sisa ${calRemaining.toLocaleString('id-ID')} kkal menuju target harian.`
-              : `Melebihi target harian sebesar ${Math.abs(calRemaining).toLocaleString('id-ID')} kkal.`}
-          </Text>
-        </LinearGradient>
-
-        {/* 3 Pastel-Circle Macro Cards (Figma Categories visual cue) */}
-        <View style={styles.macroRow}>
+        {/* 3 Pastel-Circle Macro Cards */}
+        <Animated.View style={[styles.macroRow, sectionStyle(1)]}>
           <View style={styles.macroCard}>
             <View style={[styles.macroCircle, { backgroundColor: Colors.primaryLight }]}>
               <Feather name="activity" size={18} color={Colors.primary} />
@@ -282,7 +492,14 @@ export default function DashboardScreen() {
             <Text style={styles.macroCardVal}>{formatNumber(prot)}g</Text>
             <Text style={styles.macroCardMeta}>/ {targetProtein}g</Text>
             <View style={styles.miniTrack}>
-              <View style={[styles.miniFill, { width: `${protPct}%`, backgroundColor: Colors.primary }]} />
+              <AnimatedProgressBar
+                percent={protPct}
+                color={Colors.primary}
+                style={styles.miniFill}
+                delay={140}
+                animKey={animKey}
+                reducedMotion={reducedMotion}
+              />
             </View>
           </View>
 
@@ -294,7 +511,14 @@ export default function DashboardScreen() {
             <Text style={styles.macroCardVal}>{formatNumber(carbs)}g</Text>
             <Text style={styles.macroCardMeta}>/ {targetCarbs}g</Text>
             <View style={styles.miniTrack}>
-              <View style={[styles.miniFill, { width: `${carbsPct}%`, backgroundColor: '#D97706' }]} />
+              <AnimatedProgressBar
+                percent={carbsPct}
+                color="#D97706"
+                style={styles.miniFill}
+                delay={200}
+                animKey={animKey}
+                reducedMotion={reducedMotion}
+              />
             </View>
           </View>
 
@@ -306,13 +530,20 @@ export default function DashboardScreen() {
             <Text style={styles.macroCardVal}>{formatNumber(fat)}g</Text>
             <Text style={styles.macroCardMeta}>/ {targetFat}g</Text>
             <View style={styles.miniTrack}>
-              <View style={[styles.miniFill, { width: `${fatPct}%`, backgroundColor: Colors.info }]} />
+              <AnimatedProgressBar
+                percent={fatPct}
+                color={Colors.info}
+                style={styles.miniFill}
+                delay={260}
+                animKey={animKey}
+                reducedMotion={reducedMotion}
+              />
             </View>
           </View>
-        </View>
+        </Animated.View>
 
         {/* Tren Kalori 7 Hari Terakhir */}
-        <View style={styles.cardContainer}>
+        <Animated.View style={[styles.cardContainer, sectionStyle(2)]}>
           <View style={styles.cardHeader}>
             <Text style={styles.cardTitle}>Tren Kalori 7 Hari Terakhir</Text>
             <Text style={styles.cardSubtitle}>Target harian: {target.toLocaleString('id-ID')} kkal (garis putus-putus)</Text>
@@ -325,29 +556,28 @@ export default function DashboardScreen() {
               </View>
 
               <View style={styles.chartBarsContainer}>
-                {calorieChartDays.map((d) => {
+                {calorieChartDays.map((d, idx) => {
                   const barHeightPx =
                     d.value > 0
                       ? Math.max(4, Math.min((d.value / maxChartCal) * BAR_TRACK_HEIGHT, BAR_TRACK_HEIGHT))
                       : 0;
                   const isOver = d.value > d.target;
+                  const barColor = isOver
+                    ? '#D97706'
+                    : d.isToday
+                    ? Colors.primary
+                    : Colors.primaryUi;
                   return (
                     <View key={d.key} style={styles.chartBarCol}>
                       <Text style={styles.chartBarValue}>{d.value > 0 ? d.value : ''}</Text>
                       <View style={[styles.chartBarTrack, { height: BAR_TRACK_HEIGHT }]}>
                         {barHeightPx > 0 && (
-                          <View
-                            style={[
-                              styles.chartBarFill,
-                              {
-                                height: barHeightPx,
-                                backgroundColor: isOver
-                                  ? '#D97706'
-                                  : d.isToday
-                                  ? Colors.primary
-                                  : Colors.primaryUi,
-                              },
-                            ]}
+                          <AnimatedChartBar
+                            heightPx={barHeightPx}
+                            color={barColor}
+                            delay={140 + idx * 45}
+                            animKey={animKey}
+                            reducedMotion={reducedMotion}
                           />
                         )}
                       </View>
@@ -360,19 +590,19 @@ export default function DashboardScreen() {
               </View>
             </View>
           </View>
-        </View>
+        </Animated.View>
 
         {/* Distribusi Nutrisi Hari Ini */}
-        <View style={styles.cardContainer}>
+        <Animated.View style={[styles.cardContainer, sectionStyle(3)]}>
           <View style={styles.cardHeader}>
             <Text style={styles.cardTitle}>Distribusi Nutrisi Hari Ini</Text>
           </View>
 
           <View style={styles.distributionContainer}>
-            <View style={styles.donutCenterCircle}>
-              <Text style={styles.donutCenterVal}>{Math.round(cals)}</Text>
+            <Animated.View style={[styles.donutCenterCircle, { transform: [{ scale: donutScale }] }]}>
+              <Text style={styles.donutCenterVal}>{displayCals}</Text>
               <Text style={styles.donutCenterMeta}>/ {target} kkal</Text>
-            </View>
+            </Animated.View>
 
             {totalMacros > 0 ? (
               <View style={styles.segmentedBar}>
@@ -402,15 +632,15 @@ export default function DashboardScreen() {
               </View>
             </View>
           </View>
-        </View>
+        </Animated.View>
 
         {/* Progress Makronutrien */}
-        <View style={styles.cardContainer}>
+        <Animated.View style={[styles.cardContainer, sectionStyle(4)]}>
           <View style={styles.cardHeader}>
             <Text style={styles.cardTitle}>Progress Makronutrien</Text>
           </View>
           <View style={styles.macroList}>
-            {macroProgressData.map((m) => {
+            {macroProgressData.map((m, idx) => {
               const pct = Math.min((m.value / m.target) * 100, 100);
               return (
                 <View key={m.name} style={styles.macroProgressItem}>
@@ -422,76 +652,85 @@ export default function DashboardScreen() {
                     </Text>
                   </View>
                   <View style={styles.macroTrack}>
-                    <View style={[styles.macroFill, { width: `${pct}%`, backgroundColor: m.color }]} />
+                    <AnimatedProgressBar
+                      percent={pct}
+                      color={m.color}
+                      style={styles.macroFill}
+                      delay={160 + idx * 60}
+                      animKey={animKey}
+                      reducedMotion={reducedMotion}
+                    />
                   </View>
                 </View>
               );
             })}
           </View>
-        </View>
+        </Animated.View>
 
         {/* Riwayat Makan Hari Ini */}
-        <View style={styles.sectionHeaderRow}>
-          <View>
-            <Text style={styles.sectionTitle}>Riwayat Makan Hari Ini</Text>
-            <Text style={styles.sectionSub}>{summary.meals?.length || 0} makanan tercatat</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.addMealBtn}
-            onPress={() => router.push('/(tabs)/scan')}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Tambah catatan makanan"
-          >
-            <Feather name="plus" size={14} color={Colors.primary} />
-            <Text style={styles.addMealText}>Tambah</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.mealsList}>
-          {summary.meals && summary.meals.length > 0 ? (
-            summary.meals.map((meal: MealItem, index: number) => {
-              const foodName = formatFoodLabel(meal.food_name || 'Makanan');
-              const time = formatTime(meal.recorded_at) || '-';
-              const isDeleting = deletingId === meal.id;
-
-              return (
-                <View key={meal.id || index} style={styles.mealCard}>
-                  <View style={styles.mealIconBox}>
-                    <Feather name="coffee" size={18} color={Colors.primary} />
-                  </View>
-                  <View style={styles.mealInfo}>
-                    <Text style={styles.mealName} numberOfLines={1}>{foodName}</Text>
-                    <Text style={styles.mealTime}>{time} WIB</Text>
-                  </View>
-                  <Text style={styles.mealCal}>{Math.round(Number(meal.calories ?? 0))} kkal</Text>
-                  <TouchableOpacity
-                    onPress={() => confirmDeleteMeal(meal)}
-                    style={styles.deleteBtn}
-                    disabled={deletingId !== null}
-                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Hapus ${foodName}`}
-                  >
-                    {isDeleting ? (
-                      <ActivityIndicator size="small" color={Colors.error} />
-                    ) : (
-                      <Feather name="trash-2" size={16} color={Colors.textMuted} />
-                    )}
-                  </TouchableOpacity>
-                </View>
-              );
-            })
-          ) : (
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyIconCircle}>
-                <Feather name="coffee" size={22} color={Colors.primary} />
-              </View>
-              <Text style={styles.emptyTitle}>Belum ada makanan tercatat hari ini</Text>
-              <Text style={styles.emptyText}>Ketuk tombol Scan AI di tengah bawah untuk mencatat makanan pertama Anda.</Text>
+        <Animated.View style={sectionStyle(5)}>
+          <View style={styles.sectionHeaderRow}>
+            <View>
+              <Text style={styles.sectionTitle}>Riwayat Makan Hari Ini</Text>
+              <Text style={styles.sectionSub}>{summary.meals?.length || 0} makanan tercatat</Text>
             </View>
-          )}
-        </View>
+            <TouchableOpacity
+              style={styles.addMealBtn}
+              onPress={() => router.push('/(tabs)/scan')}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Tambah catatan makanan"
+            >
+              <Feather name="plus" size={14} color={Colors.primary} />
+              <Text style={styles.addMealText}>Tambah</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={[styles.mealsList, { marginTop: 12 }]}>
+            {summary.meals && summary.meals.length > 0 ? (
+              summary.meals.map((meal: MealItem, index: number) => {
+                const foodName = formatFoodLabel(meal.food_name || 'Makanan');
+                const time = formatTime(meal.recorded_at) || '-';
+                const isDeleting = deletingId === meal.id;
+
+                return (
+                  <View key={meal.id || index} style={styles.mealCard}>
+                    <View style={styles.mealIconBox}>
+                      <Feather name="coffee" size={18} color={Colors.primary} />
+                    </View>
+                    <View style={styles.mealInfo}>
+                      <Text style={styles.mealName} numberOfLines={1}>{foodName}</Text>
+                      <Text style={styles.mealTime}>{time} WIB</Text>
+                    </View>
+                    <Text style={styles.mealCal}>{Math.round(Number(meal.calories ?? 0))} kkal</Text>
+                    <TouchableOpacity
+                      onPress={() => confirmDeleteMeal(meal)}
+                      style={styles.deleteBtn}
+                      disabled={deletingId !== null}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Hapus ${foodName}`}
+                    >
+                      {isDeleting ? (
+                        <ActivityIndicator size="small" color={Colors.error} />
+                      ) : (
+                        <Feather name="trash-2" size={16} color={Colors.textMuted} />
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                );
+              })
+            ) : (
+              <View style={styles.emptyCard}>
+                <View style={styles.emptyIconCircle}>
+                  <Feather name="coffee" size={22} color={Colors.primary} />
+                </View>
+                <Text style={styles.emptyTitle}>Belum ada makanan tercatat hari ini</Text>
+                <Text style={styles.emptyText}>Ketuk tombol Scan AI di tengah bawah untuk mencatat makanan pertama Anda.</Text>
+              </View>
+            )}
+          </View>
+        </Animated.View>
       </View>
     </ScrollView>
   );

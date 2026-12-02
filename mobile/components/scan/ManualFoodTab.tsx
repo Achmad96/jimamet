@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
-  Alert,
   AppState,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import Colors, { Fonts } from '@/constants/Colors';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { showDialog } from '@/components/AppDialog';
 import {
   type CatalogFoodItem,
   type FoodValidationRequest,
@@ -130,7 +130,11 @@ export function ManualFoodTab({
 
   const handleSubmitRequest = async () => {
     if (!reqName.trim() || submitting) {
-      Alert.alert('Validasi', 'Masukkan nama makanan yang ingin diajukan.');
+      showDialog({
+        title: 'Validasi',
+        message: 'Masukkan nama makanan yang ingin diajukan.',
+        tone: 'warning',
+      });
       return;
     }
     setSubmitting(true);
@@ -140,20 +144,29 @@ export function ManualFoodTab({
         request_notes: reqNotes.trim(),
       });
       if (ok) {
-        Alert.alert(
-          'Pengajuan Terkirim',
-          `"${reqName.trim()}" sudah diteruskan ke Ahli Gizi untuk divalidasi kandungan kalorinya.`
-        );
+        showDialog({
+          title: 'Pengajuan Terkirim',
+          message: `"${reqName.trim()}" sudah diteruskan ke Ahli Gizi untuk divalidasi kandungan kalorinya.`,
+          tone: 'success',
+        });
         setReqName('');
         setReqNotes('');
         setShowRequestForm(false);
         setShowMyRequests(true);
         await loadMyRequests();
       } else {
-        Alert.alert('Gagal', data?.error || 'Gagal mengirim pengajuan makanan.');
+        showDialog({
+          title: 'Gagal',
+          message: data?.error || 'Gagal mengirim pengajuan makanan.',
+          tone: 'danger',
+        });
       }
     } catch {
-      Alert.alert('Koneksi Error', 'Tidak dapat terhubung ke server.');
+      showDialog({
+        title: 'Koneksi Error',
+        message: 'Tidak dapat terhubung ke server.',
+        tone: 'danger',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -165,11 +178,19 @@ export function ManualFoodTab({
     try {
       const { ok, data } = await apiDeleteFoodRequest(id);
       if (!ok) {
-        Alert.alert('Gagal Menghapus', data?.error || 'Pengajuan tidak dapat dihapus.');
+        showDialog({
+          title: 'Gagal Menghapus',
+          message: data?.error || 'Pengajuan tidak dapat dihapus.',
+          tone: 'danger',
+        });
       }
       await loadMyRequests();
     } catch {
-      Alert.alert('Koneksi Error', 'Tidak dapat terhubung ke server.');
+      showDialog({
+        title: 'Koneksi Error',
+        message: 'Tidak dapat terhubung ke server.',
+        tone: 'danger',
+      });
     } finally {
       setDeletingId(null);
     }

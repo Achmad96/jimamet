@@ -9,7 +9,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
-  Alert,
   RefreshControl,
   Animated,
   AccessibilityInfo,
@@ -19,6 +18,8 @@ import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
+import { AnimatedSegmentedTabs, AnimatedSwitchPanel } from '@/components/AnimatedSegmentedTabs';
+import { showDialog } from '@/components/AppDialog';
 import {
   apiListCoachSessions,
   apiCreateCoachSession,
@@ -290,24 +291,26 @@ export default function CoachScreen() {
           setMessages([createWelcomeMessage()]);
           setHistoryModalVisible(false);
         } else {
-          Alert.alert('Error', created.data?.error || 'Gagal membuat sesi baru.');
+          showDialog({ title: 'Error', message: created.data?.error || 'Gagal membuat sesi baru.', tone: 'danger' });
         }
       } catch {
-        Alert.alert('Error', 'Gagal membuat sesi baru.');
+        showDialog({ title: 'Error', message: 'Gagal membuat sesi baru.', tone: 'danger' });
       } finally {
         setCreatingSession(false);
       }
     };
 
     if (confirm && hasUserMessages) {
-      Alert.alert(
-        'Mulai Sesi Baru?',
-        'Riwayat percakapan saat ini akan disimpan dan sesi baru yang bersih akan dimulai.',
-        [
+      showDialog({
+        title: 'Mulai Sesi Baru?',
+        message: 'Riwayat percakapan saat ini akan disimpan dan sesi baru yang bersih akan dimulai.',
+        tone: 'info',
+        icon: 'plus-circle',
+        buttons: [
           { text: 'Batal', style: 'cancel' },
           { text: 'Sesi Baru', onPress: doCreate },
-        ]
-      );
+        ],
+      });
     } else {
       await doCreate();
     }
@@ -325,11 +328,11 @@ export default function CoachScreen() {
       if (detail.ok && Array.isArray(detail.data?.messages)) {
         setMessages(detail.data.messages.length > 0 ? detail.data.messages : [createWelcomeMessage()]);
       } else {
-        Alert.alert('Error', detail.data?.error || 'Gagal memuat sesi percakapan.');
+        showDialog({ title: 'Error', message: detail.data?.error || 'Gagal memuat sesi percakapan.', tone: 'danger' });
       }
     } catch {
       if (activeSessionRef.current === id) {
-        Alert.alert('Error', 'Gagal memuat sesi percakapan.');
+        showDialog({ title: 'Error', message: 'Gagal memuat sesi percakapan.', tone: 'danger' });
       }
     } finally {
       if (activeSessionRef.current === id) setSwitchingSession(false);
@@ -338,39 +341,45 @@ export default function CoachScreen() {
 
   const handleDeleteSession = (id: string) => {
     if (deletingSessionId) return;
-    Alert.alert('Hapus Sesi?', 'Riwayat chat sesi ini akan dihapus permanen.', [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Hapus',
-        style: 'destructive',
-        onPress: async () => {
-          setDeletingSessionId(id);
-          try {
-            const { ok } = await apiDeleteCoachSession(id);
-            if (!ok) {
-              Alert.alert('Error', 'Gagal menghapus sesi.');
-              return;
-            }
-            const remaining = sessionsRef.current.filter((s) => s.id !== id);
-            setSessions(remaining);
-            if (activeSessionRef.current === id) {
-              if (remaining.length > 0) {
-                await selectSession(remaining[0].id);
-              } else {
-                activeSessionRef.current = null;
-                setSessionId(null);
-                setMessages([createWelcomeMessage()]);
-                setHistoryModalVisible(false);
+    showDialog({
+      title: 'Hapus Sesi?',
+      message: 'Riwayat chat sesi ini akan dihapus permanen.',
+      tone: 'danger',
+      icon: 'trash-2',
+      buttons: [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingSessionId(id);
+            try {
+              const { ok } = await apiDeleteCoachSession(id);
+              if (!ok) {
+                showDialog({ title: 'Error', message: 'Gagal menghapus sesi.', tone: 'danger' });
+                return;
               }
+              const remaining = sessionsRef.current.filter((s) => s.id !== id);
+              setSessions(remaining);
+              if (activeSessionRef.current === id) {
+                if (remaining.length > 0) {
+                  await selectSession(remaining[0].id);
+                } else {
+                  activeSessionRef.current = null;
+                  setSessionId(null);
+                  setMessages([createWelcomeMessage()]);
+                  setHistoryModalVisible(false);
+                }
+              }
+            } catch {
+              showDialog({ title: 'Error', message: 'Gagal menghapus sesi.', tone: 'danger' });
+            } finally {
+              setDeletingSessionId(null);
             }
-          } catch {
-            Alert.alert('Error', 'Gagal menghapus sesi.');
-          } finally {
-            setDeletingSessionId(null);
-          }
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const handleSend = async (customText?: string) => {
@@ -424,13 +433,17 @@ export default function CoachScreen() {
       } else {
         setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
         if (!customText) setInput(textToSend);
-        Alert.alert('Error', data?.error || 'NutriCoach tidak merespons.');
+        showDialog({ title: 'Error', message: data?.error || 'NutriCoach tidak merespons.', tone: 'danger' });
       }
     } catch (err: any) {
       if (!activeId || activeSessionRef.current === activeId) {
         setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
         if (!customText) setInput(textToSend);
-        Alert.alert('Koneksi Error', err?.message || 'Gagal mengirim pesan ke server AI.');
+        showDialog({
+          title: 'Koneksi Error',
+          message: err?.message || 'Gagal mengirim pesan ke server AI.',
+          tone: 'danger',
+        });
       }
     } finally {
       setSending(false);
@@ -475,15 +488,20 @@ export default function CoachScreen() {
         setViewMode('consultation');
         setSelectedConsultationId(consulId);
 
-        Alert.alert(
-          'Konsultasi Terhubung!',
-          'Permintaan Anda telah diteruskan ke Ahli Gizi klinis dan ruang obrolan langsung telah dibuka.'
-        );
+        showDialog({
+          title: 'Konsultasi Terhubung',
+          message: 'Permintaan Anda telah diteruskan ke Ahli Gizi klinis dan ruang obrolan langsung telah dibuka.',
+          tone: 'success',
+        });
       } else {
-        Alert.alert('Error', res.data?.error || 'Gagal membuat permintaan konsultasi.');
+        showDialog({
+          title: 'Error',
+          message: res.data?.error || 'Gagal membuat permintaan konsultasi.',
+          tone: 'danger',
+        });
       }
     } catch {
-      Alert.alert('Error', 'Gagal mengajukan rujukan konsultasi.');
+      showDialog({ title: 'Error', message: 'Gagal mengajukan rujukan konsultasi.', tone: 'danger' });
     } finally {
       setReferringId(null);
     }
@@ -491,31 +509,45 @@ export default function CoachScreen() {
 
   const handleDeleteConsultation = (consultationId: string) => {
     if (deletingConsultationId) return;
-    Alert.alert('Hapus Riwayat Konsultasi?', 'Riwayat konsultasi ini akan dihapus permanen.', [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Hapus',
-        style: 'destructive',
-        onPress: async () => {
-          setDeletingConsultationId(consultationId);
-          try {
-            const { ok, data } = await apiDeleteConsultation(consultationId);
-            if (!ok) {
-              Alert.alert('Error', data?.error || 'Gagal menghapus riwayat konsultasi.');
-              return;
+    showDialog({
+      title: 'Hapus Riwayat Konsultasi?',
+      message: 'Riwayat konsultasi ini akan dihapus permanen.',
+      tone: 'danger',
+      icon: 'trash-2',
+      buttons: [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingConsultationId(consultationId);
+            try {
+              const { ok, data } = await apiDeleteConsultation(consultationId);
+              if (!ok) {
+                showDialog({
+                  title: 'Error',
+                  message: data?.error || 'Gagal menghapus riwayat konsultasi.',
+                  tone: 'danger',
+                });
+                return;
+              }
+              setConsultations((prev) => prev.filter((c) => c.id !== consultationId));
+              if (selectedConsultationId === consultationId) {
+                setSelectedConsultationId(null);
+              }
+            } catch {
+              showDialog({
+                title: 'Error',
+                message: 'Gagal terhubung ke server saat menghapus konsultasi.',
+                tone: 'danger',
+              });
+            } finally {
+              setDeletingConsultationId(null);
             }
-            setConsultations((prev) => prev.filter((c) => c.id !== consultationId));
-            if (selectedConsultationId === consultationId) {
-              setSelectedConsultationId(null);
-            }
-          } catch {
-            Alert.alert('Error', 'Gagal terhubung ke server saat menghapus konsultasi.');
-          } finally {
-            setDeletingConsultationId(null);
-          }
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   if (loading) {
@@ -529,7 +561,7 @@ export default function CoachScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
     >
       {/* Crisp White Header */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top + 14, 48) }]}>
@@ -566,33 +598,20 @@ export default function CoachScreen() {
 
         <Text style={styles.headerSubtitle}>Konsultasi gizi berbasis AI klinis & rujukan ahli gizi.</Text>
 
-        <View style={styles.modeTabs}>
-          <TouchableOpacity
-            style={[styles.modeTab, viewMode === 'coach' && styles.modeTabActive]}
-            onPress={() => {
-              setViewMode('coach');
-              setSelectedConsultationId(null);
-            }}
-            activeOpacity={0.85}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: viewMode === 'coach' }}
-          >
-            <Text style={[styles.modeTabText, viewMode === 'coach' && styles.modeTabTextActive]}>Chat AI</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.modeTab, viewMode === 'consultation' && styles.modeTabActive]}
-            onPress={() => setViewMode('consultation')}
-            activeOpacity={0.85}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: viewMode === 'consultation' }}
-          >
-            <Text style={[styles.modeTabText, viewMode === 'consultation' && styles.modeTabTextActive]}>
-              Konsultasi Ahli Gizi ({consultations.length})
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <AnimatedSegmentedTabs
+          items={[
+            { key: 'coach', label: 'Chat AI' },
+            { key: 'consultation', label: `Konsultasi Ahli Gizi (${consultations.length})` },
+          ]}
+          activeKey={viewMode}
+          onChange={(mode) => {
+            setViewMode(mode);
+            if (mode === 'coach') setSelectedConsultationId(null);
+          }}
+        />
       </View>
 
+      <AnimatedSwitchPanel activeKey={viewMode} style={{ flex: 1 }}>
       {viewMode === 'coach' ? (
         <>
           <ScrollView
@@ -727,6 +746,7 @@ export default function CoachScreen() {
               placeholderTextColor={Colors.textMuted}
               value={input}
               onChangeText={setInput}
+              onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)}
               autoCapitalize="sentences"
               maxLength={4000}
               multiline
@@ -879,6 +899,7 @@ export default function CoachScreen() {
           ) : null}
         </ScrollView>
       )}
+      </AnimatedSwitchPanel>
 
       <SessionHistoryModal
         visible={historyModalVisible}
@@ -961,38 +982,6 @@ const styles = StyleSheet.create({
   },
   newChatBtnText: {
     fontSize: 12,
-    fontFamily: Fonts.semiBold,
-    color: Colors.primary,
-  },
-  modeTabs: {
-    flexDirection: 'row',
-    backgroundColor: Colors.surface,
-    borderRadius: 10,
-    padding: 4,
-    marginTop: 2,
-  },
-  modeTab: {
-    flex: 1,
-    minHeight: 42,
-    paddingVertical: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-  },
-  modeTabActive: {
-    backgroundColor: Colors.surfaceCard,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  modeTabText: {
-    fontSize: 12,
-    fontFamily: Fonts.medium,
-    color: Colors.textMuted,
-  },
-  modeTabTextActive: {
     fontFamily: Fonts.semiBold,
     color: Colors.primary,
   },

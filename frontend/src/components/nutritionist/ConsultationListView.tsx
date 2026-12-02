@@ -46,13 +46,7 @@ function formatDate(iso: string) {
   }
 }
 
-export function ConsultationListView({
-  initialConsultations,
-  initialFilter = "semua"
-}: {
-  initialConsultations: ConsultationItem[];
-  initialFilter?: ConsultationFilter;
-}) {
+export function ConsultationListView({ initialConsultations, initialFilter = "semua" }: { initialConsultations: ConsultationItem[]; initialFilter?: ConsultationFilter }) {
   const router = useRouter();
   const [items, setItems] = useState<ConsultationItem[]>(initialConsultations);
   const [filter, setFilter] = useState<ConsultationFilter>(initialFilter);
@@ -81,11 +75,7 @@ export function ConsultationListView({
         });
         if (ok) {
           const effectiveHandler = data?.handled_by || nutritionistName;
-          setItems((prev) =>
-            prev.map((i) =>
-              i.id === item.id ? { ...i, status: "active", handled_by: effectiveHandler } : i
-            )
-          );
+          setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, status: "active", handled_by: effectiveHandler } : i)));
           window.dispatchEvent(new Event("ag-badges-refresh"));
           router.push(`/ahli-gizi/pasien/${item.id}`);
         } else {
@@ -98,30 +88,24 @@ export function ConsultationListView({
     [router]
   );
 
-  const handleQuickStatus = useCallback(
-    async (id: string, nextStatus: "completed" | "cancelled", e: React.MouseEvent) => {
-      e.stopPropagation();
-      const promptMsg =
-        nextStatus === "completed"
-          ? "Tandai sesi konsultasi ini sebagai SELESAI?"
-          : "Apakah Anda yakin ingin MEMBATALKAN sesi konsultasi ini?";
-      if (!confirm(promptMsg)) return;
+  const handleQuickStatus = useCallback(async (id: string, nextStatus: "completed" | "cancelled", e: React.MouseEvent) => {
+    e.stopPropagation();
+    const promptMsg = nextStatus === "completed" ? "Tandai sesi konsultasi ini sebagai SELESAI?" : "Apakah Anda yakin ingin MEMBATALKAN sesi konsultasi ini?";
+    if (!confirm(promptMsg)) return;
 
-      setBusyId(id);
-      try {
-        const { ok, data } = await apiUpdateConsultation(id, { status: nextStatus });
-        if (ok) {
-          setItems((prev) => prev.map((i) => (i.id === id ? { ...i, status: nextStatus } : i)));
-          window.dispatchEvent(new Event("ag-badges-refresh"));
-        } else {
-          alert(data?.error || "Gagal memperbarui status konsultasi.");
-        }
-      } finally {
-        setBusyId(null);
+    setBusyId(id);
+    try {
+      const { ok, data } = await apiUpdateConsultation(id, { status: nextStatus });
+      if (ok) {
+        setItems((prev) => prev.map((i) => (i.id === id ? { ...i, status: nextStatus } : i)));
+        window.dispatchEvent(new Event("ag-badges-refresh"));
+      } else {
+        alert(data?.error || "Gagal memperbarui status konsultasi.");
       }
-    },
-    []
-  );
+    } finally {
+      setBusyId(null);
+    }
+  }, []);
 
   const handleDelete = useCallback(async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -193,14 +177,7 @@ export function ConsultationListView({
       {/* ── Filter Tabs ── */}
       <div className="mb-5 flex flex-wrap gap-2 border-b border-surface-container pb-3">
         {(["semua", "pending", "active", "completed", "cancelled"] as ConsultationFilter[]).map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setFilter(tab)}
-            className={`cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all ${
-              filter === tab
-                ? "bg-primary text-on-primary shadow-xs"
-                : "bg-surface-low text-on-surface-variant hover:bg-surface-high hover:text-on-surface"
-            }`}>
+          <button key={tab} onClick={() => setFilter(tab)} className={`cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all ${filter === tab ? "bg-primary text-on-primary shadow-xs" : "bg-surface-low text-on-surface-variant hover:bg-surface-high hover:text-on-surface"}`}>
             {filterLabels[tab]}
           </button>
         ))}
@@ -214,11 +191,7 @@ export function ConsultationListView({
             <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
           </svg>
           <div className="font-headline text-[15px] font-bold text-on-surface">Tidak ada antrean konsultasi</div>
-          <p className="mt-1 text-xs text-on-surface-variant">
-            {filter === "semua"
-              ? "Belum ada pasien yang dirujuk ke portal ahli gizi."
-              : `Tidak ditemukan konsultasi pada filter "${filterLabels[filter]}".`}
-          </p>
+          <p className="mt-1 text-xs text-on-surface-variant">{filter === "semua" ? "Belum ada pasien yang dirujuk ke portal ahli gizi." : `Tidak ditemukan konsultasi pada filter "${filterLabels[filter]}".`}</p>
         </div>
       ) : (
         <div className="rounded-xl border border-surface-high bg-surface-lowest p-6">
@@ -229,34 +202,22 @@ export function ConsultationListView({
             {displayed.map((item) => {
               const effStatus = getEffectiveStatus(item);
               const baseStyle = statusStyle[effStatus];
-              const badgeLabel =
-                effStatus === "active" && item.handled_by
-                  ? `Ditangani: ${item.handled_by}`
-                  : baseStyle.label;
+              const badgeLabel = effStatus === "active" && item.handled_by ? `Ditangani: ${item.handled_by}` : baseStyle.label;
               const isBusy = busyId === item.id;
 
               return (
-                <div
-                  key={item.id}
-                  onClick={() => router.push(`/ahli-gizi/pasien/${item.id}`)}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-lg border-b border-surface-container px-2 py-4 transition-colors hover:bg-surface-low last:border-b-0 cursor-pointer">
+                <div key={item.id} onClick={() => router.push(`/ahli-gizi/pasien/${item.id}`)} className="flex flex-wrap items-center justify-between gap-4 rounded-lg border-b border-surface-container px-2 py-4 transition-colors hover:bg-surface-low last:border-b-0 cursor-pointer">
                   <div className="flex min-w-0 flex-1 items-start gap-4">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/8 font-headline text-base font-bold text-primary">
-                      {item.full_name?.[0]?.toUpperCase() ?? "P"}
-                    </div>
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/8 font-headline text-base font-bold text-primary">{item.full_name?.[0]?.toUpperCase() ?? "P"}</div>
 
                     <div className="min-w-0 flex-1">
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                         <span className="font-headline text-sm font-bold text-on-surface">{item.full_name || "Pasien"}</span>
                         <span className="font-mono text-[11px] text-outline">{formatDate(item.created_at)}</span>
                       </div>
-                      <div className="mb-2 truncate text-[13px] leading-normal text-on-surface-variant">
-                        {item.coach_message || "Rujukan pemeriksaan gizi lanjutan"}
-                      </div>
+                      <div className="mb-2 truncate text-[13px] leading-normal text-on-surface-variant">{item.coach_message || "Rujukan pemeriksaan gizi lanjutan"}</div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="inline-block rounded-md px-2.5 py-0.5 font-mono text-[11px] font-semibold"
-                          style={{ background: baseStyle.bg, color: baseStyle.color }}>
+                        <span className="inline-block rounded-md px-2.5 py-0.5 font-mono text-[11px] font-semibold" style={{ background: baseStyle.bg, color: baseStyle.color }}>
                           {badgeLabel}
                         </span>
                         {item.nutritionist_notes?.trim() && (
@@ -276,10 +237,7 @@ export function ConsultationListView({
                   <div className="flex shrink-0 items-center gap-1.5">
                     {effStatus === "pending" && (
                       <>
-                        <button
-                          onClick={(e) => handleTakeOver(item, e)}
-                          disabled={isBusy}
-                          className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
+                        <button onClick={(e) => handleTakeOver(item, e)} disabled={isBusy} className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
                           Tangani
                         </button>
                         <button
@@ -298,13 +256,10 @@ export function ConsultationListView({
                             e.stopPropagation();
                             router.push(`/ahli-gizi/pasien/${item.id}`);
                           }}
-                          className="cursor-pointer rounded-md bg-[#2b6f77] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90">
+                          className="cursor-pointer rounded-md bg-macro-fat px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90">
                           Lanjutkan Chat
                         </button>
-                        <button
-                          onClick={(e) => handleQuickStatus(item.id, "completed", e)}
-                          disabled={isBusy}
-                          className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
+                        <button onClick={(e) => handleQuickStatus(item.id, "completed", e)} disabled={isBusy} className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
                           Selesaikan
                         </button>
                         <button
@@ -327,11 +282,7 @@ export function ConsultationListView({
                       </button>
                     )}
 
-                    <button
-                      onClick={(e) => handleDelete(item.id, e)}
-                      disabled={isBusy}
-                      title="Hapus Konsultasi"
-                      className="flex cursor-pointer items-center justify-center rounded-md p-1.5 text-outline transition-colors hover:bg-error-container hover:text-error disabled:opacity-50">
+                    <button onClick={(e) => handleDelete(item.id, e)} disabled={isBusy} title="Hapus Konsultasi" className="flex cursor-pointer items-center justify-center rounded-md p-1.5 text-outline transition-colors hover:bg-error-container hover:text-error disabled:opacity-50">
                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                         <polyline points="3 6 5 6 21 6" />
                         <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />

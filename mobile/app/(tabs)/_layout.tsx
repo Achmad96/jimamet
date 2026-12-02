@@ -1,5 +1,5 @@
-import type { ComponentProps } from 'react';
-import { StyleSheet, Platform, View } from 'react-native';
+import { useEffect, useRef, type ComponentProps } from 'react';
+import { Animated, Platform, StyleSheet } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,18 +8,82 @@ import Colors, { Fonts } from '@/constants/Colors';
 
 type FeatherName = ComponentProps<typeof Feather>['name'];
 
-function tabIcon(name: FeatherName) {
-  return ({ color, focused }: { color: unknown; focused: boolean }) => (
-    <View style={styles.iconWrap}>
-      <Feather name={name} size={21} color={typeof color === 'string' ? color : undefined} />
-      {focused ? <View style={styles.activeDot} /> : null}
-    </View>
+function AnimatedTabIcon({
+  name,
+  color,
+  focused,
+}: {
+  name: FeatherName;
+  color: unknown;
+  focused: boolean;
+}) {
+  const progress = useRef(new Animated.Value(focused ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.spring(progress, {
+      toValue: focused ? 1 : 0,
+      damping: 16,
+      stiffness: 220,
+      mass: 0.7,
+      useNativeDriver: true,
+    }).start();
+  }, [focused, progress]);
+
+  const iconScale = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.1],
+  });
+
+  const iconTranslateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -1.5],
+  });
+
+  return (
+    <Animated.View style={styles.iconWrap}>
+      <Animated.View style={{ transform: [{ scale: iconScale }, { translateY: iconTranslateY }] }}>
+        <Feather name={name} size={21} color={typeof color === 'string' ? color : undefined} />
+      </Animated.View>
+      <Animated.View
+        style={[
+          styles.activeDot,
+          {
+            opacity: progress,
+            transform: [{ scaleX: progress }],
+          },
+        ]}
+      />
+    </Animated.View>
   );
 }
 
-function scanFabIcon({ focused }: { focused: boolean }) {
+function tabIcon(name: FeatherName) {
+  return ({ color, focused }: { color: unknown; focused: boolean }) => (
+    <AnimatedTabIcon name={name} color={color} focused={focused} />
+  );
+}
+
+function AnimatedScanFab({ focused }: { focused: boolean }) {
+  const scale = useRef(new Animated.Value(focused ? 1.06 : 1)).current;
+
+  useEffect(() => {
+    Animated.spring(scale, {
+      toValue: focused ? 1.07 : 1,
+      damping: 14,
+      stiffness: 220,
+      mass: 0.75,
+      useNativeDriver: true,
+    }).start();
+  }, [focused, scale]);
+
   return (
-    <View style={[styles.scanFabRing, focused && styles.scanFabRingFocused]}>
+    <Animated.View
+      style={[
+        styles.scanFabRing,
+        focused && styles.scanFabRingFocused,
+        { transform: [{ scale }] },
+      ]}
+    >
       <LinearGradient
         colors={Colors.primaryGradient}
         start={{ x: 0, y: 0 }}
@@ -28,8 +92,12 @@ function scanFabIcon({ focused }: { focused: boolean }) {
       >
         <Feather name="camera" size={23} color="#FFFFFF" />
       </LinearGradient>
-    </View>
+    </Animated.View>
   );
+}
+
+function scanFabIcon({ focused }: { focused: boolean }) {
+  return <AnimatedScanFab focused={focused} />;
 }
 
 export default function TabLayout() {
@@ -40,6 +108,7 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        animation: 'shift',
         tabBarHideOnKeyboard: Platform.OS === 'android',
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textMuted,

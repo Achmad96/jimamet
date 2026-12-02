@@ -26,7 +26,7 @@ export function PhotoPreviewSection({ selectedImage, fileName, uploadCanvasRef, 
         )}
       </div>
       <div className="flex flex-wrap justify-between items-center p-4 gap-3">
-        <span className="text-[13px] font-medium text-on-surface-variant truncate max-w-[200px]">{fileName || "Foto Makanan"}</span>
+        <span className="text-[13px] font-medium text-on-surface-variant truncate max-w-50">{fileName || "Foto Makanan"}</span>
         <div className="flex flex-wrap gap-2 items-center">
           {!hasResult && !isAnalyzing && (
             <button onClick={onAnalyze} className="inline-flex items-center gap-2 py-2.5 px-4 bg-primary hover:bg-primary-container text-on-primary border-none rounded-md font-headline text-[13px] font-semibold cursor-pointer transition-colors">

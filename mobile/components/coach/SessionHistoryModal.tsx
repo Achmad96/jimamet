@@ -5,11 +5,11 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
-  Modal,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import Colors, { Fonts } from '@/constants/Colors';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { AppModal } from '@/components/AppModal';
 import { CoachSessionItem, formatRelativeTime } from './types';
 
 interface SessionHistoryModalProps {
@@ -36,123 +36,113 @@ export function SessionHistoryModal({
   onCreateNewSession,
 }: SessionHistoryModalProps) {
   return (
-    <Modal
+    <AppModal
       visible={visible}
-      animationType="fade"
-      transparent
-      onRequestClose={onClose}
+      onClose={onClose}
+      backdropAccessibilityLabel="Tutup riwayat sesi"
+      cardStyle={styles.modalCardWrap}
     >
-      <View style={styles.modalBackdrop}>
-        <TouchableOpacity
-          style={StyleSheet.absoluteFill}
-          activeOpacity={1}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Tutup riwayat sesi"
-        />
-        <View style={styles.modalContent}>
-          <View style={styles.modalHeader}>
-            <View style={styles.modalTitleRow}>
-              <View style={styles.modalIconCircle}>
-                <Feather name="clock" size={16} color={Colors.primary} />
-              </View>
-              <Text style={styles.modalTitle}>Riwayat Sesi Chat AI</Text>
+      <View style={styles.modalContent}>
+        <View style={styles.modalHeader}>
+          <View style={styles.modalTitleRow}>
+            <View style={styles.modalIconCircle}>
+              <Feather name="clock" size={16} color={Colors.primary} />
             </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={styles.closeBtn}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              accessibilityRole="button"
-              accessibilityLabel="Tutup modal riwayat"
-            >
-              <Feather name="x" size={20} color={Colors.textSecondary} />
-            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Riwayat Sesi Chat AI</Text>
           </View>
+          <TouchableOpacity
+            onPress={onClose}
+            style={styles.closeBtn}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel="Tutup modal riwayat"
+          >
+            <Feather name="x" size={20} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
 
-          <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-            {sessions.length === 0 ? (
-              <Text style={styles.emptySessionText}>Belum ada riwayat sesi.</Text>
-            ) : (
-              sessions.map((s) => {
-                const isActive = s.id === activeSessionId;
-                const isDeleting = deletingSessionId === s.id;
-                return (
-                  <TouchableOpacity
-                    key={s.id}
-                    style={[styles.sessionItem, isActive && styles.sessionItemActive]}
-                    onPress={() => onSelectSession(s.id)}
-                    activeOpacity={0.75}
-                    disabled={isDeleting || creatingSession}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Buka sesi ${s.title || 'Sesi NutriCoach'}`}
-                  >
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <View style={styles.sessionTitleRow}>
-                        <Feather
-                          name="message-circle"
-                          size={14}
-                          color={isActive ? Colors.primary : Colors.textMuted}
-                        />
-                        <Text
-                          style={[styles.sessionItemTitle, isActive && styles.sessionItemTitleActive]}
-                          numberOfLines={1}
-                        >
-                          {s.title || 'Sesi NutriCoach'}
-                        </Text>
-                      </View>
-                      <Text style={styles.sessionItemTime}>
-                        {formatRelativeTime(s.updated_at || s.created_at)}
+        <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+          {sessions.length === 0 ? (
+            <Text style={styles.emptySessionText}>Belum ada riwayat sesi.</Text>
+          ) : (
+            sessions.map((s) => {
+              const isActive = s.id === activeSessionId;
+              const isDeleting = deletingSessionId === s.id;
+              return (
+                <TouchableOpacity
+                  key={s.id}
+                  style={[styles.sessionItem, isActive && styles.sessionItemActive]}
+                  onPress={() => onSelectSession(s.id)}
+                  activeOpacity={0.75}
+                  disabled={isDeleting || creatingSession}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Buka sesi ${s.title || 'Sesi NutriCoach'}`}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={styles.sessionTitleRow}>
+                      <Feather
+                        name="message-circle"
+                        size={14}
+                        color={isActive ? Colors.primary : Colors.textMuted}
+                      />
+                      <Text
+                        style={[styles.sessionItemTitle, isActive && styles.sessionItemTitleActive]}
+                        numberOfLines={1}
+                      >
+                        {s.title || 'Sesi NutriCoach'}
                       </Text>
                     </View>
+                    <Text style={styles.sessionItemTime}>
+                      {formatRelativeTime(s.updated_at || s.created_at)}
+                    </Text>
+                  </View>
 
-                    <TouchableOpacity
-                      style={styles.deleteSessionBtn}
-                      onPress={() => onDeleteSession(s.id)}
-                      disabled={deletingSessionId !== null}
-                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Hapus sesi ${s.title || 'Sesi NutriCoach'}`}
-                    >
-                      {isDeleting ? (
-                        <ActivityIndicator size="small" color={Colors.error} />
-                      ) : (
-                        <Feather name="trash-2" size={16} color={Colors.error} />
-                      )}
-                    </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.deleteSessionBtn}
+                    onPress={() => onDeleteSession(s.id)}
+                    disabled={deletingSessionId !== null}
+                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Hapus sesi ${s.title || 'Sesi NutriCoach'}`}
+                  >
+                    {isDeleting ? (
+                      <ActivityIndicator size="small" color={Colors.error} />
+                    ) : (
+                      <Feather name="trash-2" size={16} color={Colors.error} />
+                    )}
                   </TouchableOpacity>
-                );
-              })
-            )}
-          </ScrollView>
+                </TouchableOpacity>
+              );
+            })
+          )}
+        </ScrollView>
 
-          <PrimaryButton
-            label={creatingSession ? 'Membuat Sesi...' : 'Mulai Sesi Baru'}
-            icon="plus-circle"
-            onPress={onCreateNewSession}
-            loading={creatingSession}
-            style={styles.modalNewChatBtn}
-          />
-        </View>
+        <PrimaryButton
+          label={creatingSession ? 'Membuat Sesi...' : 'Mulai Sesi Baru'}
+          icon="plus-circle"
+          onPress={onCreateNewSession}
+          loading={creatingSession}
+          style={styles.modalNewChatBtn}
+        />
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 
 const styles = StyleSheet.create({
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(17,20,17,0.48)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
+  modalCardWrap: {
+    maxHeight: '80%',
   },
   modalContent: {
     width: '100%',
-    maxWidth: 400,
     backgroundColor: Colors.surfaceCard,
     borderRadius: 16,
     padding: 18,
-    maxHeight: '80%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.14,
+    shadowRadius: 24,
+    elevation: 10,
   },
   modalHeader: {
     flexDirection: 'row',

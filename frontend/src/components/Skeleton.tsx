@@ -31,7 +31,7 @@ export function SkeletonDashboard() {
       </div>
 
       {/* 4 Stat cards */}
-      <div className="grid grid-cols-4 gap-4 max-[1024px]:grid-cols-2 max-[600px]:grid-cols-1">
+      <div className="grid grid-cols-4 gap-4 max-lg:grid-cols-2 max-[600px]:grid-cols-1">
         {[...Array(4)].map((_, i) => (
           <div key={i} className="flex flex-col gap-3.5 rounded-xl border border-surface-high bg-surface-lowest p-5">
             <div className="flex items-center justify-between">
@@ -50,7 +50,7 @@ export function SkeletonDashboard() {
       </div>
 
       {/* Charts row — 1.55fr + 1fr */}
-      <div className="grid grid-cols-[1.55fr_1fr] gap-5 max-[1024px]:grid-cols-1">
+      <div className="grid grid-cols-[1.55fr_1fr] gap-5 max-lg:grid-cols-1">
         {/* Bar chart card */}
         <div className="rounded-xl border border-surface-high bg-surface-lowest p-6">
           <div className="mb-5 flex items-start justify-between">
@@ -83,7 +83,7 @@ export function SkeletonDashboard() {
       </div>
 
       {/* Bottom row — 1fr + 1fr */}
-      <div className="grid grid-cols-2 gap-5 max-[1024px]:grid-cols-1">
+      <div className="grid grid-cols-2 gap-5 max-lg:grid-cols-1">
         {/* Meals list card */}
         <div className="rounded-xl border border-surface-high bg-surface-lowest p-6">
           <div className="mb-5 flex items-start justify-between">
@@ -153,7 +153,7 @@ export function SkeletonProfile() {
             <SkeletonLine className="h-4.5 w-4.5 rounded" />
             <SkeletonLine className="h-4 w-32" />
           </div>
-          <div className="grid grid-cols-2 gap-4 max-[640px]:grid-cols-1">
+          <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
             {[...Array(4)].map((_, i) => (
               <div key={i} className="flex flex-col gap-1.5">
                 <SkeletonLine className="h-3 w-24" />
@@ -176,7 +176,7 @@ export function SkeletonProfile() {
             <SkeletonLine className="h-4.5 w-4.5 rounded" />
             <SkeletonLine className="h-4 w-24" />
           </div>
-          <div className="grid grid-cols-2 gap-4 max-[640px]:grid-cols-1">
+          <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
             {[...Array(4)].map((_, i) => (
               <div key={i} className="flex flex-col gap-1.5">
                 <SkeletonLine className="h-3 w-20" />
@@ -207,7 +207,7 @@ export function SkeletonProfile() {
             <SkeletonLine className="h-4.5 w-4.5 rounded" />
             <SkeletonLine className="h-4 w-32" />
           </div>
-          <div className="grid grid-cols-3 gap-3 max-[640px]:grid-cols-1">
+          <div className="grid grid-cols-3 gap-3 max-sm:grid-cols-1">
             {[...Array(3)].map((_, i) => (
               <div key={i} className="flex flex-col items-center gap-1.5 rounded-lg border border-surface-high bg-surface-low p-4">
                 <SkeletonLine className="h-8 w-8 rounded-md" />
@@ -248,12 +248,7 @@ export function SkeletonChatArea({ mode = "coach", onOpenSidebar }: SkeletonChat
       {/* Chat header skeleton (including recipient / session info & status) */}
       <header className="flex items-center px-6 py-3.5 bg-surface-lowest border-b border-surface-high">
         {onOpenSidebar && (
-          <button
-            type="button"
-            className="block md:hidden bg-transparent border-none cursor-pointer p-1.5 mr-2 text-on-surface"
-            onClick={onOpenSidebar}
-            aria-label="Buka sidebar"
-          >
+          <button type="button" className="block md:hidden bg-transparent border-none cursor-pointer p-1.5 mr-2 text-on-surface" onClick={onOpenSidebar} aria-label="Buka sidebar">
             <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <line x1="3" y1="12" x2="21" y2="12" />
               <line x1="3" y1="6" x2="21" y2="6" />
@@ -261,14 +256,12 @@ export function SkeletonChatArea({ mode = "coach", onOpenSidebar }: SkeletonChat
             </svg>
           </button>
         )}
-        <SkeletonLine className="w-9 h-9 rounded-[8px] mr-3 shrink-0" />
+        <SkeletonLine className="w-9 h-9 rounded-lg mr-3 shrink-0" />
         <div className="space-y-1.5">
           <SkeletonLine className="h-4 w-52 max-w-[45vw]" />
           <SkeletonLine className="h-3 w-40 max-w-[35vw]" />
         </div>
-        {mode === "consultation" && (
-          <SkeletonCircle className="ml-auto h-6 w-32 shrink-0" />
-        )}
+        {mode === "consultation" && <SkeletonCircle className="ml-auto h-6 w-32 shrink-0" />}
       </header>
 
       {/* Messages / Banners skeleton */}
@@ -343,8 +336,8 @@ export function SkeletonChatArea({ mode = "coach", onOpenSidebar }: SkeletonChat
 
       {/* Input bar skeleton */}
       <div className="flex px-6 py-3.5 bg-surface-lowest border-t border-surface-high gap-2.5">
-        <SkeletonLine className="h-[42px] flex-1 rounded-md" />
-        <SkeletonLine className="h-[42px] w-[42px] rounded-md shrink-0" />
+        <SkeletonLine className="h-10.5 flex-1 rounded-md" />
+        <SkeletonLine className="h-10.5 w-10.5 rounded-md shrink-0" />
       </div>
     </main>
   );
@@ -354,7 +347,7 @@ export function SkeletonCoach() {
   return (
     <div className="flex h-[calc(100vh-116px)] min-h-125 overflow-hidden rounded-lg border border-surface-high bg-surface-lowest">
       {/* Sidebar */}
-      <aside className="hidden md:flex w-[280px] shrink-0 flex-col border-r border-surface-high bg-surface-low">
+      <aside className="hidden md:flex w-70 shrink-0 flex-col border-r border-surface-high bg-surface-low">
         <div className="border-b border-surface-high p-4 pt-5">
           <SkeletonLine className="mb-3.5 h-5 w-32" />
           <SkeletonLine className="h-10 w-full rounded-md" />
@@ -390,7 +383,7 @@ export function SkeletonHistory() {
       </div>
 
       {/* 4 Summary cards */}
-      <div className="grid grid-cols-4 gap-4 max-[768px]:grid-cols-2">
+      <div className="grid grid-cols-4 gap-4 max-md:grid-cols-2">
         {[...Array(4)].map((_, i) => (
           <div key={i} className="flex flex-col gap-1.5 rounded-xl border border-surface-high bg-surface-lowest px-5 py-4.5">
             <SkeletonLine className="h-3 w-20" />
@@ -400,7 +393,7 @@ export function SkeletonHistory() {
       </div>
 
       {/* Toolbar — filter tabs + search */}
-      <div className="flex items-center justify-between gap-4 max-[768px]:flex-col max-[768px]:items-stretch">
+      <div className="flex items-center justify-between gap-4 max-md:flex-col max-md:items-stretch">
         <div className="flex gap-1 rounded-md bg-surface-container p-1">
           <SkeletonLine className="h-8 w-20 rounded" />
           <SkeletonLine className="h-8 w-20 rounded" />

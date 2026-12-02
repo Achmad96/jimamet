@@ -4,20 +4,27 @@ import {
   Text,
   Image,
   StyleSheet,
-  ScrollView,
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Alert,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
+import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
+import { AnimatedSegmentedTabs, AnimatedSwitchPanel } from '@/components/AnimatedSegmentedTabs';
+import { showDialog } from '@/components/AppDialog';
 import { apiListFoodRecords, apiDeleteFoodRecord, registerCacheReset } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 import { round1 } from '@/components/profile/profileUtils';
+
+const FILTER_TABS = [
+  { key: 'all', label: 'Semua' },
+  { key: 'today', label: 'Hari Ini' },
+  { key: 'week', label: '7 Hari' },
+] as const;
 
 const PAGE_SIZE = 100;
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -175,10 +182,12 @@ export default function HistoryScreen() {
 
   const confirmDelete = (meal: MealRecord) => {
     if (!meal.canDelete || deletingId) return;
-    Alert.alert(
-      'Hapus Catatan',
-      `Hapus "${meal.name}" dari riwayat konsumsi?`,
-      [
+    showDialog({
+      title: 'Hapus Catatan',
+      message: `Hapus "${meal.name}" dari riwayat konsumsi?`,
+      tone: 'danger',
+      icon: 'trash-2',
+      buttons: [
         { text: 'Batal', style: 'cancel' },
         {
           text: 'Hapus',
@@ -194,17 +203,25 @@ export default function HistoryScreen() {
                   return next;
                 });
               } else {
-                Alert.alert('Gagal', 'Tidak dapat menghapus catatan makanan.');
+                showDialog({
+                  title: 'Gagal',
+                  message: 'Tidak dapat menghapus catatan makanan.',
+                  tone: 'danger',
+                });
               }
             } catch {
-              Alert.alert('Error', 'Gagal terhubung ke server.');
+              showDialog({
+                title: 'Error',
+                message: 'Gagal terhubung ke server.',
+                tone: 'danger',
+              });
             } finally {
               setDeletingId(null);
             }
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const todayWibKey = toWibParts(new Date()).dateKey;
@@ -250,13 +267,14 @@ export default function HistoryScreen() {
   }
 
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+      containerStyle={styles.container}
       style={styles.container}
       contentContainerStyle={styles.scrollContent}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}
       showsVerticalScrollIndicator={false}
     >
-      {/* Crisp White Top Header + Figma Search Bar */}
+      {/* Crisp White Top Header + Search Bar */}
       <View style={[styles.topHeader, { paddingTop: Math.max(insets.top + 14, 48) }]}>
         <Text style={styles.headerTitle}>Histori Konsumsi</Text>
         <Text style={styles.headerSubtitle}>Lihat dan kelola riwayat asupan makanan Anda.</Text>
@@ -284,27 +302,15 @@ export default function HistoryScreen() {
           ) : null}
         </View>
 
-        <View style={styles.filterTabs}>
-          {(['all', 'today', 'week'] as const).map((key) => {
-            const label = key === 'all' ? 'Semua' : key === 'today' ? 'Hari Ini' : '7 Hari';
-            const active = filter === key;
-            return (
-              <TouchableOpacity
-                key={key}
-                style={[styles.filterTab, active && styles.filterTabActive]}
-                onPress={() => setFilter(key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                activeOpacity={0.85}
-              >
-                <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>{label}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        <AnimatedSegmentedTabs
+          items={FILTER_TABS}
+          activeKey={filter}
+          onChange={setFilter}
+          style={styles.filterTabs}
+        />
       </View>
 
-      <View style={styles.body}>
+      <AnimatedSwitchPanel activeKey={filter} style={styles.body}>
         {error && (
           <View style={styles.errorBanner} accessibilityRole="alert">
             <Text style={styles.errorText}>{error}</Text>
@@ -459,8 +465,8 @@ export default function HistoryScreen() {
             </View>
           )}
         </View>
-      </View>
-    </ScrollView>
+      </AnimatedSwitchPanel>
+    </KeyboardAwareScrollView>
   );
 }
 
@@ -522,35 +528,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   filterTabs: {
-    flexDirection: 'row',
-    backgroundColor: Colors.surface,
-    borderRadius: 10,
-    padding: 4,
     marginTop: 4,
-  },
-  filterTab: {
-    flex: 1,
-    minHeight: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  filterTabActive: {
-    backgroundColor: Colors.surfaceCard,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  filterTabText: {
-    fontSize: 13,
-    fontFamily: Fonts.medium,
-    color: Colors.textMuted,
-  },
-  filterTabTextActive: {
-    fontFamily: Fonts.semiBold,
-    color: Colors.primary,
   },
   body: {
     paddingHorizontal: 16,

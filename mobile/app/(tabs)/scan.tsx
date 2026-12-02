@@ -8,7 +8,6 @@ import {
   Image,
   ActivityIndicator,
   ScrollView,
-  Alert,
   Linking,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -19,10 +18,19 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors, { Fonts } from '@/constants/Colors';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
+import { AnimatedSegmentedTabs, AnimatedSwitchPanel } from '@/components/AnimatedSegmentedTabs';
+import { showDialog } from '@/components/AppDialog';
 import { ManualFoodTab, cleanDisplayFoodName } from '@/components/scan/ManualFoodTab';
 import { type CatalogFoodItem, apiDetectFood, apiCreateFoodRecord } from '@/lib/api';
 import { formatFoodLabel } from '@/lib/food-labels';
 import { round1 } from '@/components/profile/profileUtils';
+
+const SCAN_TABS = [
+  { key: 'realtime', label: 'Kamera', icon: 'camera' },
+  { key: 'upload', label: 'Unggah', icon: 'image' },
+  { key: 'manual', label: 'Cari Manual', icon: 'search' },
+] as const;
 
 interface RawDetection {
   food_name?: string;
@@ -308,7 +316,7 @@ export default function ScanScreen() {
       imageBase64Ref.current = manipResult.base64 || null;
 
       if (!manipResult.base64) {
-        Alert.alert('Error', 'Gagal memproses data gambar.');
+        showDialog({ title: 'Error', message: 'Gagal memproses data gambar.', tone: 'danger' });
         return;
       }
 
@@ -320,16 +328,17 @@ export default function ScanScreen() {
         const items: RawDetection[] = Array.isArray(data.detections) ? data.detections : [];
 
         if (items.length === 0) {
-          Alert.alert(
-            data.person_detected ? 'Bukan Makanan' : 'Tidak Ada Makanan Terdeteksi',
-            data.person_detected
+          showDialog({
+            title: data.person_detected ? 'Bukan Makanan' : 'Tidak Ada Makanan Terdeteksi',
+            message: data.person_detected
               ? 'Terdeteksi wajah atau tubuh manusia. Arahkan kamera ke hidangan makanan atau cari manual.'
               : 'AI tidak menemukan makanan pada foto ini. Anda dapat mencari nama makanan secara manual di katalog gizi.',
-            [
-              { text: 'Cari Manual', onPress: () => resetScan('manual') },
+            tone: 'warning',
+            buttons: [
               { text: 'OK', style: 'cancel' },
-            ]
-          );
+              { text: 'Cari Manual', onPress: () => resetScan('manual') },
+            ],
+          });
           return;
         }
 
@@ -341,25 +350,27 @@ export default function ScanScreen() {
         setActiveIndex(0);
         setPortionGrams(normalized[0].basePortionGrams);
       } else {
-        Alert.alert(
-          'Gagal Mendeteksi',
-          data?.message || data?.error || 'Tidak ada makanan terdeteksi pada gambar ini.',
-          [
-            { text: 'Cari Manual', onPress: () => resetScan('manual') },
+        showDialog({
+          title: 'Gagal Mendeteksi',
+          message: data?.message || data?.error || 'Tidak ada makanan terdeteksi pada gambar ini.',
+          tone: 'warning',
+          buttons: [
             { text: 'OK', style: 'cancel' },
-          ]
-        );
+            { text: 'Cari Manual', onPress: () => resetScan('manual') },
+          ],
+        });
       }
     } catch (err) {
       if (requestIdRef.current === reqId) {
         const isAbort = err instanceof Error && err.name === 'AbortError';
         console.warn('processImageUpload failed:', err);
-        Alert.alert(
-          'Error',
-          isAbort
+        showDialog({
+          title: 'Error',
+          message: isAbort
             ? 'Koneksi timeout saat menganalisis gambar. Pastikan internet stabil lalu coba lagi.'
-            : 'Gagal memproses gambar ke server. Periksa koneksi internet dan coba lagi.'
-        );
+            : 'Gagal memproses gambar ke server. Periksa koneksi internet dan coba lagi.',
+          tone: 'danger',
+        });
       }
     } finally {
       if (requestIdRef.current === reqId) {
@@ -380,7 +391,7 @@ export default function ScanScreen() {
         await processImageUpload(result.assets[0].uri);
       }
     } catch {
-      Alert.alert('Error', 'Gagal membuka galeri perangkat.');
+      showDialog({ title: 'Error', message: 'Gagal membuka galeri perangkat.', tone: 'danger' });
     }
   };
 
@@ -388,7 +399,11 @@ export default function ScanScreen() {
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Izin Dibutuhkan', 'Aplikasi memerlukan izin kamera untuk mengambil foto makanan.');
+        showDialog({
+          title: 'Izin Dibutuhkan',
+          message: 'Aplikasi memerlukan izin kamera untuk mengambil foto makanan.',
+          tone: 'warning',
+        });
         return;
       }
 
@@ -401,7 +416,7 @@ export default function ScanScreen() {
         await processImageUpload(result.assets[0].uri);
       }
     } catch {
-      Alert.alert('Error', 'Gagal membuka kamera perangkat.');
+      showDialog({ title: 'Error', message: 'Gagal membuka kamera perangkat.', tone: 'danger' });
     }
   };
 
@@ -415,7 +430,7 @@ export default function ScanScreen() {
         await processImageUpload(photo.uri);
       }
     } catch {
-      Alert.alert('Error', 'Gagal mengambil gambar dari kamera.');
+      showDialog({ title: 'Error', message: 'Gagal mengambil gambar dari kamera.', tone: 'danger' });
     } finally {
       setCapturing(false);
     }
@@ -496,36 +511,41 @@ export default function ScanScreen() {
 
       if (ok) {
         setSaved(true);
-        Alert.alert('Sukses', 'Makanan berhasil dicatat ke riwayat!', [
-          {
-            text: 'Lihat Dashboard',
-            onPress: () => router.push('/(tabs)'),
-          },
-          { text: 'OK' },
-        ]);
+        showDialog({
+          title: 'Berhasil Disimpan',
+          message: 'Makanan berhasil dicatat ke riwayat harian Anda.',
+          tone: 'success',
+          buttons: [
+            { text: 'Tutup', style: 'cancel' },
+            {
+              text: 'Lihat Dashboard',
+              onPress: () => router.push('/(tabs)'),
+            },
+          ],
+        });
       } else {
-        Alert.alert('Error', data?.error || 'Gagal menyimpan makanan ke jurnal.');
+        showDialog({
+          title: 'Error',
+          message: data?.error || 'Gagal menyimpan makanan ke jurnal.',
+          tone: 'danger',
+        });
       }
     } catch {
-      Alert.alert('Error', 'Terjadi kesalahan jaringan.');
+      showDialog({
+        title: 'Koneksi Error',
+        message: 'Terjadi kesalahan jaringan.',
+        tone: 'danger',
+      });
     } finally {
       setSaving(false);
     }
   };
 
-  const switchToRealtime = () => {
-    if (activeTab === 'realtime' && !imageUri) return;
-    resetScan('realtime');
-  };
-
-  const switchToUpload = () => {
-    if (activeTab === 'upload' && !imageUri) return;
-    resetScan('upload');
-  };
-
-  const switchToManual = () => {
-    if (activeTab === 'manual') return;
-    resetScan('manual');
+  const handleTabChange = (tab: 'realtime' | 'upload' | 'manual') => {
+    if (tab === 'realtime' && activeTab === 'realtime' && !imageUri) return;
+    if (tab === 'upload' && activeTab === 'upload' && !imageUri) return;
+    if (tab === 'manual' && activeTab === 'manual') return;
+    resetScan(tab);
   };
 
   const handleSelectManualFood = (item: CatalogFoodItem) => {
@@ -548,12 +568,13 @@ export default function ScanScreen() {
   };
 
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
       ref={scrollRef}
+      containerStyle={styles.container}
       style={styles.container}
       contentContainerStyle={styles.scrollContent}
-      keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
+      extraScrollHeight={36}
     >
       {/* Crisp White Top Bar */}
       <View style={[styles.topHeader, { paddingTop: Math.max(insets.top + 14, 48) }]}>
@@ -562,59 +583,15 @@ export default function ScanScreen() {
           Pindai kamera langsung, unggah foto, atau cari manual dari katalog gizi tervalidasi.
         </Text>
 
-        <View style={styles.tabContainer}>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'realtime' && styles.tabButtonActive]}
-            onPress={switchToRealtime}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'realtime' }}
-            activeOpacity={0.85}
-          >
-            <Feather
-              name="camera"
-              size={15}
-              color={activeTab === 'realtime' ? Colors.primary : Colors.textMuted}
-            />
-            <Text style={[styles.tabText, activeTab === 'realtime' && styles.tabTextActive]}>
-              Kamera
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'upload' && styles.tabButtonActive]}
-            onPress={switchToUpload}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'upload' }}
-            activeOpacity={0.85}
-          >
-            <Feather
-              name="image"
-              size={15}
-              color={activeTab === 'upload' ? Colors.primary : Colors.textMuted}
-            />
-            <Text style={[styles.tabText, activeTab === 'upload' && styles.tabTextActive]}>
-              Unggah
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'manual' && styles.tabButtonActive]}
-            onPress={switchToManual}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'manual' }}
-            activeOpacity={0.85}
-          >
-            <Feather
-              name="search"
-              size={15}
-              color={activeTab === 'manual' ? Colors.primary : Colors.textMuted}
-            />
-            <Text style={[styles.tabText, activeTab === 'manual' && styles.tabTextActive]}>
-              Cari Manual
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <AnimatedSegmentedTabs
+          items={SCAN_TABS}
+          activeKey={activeTab}
+          onChange={handleTabChange}
+          style={styles.tabContainer}
+        />
       </View>
 
-      <View style={styles.body}>
+      <AnimatedSwitchPanel activeKey={activeTab} style={styles.body}>
         {activeTab === 'manual' ? (
           detection ? (
             <View style={styles.manualSelectedBar}>
@@ -1009,8 +986,8 @@ export default function ScanScreen() {
             </View>
           </View>
         )}
-      </View>
-    </ScrollView>
+      </AnimatedSwitchPanel>
+    </KeyboardAwareScrollView>
   );
 }
 
@@ -1042,37 +1019,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: Colors.surface,
-    borderRadius: 10,
-    padding: 4,
     marginTop: 8,
-  },
-  tabButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 44,
-    borderRadius: 8,
-    gap: 6,
-  },
-  tabButtonActive: {
-    backgroundColor: Colors.surfaceCard,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  tabText: {
-    fontSize: 12,
-    fontFamily: Fonts.medium,
-    color: Colors.textMuted,
-  },
-  tabTextActive: {
-    fontFamily: Fonts.semiBold,
-    color: Colors.primary,
   },
   body: {
     paddingHorizontal: 16,
